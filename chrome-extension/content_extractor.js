@@ -43,7 +43,14 @@
         const title = cleanText(a);
         const price = parseDigits(cleanText(tr.querySelector("td.searchResultsPriceValue")));
         const dateTxt = cleanText(tr.querySelector("td.searchResultsDateValue"));
-        const locTxt = cleanText(tr.querySelector("td.searchResultsLocationValue"));
+        const locEl = tr.querySelector("td.searchResultsLocationValue");
+        const locTxt = locEl
+          ? locEl.innerHTML
+              .split(/<br\s*\/?>/i)
+              .map((s) => s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
+              .filter(Boolean)
+              .join(" / ")
+          : "";
         const attrs = Array.from(tr.querySelectorAll("td.searchResultsAttributeValue"))
           .map((td) => cleanText(td))
           .filter(Boolean)

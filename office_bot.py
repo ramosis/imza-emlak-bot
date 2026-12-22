@@ -319,12 +319,22 @@ def _extract_nb_label(location_text: str) -> str:
     txt = (location_text or "").strip()
     if not txt:
         return "Diğer / Belirtilmemiş"
-    norm_txt = db._tr_norm(txt)
-    for nb in KUTAHYA_MERKEZ_NEIGHBORHOODS:
-        if db._tr_norm(nb) in norm_txt:
-            return nb
     parts = [p.strip() for p in txt.replace("-", "/").split("/") if p.strip()]
-    return parts[-1][:28] if parts else "Diğer / Belirtilmemiş"
+    tail = parts[-1] if parts else txt
+    tail_compact = db._tr_norm(tail).replace(" ", "")
+    full_compact = db._tr_norm(txt).replace(" ", "")
+
+    # Önce son parçada (mahalle kısmında) ara; Alipaşa semt ön ekini ezmek için Alipaşa dışı eşleşmelere öncelik ver
+    non_alipasa = [nb for nb in KUTAHYA_MERKEZ_NEIGHBORHOODS if db._tr_norm(nb) != "alipasa"]
+    for nb in non_alipasa:
+        if db._tr_norm(nb).replace(" ", "") in tail_compact:
+            return nb
+    for nb in non_alipasa:
+        if db._tr_norm(nb).replace(" ", "") in full_compact:
+            return nb
+    if "alipasa" in tail_compact or "alipasa" in full_compact:
+        return "Alipaşa"
+    return tail[:28] if tail else "Diğer / Belirtilmemiş"
 
 
 async def _send_card_with_optional_photo(
