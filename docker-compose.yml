@@ -1,0 +1,10 @@
+services:
+  emlak-bot:
+    build: .
+    container_name: imza-emlak-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./assets:/app/assets

@@ -1,0 +1,800 @@
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, Generator, List, Optional
+
+from config import DB_PATH, settings
+
+
+class Database:
+    def __init__(self, db_path: Path = DB_PATH) -> None:
+        self.db_path = db_path
+        self.init_db()
+
+    @contextmanager
+    def connect(self) -> Generator[sqlite3.Connection, None, None]:
+        conn = sqlite3.connect(str(self.db_path))
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def init_db(self) -> None:
+        with self.connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS properties (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    code TEXT UNIQUE NOT NULL,
+                    listing_type TEXT NOT NULL,          -- satilik | kiralik
+                    property_type TEXT NOT NULL,         -- Daire | Villa | Arsa | İşyeri
+                    city TEXT NOT NULL,
+                    district TEXT NOT NULL,
+                    neighborhood TEXT DEFAULT '',
+                    title TEXT NOT NULL,
+                    rooms TEXT DEFAULT '',
+                    area_sqm INTEGER DEFAULT 0,
+                    floor TEXT DEFAULT '',
+                    price INTEGER NOT NULL,
+                    currency TEXT DEFAULT 'TL',
+                    features TEXT DEFAULT '',
+                    description TEXT DEFAULT '',
+                    owner_name TEXT DEFAULT '',
+                    owner_phone TEXT DEFAULT '',
+                    owner_notes TEXT DEFAULT '',
+                    eids_code TEXT DEFAULT '',
+                    portal_url TEXT DEFAULT '',
+                    status TEXT DEFAULT 'aktif',         -- aktif | opsiyonlu | satildi | pasif
+                    created_by INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS property_media (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    property_id INTEGER NOT NULL,
+                    media_type TEXT NOT NULL,            -- photo | video
+                    file_path TEXT NOT NULL,
+                    telegram_file_id TEXT DEFAULT '',
+                    room_label TEXT DEFAULT '',
+                    is_cover INTEGER DEFAULT 0,
+                    sort_order INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS client_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    telegram_user_id INTEGER DEFAULT 0,
+                    client_name TEXT NOT NULL,
+                    phone TEXT DEFAULT '',
+                    listing_type TEXT NOT NULL,          -- satilik | kiralik
+                    district TEXT DEFAULT '',
+                    rooms TEXT DEFAULT '',
+                    max_price INTEGER DEFAULT 0,
+                    notes TEXT DEFAULT '',
+                    source TEXT DEFAULT 'office',        -- office | customer_bot
+                    active INTEGER DEFAULT 1,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS seller_leads (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    telegram_user_id INTEGER DEFAULT 0,
+                    name TEXT NOT NULL,
+                    phone TEXT DEFAULT '',
+                    listing_type TEXT NOT NULL,
+                    district TEXT DEFAULT '',
+                    details TEXT DEFAULT '',
+                    status TEXT DEFAULT 'yeni',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS processed_media (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    property_id INTEGER NOT NULL,
+                    content_type TEXT NOT NULL,          -- story | post | reels
+                    file_path TEXT DEFAULT '',
+                    archive_chat_id INTEGER DEFAULT 0,
+                    archive_message_id INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS agents (
+                    telegram_user_id INTEGER PRIMARY KEY,
+                    full_name TEXT NOT NULL,
+                    phone TEXT DEFAULT '',
+                    role TEXT DEFAULT 'agent',           -- admin | agent
+                    status TEXT DEFAULT 'pending',       -- pending | approved | revoked
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS fsbo_leads (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_by INTEGER DEFAULT 0,
+                    owner_name TEXT NOT NULL,
+                    phone TEXT DEFAULT '',
+                    district TEXT DEFAULT '',
+                    property_type TEXT DEFAULT 'Daire',
+                    price INTEGER DEFAULT 0,
+                    listing_url TEXT DEFAULT '',
+                    next_call_at TEXT DEFAULT '',
+                    status TEXT DEFAULT 'yeni',          -- yeni | ulasilamadi | tekrar_ara | olumsuz | eski_musteri | randevu | portfoye_donustu
+                    notes TEXT DEFAULT '',
+                    reminded INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS delete_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    property_id INTEGER NOT NULL,
+                    property_code TEXT NOT NULL,
+                    property_title TEXT NOT NULL,
+                    requested_by INTEGER NOT NULL,
+                    reason TEXT DEFAULT '',
+                    status TEXT DEFAULT 'pending',       -- pending | approved | passived | rejected
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+            existing_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(property_media)").fetchall()
+            }
+            if "room_label" not in existing_cols:
+                conn.execute("ALTER TABLE property_media ADD COLUMN room_label TEXT DEFAULT ''")
+            if "is_cover" not in existing_cols:
+                conn.execute("ALTER TABLE property_media ADD COLUMN is_cover INTEGER DEFAULT 0")
+            if "archive_chat_id" not in existing_cols:
+                conn.execute("ALTER TABLE property_media ADD COLUMN archive_chat_id INTEGER DEFAULT 0")
+            if "archive_message_id" not in existing_cols:
+                conn.execute("ALTER TABLE property_media ADD COLUMN archive_message_id INTEGER DEFAULT 0")
+
+            prop_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(properties)").fetchall()
+            }
+            if "eids_code" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN eids_code TEXT DEFAULT ''")
+            if "portal_url" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN portal_url TEXT DEFAULT ''")
+
+            req_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(client_requests)").fetchall()
+            }
+            if "property_type" not in req_cols:
+                conn.execute("ALTER TABLE client_requests ADD COLUMN property_type TEXT DEFAULT ''")
+            if "city" not in req_cols:
+                conn.execute("ALTER TABLE client_requests ADD COLUMN city TEXT DEFAULT ''")
+            if "neighborhood" not in req_cols:
+                conn.execute("ALTER TABLE client_requests ADD COLUMN neighborhood TEXT DEFAULT ''")
+            if "created_by" not in req_cols:
+                conn.execute("ALTER TABLE client_requests ADD COLUMN created_by INTEGER DEFAULT 0")
+
+            # Admin ID'lerini otomatik onaylı admin olarak kaydet
+            now = datetime.now().isoformat(timespec="seconds")
+            for admin_id in settings.admin_ids:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO agents (telegram_user_id, full_name, phone, role, status, created_at)
+                    VALUES (?, 'Yönetici', '', 'admin', 'approved', ?)
+                    """,
+                    (admin_id, now),
+                )
+                conn.execute(
+                    "UPDATE agents SET role = 'admin', status = 'approved' WHERE telegram_user_id = ?",
+                    (admin_id,),
+                )
+
+    def _next_property_code(self, conn: sqlite3.Connection) -> str:
+        row = conn.execute("SELECT MAX(id) AS max_id FROM properties").fetchone()
+        next_num = (row["max_id"] or 0) + 1001
+        return f"EML-{next_num}"
+
+    def add_property(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            code = self._next_property_code(conn)
+            cur = conn.execute(
+                """
+                INSERT INTO properties (
+                    code, listing_type, property_type, city, district, neighborhood,
+                    title, rooms, area_sqm, floor, price, currency, features,
+                    description, owner_name, owner_phone, owner_notes,
+                    status, created_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    code,
+                    data["listing_type"],
+                    data.get("property_type", "Daire"),
+                    data.get("city", ""),
+                    data.get("district", ""),
+                    data.get("neighborhood", ""),
+                    data["title"],
+                    data.get("rooms", ""),
+                    int(data.get("area_sqm", 0) or 0),
+                    data.get("floor", ""),
+                    int(data.get("price", 0) or 0),
+                    data.get("currency", "TL"),
+                    data.get("features", ""),
+                    data.get("description", ""),
+                    data.get("owner_name", ""),
+                    data.get("owner_phone", ""),
+                    data.get("owner_notes", ""),
+                    data.get("status", "aktif"),
+                    int(data.get("created_by", 0) or 0),
+                    now,
+                ),
+            )
+            prop_id = cur.lastrowid
+            row = conn.execute("SELECT * FROM properties WHERE id = ?", (prop_id,)).fetchone()
+            return dict(row)
+
+    def add_media(
+        self,
+        property_id: int,
+        media_type: str,
+        file_path: str,
+        telegram_file_id: str = "",
+        room_label: str = "",
+        is_cover: int = 0,
+    ) -> int:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM property_media WHERE property_id = ?",
+                (property_id,),
+            ).fetchone()
+            sort_order = row["next_order"]
+            if is_cover:
+                conn.execute(
+                    "UPDATE property_media SET is_cover = 0 WHERE property_id = ?",
+                    (property_id,),
+                )
+            cur = conn.execute(
+                """
+                INSERT INTO property_media (
+                    property_id, media_type, file_path, telegram_file_id,
+                    room_label, is_cover, sort_order, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    property_id,
+                    media_type,
+                    file_path,
+                    telegram_file_id,
+                    room_label,
+                    int(bool(is_cover)),
+                    sort_order,
+                    now,
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def get_media_by_ids(self, media_ids: List[int]) -> List[Dict[str, Any]]:
+        if not media_ids:
+            return []
+        placeholders = ",".join("?" for _ in media_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM property_media WHERE id IN ({placeholders})",
+                media_ids,
+            ).fetchall()
+        by_id = {int(r["id"]): dict(r) for r in rows}
+        return [by_id[mid] for mid in media_ids if mid in by_id]
+
+    def get_media_item(self, media_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM property_media WHERE id = ?", (media_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def delete_media(self, media_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM property_media WHERE id = ?", (media_id,))
+
+    def set_cover_media(self, property_id: int, media_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE property_media SET is_cover = 0 WHERE property_id = ?",
+                (property_id,),
+            )
+            conn.execute(
+                "UPDATE property_media SET is_cover = 1 WHERE id = ? AND property_id = ?",
+                (media_id, property_id),
+            )
+
+    def update_media_room(self, media_id: int, room_label: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE property_media SET room_label = ? WHERE id = ?",
+                (room_label.strip(), media_id),
+            )
+
+    def update_media_archive(
+        self, media_id: int, archive_chat_id: int, archive_message_id: int
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE property_media SET archive_chat_id = ?, archive_message_id = ? WHERE id = ?",
+                (archive_chat_id, archive_message_id, media_id),
+            )
+
+    def add_processed_media(
+        self,
+        property_id: int,
+        content_type: str,
+        file_path: str = "",
+        archive_chat_id: int = 0,
+        archive_message_id: int = 0,
+    ) -> int:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO processed_media (
+                    property_id, content_type, file_path,
+                    archive_chat_id, archive_message_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (property_id, content_type, file_path, archive_chat_id, archive_message_id, now),
+            )
+            return int(cur.lastrowid)
+
+    def get_processed_media(self, property_id: int) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM processed_media WHERE property_id = ? ORDER BY id DESC",
+                (property_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_property_field(self, property_id: int, field: str, value: Any) -> None:
+        allowed = {"price", "title", "description", "features", "owner_notes", "status", "eids_code", "portal_url"}
+        if field not in allowed:
+            raise ValueError(f"İzin verilmeyen alan: {field}")
+        with self.connect() as conn:
+            conn.execute(f"UPDATE properties SET {field} = ? WHERE id = ?", (value, property_id))
+
+    def get_property(self, property_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM properties WHERE id = ?", (property_id,)).fetchone()
+            return dict(row) if row else None
+
+    def get_property_by_code(self, code: str) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM properties WHERE UPPER(code) = UPPER(?)", (code.strip(),)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_property_media(self, property_id: int) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM property_media WHERE property_id = ? ORDER BY is_cover DESC, sort_order ASC, id ASC",
+                (property_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def delete_property(self, property_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM properties WHERE id = ?", (property_id,)).fetchone()
+            if not row:
+                return None
+            prop = dict(row)
+            conn.execute("DELETE FROM properties WHERE id = ?", (property_id,))
+            conn.execute(
+                "UPDATE delete_requests SET status = 'approved' WHERE property_id = ? AND status = 'pending'",
+                (property_id,),
+            )
+            return prop
+
+    def add_delete_request(
+        self,
+        property_id: int,
+        property_code: str,
+        property_title: str,
+        requested_by: int,
+        reason: str = "",
+    ) -> Dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO delete_requests (
+                    property_id, property_code, property_title, requested_by, reason, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'pending', ?)
+                """,
+                (property_id, property_code, property_title, requested_by, reason, now),
+            )
+            row = conn.execute("SELECT * FROM delete_requests WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+    def get_delete_request(self, req_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM delete_requests WHERE id = ?", (req_id,)).fetchone()
+            return dict(row) if row else None
+
+    def resolve_delete_request(self, req_id: int, status: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE delete_requests SET status = ? WHERE id = ?", (status, req_id))
+
+    def list_pending_delete_requests(self) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM delete_requests WHERE status = 'pending' ORDER BY id DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_properties(
+        self,
+        status: Optional[str] = "aktif",
+        listing_type: Optional[str] = None,
+        query: Optional[str] = None,
+        max_price: Optional[int] = None,
+        limit: int = 20,
+    ) -> List[Dict[str, Any]]:
+        clauses: List[str] = []
+        params: List[Any] = []
+
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        if listing_type:
+            clauses.append("listing_type = ?")
+            params.append(listing_type)
+        if max_price and max_price > 0:
+            clauses.append("price <= ?")
+            params.append(max_price)
+        if query:
+            like = f"%{query.strip()}%"
+            clauses.append(
+                "(code LIKE ? OR title LIKE ? OR district LIKE ? OR neighborhood LIKE ? OR rooms LIKE ? OR features LIKE ?)"
+            )
+            params.extend([like, like, like, like, like, like])
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"SELECT * FROM properties {where_sql} ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+
+        with self.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_property_status(self, property_id: int, status: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE properties SET status = ? WHERE id = ?", (status, property_id))
+
+    def add_client_request(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO client_requests (
+                    telegram_user_id, client_name, phone, listing_type,
+                    property_type, city, district, neighborhood,
+                    rooms, max_price, notes, source, created_by, active, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                """,
+                (
+                    int(data.get("telegram_user_id", 0) or 0),
+                    data["client_name"],
+                    data.get("phone", ""),
+                    data["listing_type"],
+                    data.get("property_type", ""),
+                    data.get("city", ""),
+                    data.get("district", ""),
+                    data.get("neighborhood", ""),
+                    data.get("rooms", ""),
+                    int(data.get("max_price", 0) or 0),
+                    data.get("notes", ""),
+                    data.get("source", "office"),
+                    int(data.get("created_by", 0) or 0),
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM client_requests WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            return dict(row)
+
+    def get_client_request(self, req_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM client_requests WHERE id = ?", (req_id,)).fetchone()
+            return dict(row) if row else None
+
+    def close_client_request(self, req_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE client_requests SET active = 0 WHERE id = ?", (req_id,))
+
+    def _matches(self, prop: Dict[str, Any], req: Dict[str, Any]) -> bool:
+        if prop.get("listing_type") != req.get("listing_type"):
+            return False
+
+        req_ptype = (req.get("property_type") or "").lower().strip()
+        if req_ptype and req_ptype != "farketmez":
+            if req_ptype != (prop.get("property_type") or "").lower().strip():
+                return False
+
+        req_city = (req.get("city") or "").lower().strip()
+        if req_city and req_city != "farketmez":
+            if req_city not in (prop.get("city") or "").lower():
+                return False
+
+        req_district = (req.get("district") or "").lower().strip()
+        if req_district and req_district != "farketmez":
+            prop_dist = (prop.get("district") or "").lower()
+            prop_nb = (prop.get("neighborhood") or "").lower()
+            if req_district not in prop_dist and req_district not in prop_nb:
+                return False
+
+        req_nb = (req.get("neighborhood") or "").lower().strip()
+        if req_nb and req_nb != "farketmez":
+            if req_nb not in (prop.get("neighborhood") or "").lower():
+                return False
+
+        req_rooms = (req.get("rooms") or "").lower().replace(" ", "").strip()
+        if req_rooms and req_rooms != "farketmez":
+            if req_rooms not in (prop.get("rooms") or "").lower().replace(" ", ""):
+                return False
+
+        req_max_price = int(req.get("max_price") or 0)
+        prop_price = int(prop.get("price") or 0)
+        if req_max_price > 0 and prop_price > req_max_price:
+            return False
+
+        return True
+
+    def find_matching_requests(self, prop: Dict[str, Any]) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM client_requests WHERE active = 1 AND listing_type = ? ORDER BY id DESC",
+                (prop["listing_type"],),
+            ).fetchall()
+        return [dict(r) for r in rows if self._matches(prop, dict(r))]
+
+    def find_matching_properties(self, req: Dict[str, Any]) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM properties WHERE status = 'aktif' AND listing_type = ? ORDER BY id DESC",
+                (req["listing_type"],),
+            ).fetchall()
+        return [dict(r) for r in rows if self._matches(dict(r), req)]
+
+    def list_client_requests(self, limit: int = 20) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM client_requests WHERE active = 1 ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def add_seller_lead(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO seller_leads (
+                    telegram_user_id, name, phone, listing_type, district, details, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'yeni', ?)
+                """,
+                (
+                    int(data.get("telegram_user_id", 0) or 0),
+                    data["name"],
+                    data.get("phone", ""),
+                    data["listing_type"],
+                    data.get("district", ""),
+                    data.get("details", ""),
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM seller_leads WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            return dict(row)
+
+    def list_seller_leads(self, only_open: bool = True, limit: int = 20) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            if only_open:
+                rows = conn.execute(
+                    "SELECT * FROM seller_leads WHERE status != 'kapali' ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM seller_leads ORDER BY id DESC LIMIT ?", (limit,)
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_seller_lead(self, lead_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM seller_leads WHERE id = ?", (lead_id,)).fetchone()
+            return dict(row) if row else None
+
+    def update_seller_lead_status(self, lead_id: int, status: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE seller_leads SET status = ? WHERE id = ?", (status, lead_id))
+
+    # -------------------- DANIŞMAN YÖNETİMİ --------------------
+
+    def get_agent(self, user_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM agents WHERE telegram_user_id = ?", (user_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def is_admin(self, user_id: int) -> bool:
+        if user_id in settings.admin_ids:
+            return True
+        ag = self.get_agent(user_id)
+        return bool(ag and ag["role"] == "admin" and ag["status"] == "approved")
+
+    def is_approved_agent(self, user_id: int) -> bool:
+        if user_id in settings.admin_ids or user_id in settings.agent_ids:
+            return True
+        ag = self.get_agent(user_id)
+        return bool(ag and ag["status"] == "approved")
+
+    def upsert_agent_request(self, user_id: int, full_name: str, phone: str) -> Dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO agents (telegram_user_id, full_name, phone, role, status, created_at)
+                VALUES (?, ?, ?, 'agent', 'pending', ?)
+                ON CONFLICT(telegram_user_id) DO UPDATE SET
+                    full_name = excluded.full_name,
+                    phone = excluded.phone,
+                    status = CASE WHEN agents.role = 'admin' THEN 'approved' ELSE 'pending' END
+                """,
+                (user_id, full_name, phone, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM agents WHERE telegram_user_id = ?", (user_id,)
+            ).fetchone()
+            return dict(row)
+
+    def set_agent_status(self, user_id: int, status: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE agents SET status = ? WHERE telegram_user_id = ?", (status, user_id)
+            )
+
+    def list_agents(self) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM agents ORDER BY role DESC, status ASC, created_at DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_approved_agent_ids(self) -> List[int]:
+        ids = set(settings.admin_ids) | set(settings.agent_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT telegram_user_id FROM agents WHERE status = 'approved'"
+            ).fetchall()
+            for r in rows:
+                ids.add(int(r["telegram_user_id"]))
+        return sorted(ids)
+
+    # -------------------- FSBO & TAKİP CRM --------------------
+
+    def add_fsbo_lead(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO fsbo_leads (
+                    created_by, owner_name, phone, district, property_type,
+                    price, listing_url, next_call_at, status, notes, reminded, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    int(data.get("created_by", 0) or 0),
+                    data["owner_name"],
+                    data.get("phone", ""),
+                    data.get("district", ""),
+                    data.get("property_type", "Daire"),
+                    int(data.get("price", 0) or 0),
+                    data.get("listing_url", ""),
+                    data.get("next_call_at", ""),
+                    data.get("status", "yeni"),
+                    data.get("notes", ""),
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+    def list_fsbo_leads(self, only_due: bool = False, limit: int = 20) -> List[Dict[str, Any]]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            if only_due:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM fsbo_leads
+                    WHERE status != 'portfoye_donustu'
+                      AND next_call_at != ''
+                      AND next_call_at <= ?
+                    ORDER BY next_call_at ASC LIMIT ?
+                    """,
+                    (now, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM fsbo_leads ORDER BY id DESC LIMIT ?", (limit,)
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_fsbo_lead(self, fsbo_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (fsbo_id,)).fetchone()
+            return dict(row) if row else None
+
+    def update_fsbo_status(self, fsbo_id: int, status: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE fsbo_leads SET status = ? WHERE id = ?", (status, fsbo_id))
+
+    def set_fsbo_reminder(self, fsbo_id: int, next_call_at: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE fsbo_leads SET next_call_at = ?, reminded = 0 WHERE id = ?",
+                (next_call_at, fsbo_id),
+            )
+
+    def get_due_fsbo_reminders(self) -> List[Dict[str, Any]]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM fsbo_leads
+                WHERE reminded = 0
+                  AND status != 'portfoye_donustu'
+                  AND next_call_at != ''
+                  AND next_call_at <= ?
+                ORDER BY next_call_at ASC
+                """,
+                (now,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def mark_fsbo_reminded(self, fsbo_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE fsbo_leads SET reminded = 1 WHERE id = ?", (fsbo_id,))
+
+    def get_stats(self) -> Dict[str, int]:
+        with self.connect() as conn:
+            active_props = conn.execute(
+                "SELECT COUNT(*) FROM properties WHERE status = 'aktif'"
+            ).fetchone()[0]
+            total_props = conn.execute("SELECT COUNT(*) FROM properties").fetchone()[0]
+            active_reqs = conn.execute(
+                "SELECT COUNT(*) FROM client_requests WHERE active = 1"
+            ).fetchone()[0]
+            seller_leads = conn.execute(
+                "SELECT COUNT(*) FROM seller_leads WHERE status != 'kapali'"
+            ).fetchone()[0]
+            fsbo_open = conn.execute(
+                "SELECT COUNT(*) FROM fsbo_leads WHERE status != 'portfoye_donustu'"
+            ).fetchone()[0]
+        return {
+            "active_properties": active_props,
+            "total_properties": total_props,
+            "active_requests": active_reqs,
+            "seller_leads": seller_leads,
+            "fsbo_open": fsbo_open,
+        }
+
+
+db = Database()

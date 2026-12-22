@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from telegram.constants import ParseMode
+
+from config import DB_PATH, settings
+from customer_bot import build_customer_app
+from database import db
+from office_bot import build_office_app
+from services.formatting import format_price
+from services.fsbo_scripts import FSBO_STATUS_LABELS
+
+logging.basicConfig(
+    format="%(asctime)s [RUNNER] %(levelname)s: %(message)s",
+    level=logging.INFO,
+)
+logger = logging.getLogger(__name__)
+
+
+async def _fsbo_reminder_loop(office_app) -> None:
+    """Her 10 dakikada bir zamanı gelen FSBO / eski müşteri hatırlatmalarını gönderir."""
+    while True:
+        try:
+            due_leads = db.get_due_fsbo_reminders()
+            for lead in due_leads:
+                target_id = lead.get("created_by") or (settings.admin_ids[0] if settings.admin_ids else 0)
+                if not target_id:
+                    continue
+                msg = (
+                    "⏰ <b>FSBO / GERİ ARAMA HATIRLATMASI!</b>\n\n"
+                    f"👤 <b>{lead['owner_name']}</b>\n"
+                    f"📞 {lead['phone'] or '-'}\n"
+                    f"🏠 {lead['property_type']} | 💰 {format_price(lead['price']) if lead['price'] else '-'}\n"
+                    f"📊 Durum: {FSBO_STATUS_LABELS.get(lead['status'], lead['status'])}\n"
+                    + (f"🔗 {lead['listing_url']}" if lead.get("listing_url") else f"📍 {lead.get('district', '')}")
+                )
+                try:
+                    await office_app.bot.send_message(
+                        chat_id=int(target_id), text=msg, parse_mode=ParseMode.HTML
+                    )
+                    db.mark_fsbo_reminded(lead["id"])
+                except Exception as exc:
+                    logger.warning("FSBO hatırlatması gönderilemedi (id=%s): %s", lead["id"], exc)
+        except Exception as exc:
+            logger.warning("FSBO hatırlatma döngüsü hatası: %s", exc)
+        await asyncio.sleep(600)
+
+
+async def _daily_db_backup_loop(office_app) -> None:
+    """Her 24 saatte bir emlak.db veritabanını Ham Medya Arşiv Kanalına yedekler."""
+    while True:
+        await asyncio.sleep(86400)
+        try:
+            channel_id = settings.raw_archive_channel_id
+            if not channel_id or not DB_PATH.exists():
+                continue
+            caption = f"💾 <b>{settings.office_name} — Günlük Otomatik Veritabanı Yedeği (emlak.db)</b>"
+            await office_app.bot.send_document(
+                chat_id=channel_id,
+                document=DB_PATH.read_bytes(),
+                filename="emlak.db",
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+            )
+            logger.info("Günlük DB yedeği arşiv kanalına gönderildi.")
+        except Exception as exc:
+            logger.warning("Günlük DB yedekleme hatası: %s", exc)
+
+
+async def main() -> None:
+    apps = []
+    office_app = None
+
+    if settings.office_bot_token and "BURAYA_" not in settings.office_bot_token:
+        office_app = build_office_app()
+        apps.append(("Ofis Botu", office_app))
+    else:
+        logger.warning("OFFICE_BOT_TOKEN ayarlı değil; Ofis Botu başlatılmadı.")
+
+    if settings.customer_bot_token and "BURAYA_" not in settings.customer_bot_token:
+        apps.append(("Müşteri Botu", build_customer_app()))
+    else:
+        logger.warning("CUSTOMER_BOT_TOKEN ayarlı değil; Müşteri Botu başlatılmadı.")
+
+    if not apps:
+        logger.error("Hiçbir bot token'ı tanımlı değil! Lütfen .env dosyasını doldurun.")
+        return
+
+    for name, app in apps:
+        await app.initialize()
+        await app.start()
+        await app.updater.start_polling()
+        logger.info("%s çalışıyor!", name)
+
+    reminder_task = asyncio.create_task(_fsbo_reminder_loop(office_app)) if office_app else None
+    backup_task = asyncio.create_task(_daily_db_backup_loop(office_app)) if office_app else None
+
+    try:
+        await asyncio.Event().wait()
+    finally:
+        if reminder_task:
+            reminder_task.cancel()
+        if backup_task:
+            backup_task.cancel()
+        for name, app in apps:
+            logger.info("%s durduruluyor...", name)
+            await app.updater.stop()
+            await app.stop()
+            await app.shutdown()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
