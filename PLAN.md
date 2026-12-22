@@ -31,12 +31,16 @@
 - **Yedekleme & Kaynak Kod Yönetimi:**
   - Tek tıkla `💾 Veritabanını Telegram'a Yedekle` + her 24 saatte bir otomatik `emlak.db` arşiv yedeği.
   - Özel GitHub deposu (`ramosis/imza-emlak-bot`), `Dockerfile`, `docker-compose.yml`, `deploy_vm.sh`, `baslat.bat`.
+- **7/24 Bulut Sunucu (Canlıda):**
+  - Google Cloud Always Free `e2-micro` (`imza-bot-vm`, `us-east1-b`, Ubuntu 24.04 LTS, 30 GB Standard disk, 2 GB swap) üzerinde sıfır-disk Docker dağıtımı aktif.
+  - Aylık bütçe uyarısı (`imza-free-guard`, `₺1,00` TRY — %50/%90/%100 e-posta bildirimi) aktif.
+- **Resmi İmza GYO Logosu (Çift Tema):**
+  - Şeffaf `assets/logo.png` (koyu tema / fotoğraf üstü) ve `assets/logo_dark.png` (krem/açık tema) oluşturuldu; Story, Post, Karusel, Outro ve `SATILDI / KİRALANDI` kartlarına otomatik eklenir.
 
 ---
 
 ## 📋 Gelecek İyileştirmeler (Opsiyonel)
-- **7/24 Bulut Sunucu (Google Cloud Always Free `e2-micro`):** `imza-bot-vm` üzerinde sıfır-disk Docker dağıtımı (devam ediyor).
 - **Otomatik Sosyal Medya Yayınlama (Make.com / n8n):** Telegram hazır içerik kanalından Instagram / Facebook / TikTok paylaşım otomasyonu (API izinleri/Meta işletme hesabı bağlantısı sonrası).
 - **Çoklu Dil Desteği:** Almanca ve İngilizce sosyal medya metinleri ile Müşteri Botu dil seçimi.
-- **Kurumsal Marka İnce Ayarları:** Özel ofis logosu (`assets/logo.png`), Reels arka plan müziği (`assets/music.mp3`) ve `.env` üzerinde gerçek `OFFICE_AUTH_NO` tanımlaması.
+- **Kurumsal Marka İnce Ayarları:** Reels arka plan müziği (`assets/music.mp3`) ve `.env` üzerinde gerçek `OFFICE_AUTH_NO` tanımlaması.
 - **Haftalık Ofis Performans Raporu:** Danışman bazlı arama, randevu, portföy kazanım ve satış özetleri.

@@ -271,8 +271,13 @@ def _paste_logo(
     xy: Tuple[int, int],
     max_size: Tuple[int, int] = (190, 90),
     anchor: str = "ra",
+    for_light_bg: bool = False,
 ) -> bool:
     logo_path = settings.office_logo_path
+    if for_light_bg:
+        dark_variant = logo_path.with_name(f"{logo_path.stem}_dark{logo_path.suffix}")
+        if dark_variant.exists():
+            logo_path = dark_variant
     if not logo_path.exists():
         return False
     try:
@@ -362,7 +367,7 @@ def _draw_top_header(
     )
 
     # Sağ üst: logo veya zarif serif marka imzası
-    if not _paste_logo(canvas, (w - pad, pad - 4), max_size=(190, 72), anchor="ra"):
+    if not _paste_logo(canvas, (w - pad, pad - 10), max_size=(165, 115), anchor="ra", for_light_bg=False):
         font_brand = _load_serif_font(26, bold=True)
         _draw_tracked_text(
             draw,
@@ -534,7 +539,8 @@ def _render_minimal_cream_cover(
     if loc:
         _draw_tracked_text(draw, (pad_x, cy), loc, font_loc, fill=th["accent"], tracking=4.0)
 
-    if not _paste_logo(canvas, (w - pad_x, cy - 14), max_size=(150, 52), anchor="ra"):
+    has_logo = _paste_logo(canvas, (w - pad_x, cy - 28), max_size=(145, 92), anchor="ra", for_light_bg=True)
+    if not has_logo:
         font_brand = _load_serif_font(22, bold=True)
         _draw_tracked_text(
             draw,
@@ -545,7 +551,7 @@ def _render_minimal_cream_cover(
             tracking=3.5,
             anchor="ra",
         )
-    cy += 48 if is_story else 40
+    cy += (64 if is_story else 54) if has_logo else (48 if is_story else 40)
 
     # Başlık (büyük zarif serif)
     font_title = _load_serif_font(50 if is_story else 44, bold=False)
@@ -619,7 +625,7 @@ def _render_clean_room_canvas(
     pad = frame_margin + 28
 
     # Üst sağ zarif marka adı / logo
-    if not _paste_logo(canvas, (w - pad, pad - 4), max_size=(160, 60), anchor="ra"):
+    if not _paste_logo(canvas, (w - pad, pad - 8), max_size=(135, 92), anchor="ra", for_light_bg=False):
         font_brand = _load_serif_font(22, bold=True)
         _draw_tracked_text(
             draw,
@@ -705,8 +711,8 @@ def _render_outro_canvas(
     cy = int(h * 0.24)
 
     # Üst logo veya büyük marka adı
-    if _paste_logo(canvas, (center_x, cy), max_size=(280, 140), anchor="mm"):
-        cy += 110
+    if _paste_logo(canvas, (center_x, cy), max_size=(300, 230), anchor="mm", for_light_bg=th["is_light"]):
+        cy += 155
     else:
         font_brand = _load_serif_font(62, bold=True)
         _draw_tracked_text(
@@ -720,17 +726,17 @@ def _render_outro_canvas(
         )
         cy += 64
 
-    font_sub = _load_sans_font(18, light=True)
-    _draw_tracked_text(
-        draw,
-        (center_x, cy),
-        "GAYRİMENKUL & YATIRIM DANIŞMANLIĞI",
-        font_sub,
-        fill=th["text_muted"],
-        tracking=4.5,
-        anchor="mm",
-    )
-    cy += 58
+        font_sub = _load_sans_font(18, light=True)
+        _draw_tracked_text(
+            draw,
+            (center_x, cy),
+            "GAYRİMENKUL & YATIRIM DANIŞMANLIĞI",
+            font_sub,
+            fill=th["text_muted"],
+            tracking=4.5,
+            anchor="mm",
+        )
+        cy += 58
 
     draw.line([(center_x - 110, cy), (center_x + 110, cy)], fill=th["accent"], width=2)
     cy += 64
@@ -873,6 +879,7 @@ def generate_sold_card(
 
     band_h = 400
     band_top = (h - band_h) // 2
+    _paste_logo(canvas, (w // 2, band_top - 110), max_size=(210, 145), anchor="mm", for_light_bg=False)
     _draw_glass_card(
         canvas,
         (68, band_top, w - 68, band_top + band_h),
