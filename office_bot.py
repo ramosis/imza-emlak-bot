@@ -30,7 +30,13 @@ from services.archive import (
 from services.content_generator import generate_social_pack
 from services.formatting import format_price, format_property_card, listing_label, parse_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, reminder_iso_from_days
-from services.ingest_server import extract_portal_and_id, guess_title_from_url, normalize_listing_url
+from services.ingest_server import (
+    build_review_channel_caption,
+    extract_portal_and_id,
+    guess_title_from_url,
+    normalize_listing_url,
+    post_review_item_to_channel,
+)
 from services.locations import (
     CITIES,
     DEFAULT_CITY,
@@ -238,6 +244,18 @@ async def handle_channel_bind(update: Update, context: ContextTypes.DEFAULT_TYPE
         await context.bot.send_message(
             chat_id=chat_id,
             text=f"✅ Bu kanal <b>İşlenmiş İçerik & Reels Arşivi</b> olarak bağlandı!\nKanal ID: <code>{chat_id}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    elif cmd == "/inceleme_kanali":
+        settings.review_channel_id = chat_id
+        update_env_var("REVIEW_CHANNEL_ID", str(chat_id))
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=(
+                f"✅ Bu kanal <b>İlan İnceleme & FSBO Arama Kanalı</b> olarak bağlandı!\n"
+                f"Kanal ID: <code>{chat_id}</code>\n\n"
+                "Artık Chrome eklentisinden veya sohbetten gelen yeni ilanlar fotoğraflarıyla buraya tek tek düşecek."
+            ),
             parse_mode=ParseMode.HTML,
         )
 
@@ -2260,6 +2278,114 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
         return
 
+    # -------------------- İNCELEME KANALI BUTONLARI (chrev:) --------------------
+    if data.startswith("chrev:"):
+        _, action, rev_id_s = data.split(":")
+        rev_id = int(rev_id_s)
+        it = db.get_review_listing(rev_id)
+        if not it:
+            return
+        uid = query.from_user.id
+        ag = db.get_agent(uid)
+        agent_name = ag["full_name"] if ag else (query.from_user.full_name or str(uid))
+
+        async def _edit_channel_post(badge: str, reply_kb: InlineKeyboardMarkup | None = None) -> None:
+            new_cap = build_review_channel_caption(db.get_review_listing(rev_id) or it, badge_line=badge)
+            try:
+                if query.message and query.message.photo:
+                    await query.edit_message_caption(caption=new_cap[:1020], reply_markup=reply_kb, parse_mode=ParseMode.HTML)
+                else:
+                    await query.edit_message_text(text=new_cap, reply_markup=reply_kb, parse_mode=ParseMode.HTML)
+            except Exception as exc:
+                logger.debug("Kanal mesajı güncellenemedi: %s", exc)
+
+        if action == "skip":
+            db.update_review_listing_status(rev_id, "uygun_degil", assigned_to=uid)
+            await _edit_channel_post(f"⏭ <b>Pas Geçildi</b> ({agent_name})")
+            return
+
+        if action == "agency":
+            db.upsert_review_listing({**it, "seller_type": "Emlak Ofisi / Firma"})
+            db.update_review_listing_status(rev_id, "uygun_degil", assigned_to=uid)
+            await _edit_channel_post(f"🏢 <b>Emlak Ofisi Olarak İşaretlendi</b> ({agent_name})")
+            return
+
+        if action == "fsbo":
+            lead = db.add_fsbo_lead(
+                {
+                    "created_by": uid,
+                    "owner_name": it.get("advertiser_name") or it["title"][:45],
+                    "phone": it.get("advertiser_phone") or "",
+                    "district": it.get("location_text") or "Kütahya / Merkez",
+                    "property_type": "Daire",
+                    "price": int(it.get("price") or 0),
+                    "listing_url": it["url"],
+                    "photo_url": it.get("photo_url") or "",
+                    "next_call_at": reminder_iso_from_days(25),
+                    "status": "yeni",
+                    "notes": f"Kanal #{rev_id} ({it.get('specs_text', '')})".strip(),
+                }
+            )
+            db.update_review_listing_status(rev_id, "fsbo_aktarildi", assigned_to=uid)
+            await _edit_channel_post(f"⏰ <b>FSBO Takibe Alındı (#{lead['id']})</b> — {agent_name}")
+            return
+
+        if action == "call":
+            db.update_review_listing_status(rev_id, "inceleniyor", assigned_to=uid)
+            re_kb = InlineKeyboardMarkup(
+                [[InlineKeyboardButton("📞 Bilgileri Tekrar Önüme Getir", callback_data=f"chrev:call:{rev_id}")]]
+            )
+            await _edit_channel_post(f"📞 <b>Arıyor: {agent_name}</b>", reply_kb=re_kb)
+
+            call_kb = InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton("⏰ FSBO (+25 Gün)", callback_data=f"rev:to_fsbo:{rev_id}"),
+                        InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:rev:{rev_id}"),
+                    ],
+                    [
+                        InlineKeyboardButton("📞 Arandı (Tamam)", callback_data=f"rev:st:{rev_id}:arandi"),
+                        InlineKeyboardButton("🚫 Uygun Değil", callback_data=f"rev:st:{rev_id}:uygun_degil"),
+                    ],
+                    [InlineKeyboardButton("💬 FSBO İtiraz Kartları", callback_data="fsbo:scripts")],
+                ]
+            )
+            seller_badge = f" ({it['seller_type']})" if it.get("seller_type") else ""
+            call_text = (
+                f"📞 <b>ARAMA KARTI — İlan #{rev_id}</b>\n\n"
+                f"📌 <b>{it['title']}</b>\n"
+                f"👤 Yayınlayan: <b>{it.get('advertiser_name') or '-'}</b>{seller_badge}\n"
+                f"📱 Telefon: <code>{it.get('advertiser_phone') or '-'}</code>\n"
+                f"💰 Fiyat: <b>{format_price(it['price']) if it.get('price') else '-'}</b>\n"
+                f"📍 Konum: {it.get('location_text') or '-'}\n"
+                f"📐 Özellik: {it.get('specs_text') or '-'} | 🗓 {it.get('listing_date') or '-'}\n"
+                f"🔗 {it['url']}\n\n"
+                "💬 <i>Kısa Giriş: \"Merhaba, ben İmza GYO'dan arıyorum. Bölgenizde aktif alıcılarımız var, mülkünüz hâlâ satılık/kiralık mı?\"</i>"
+            )
+            try:
+                photo_url = (it.get("photo_url") or "").strip()
+                if photo_url.startswith("http"):
+                    try:
+                        await context.bot.send_photo(
+                            chat_id=uid,
+                            photo=photo_url,
+                            caption=call_text[:1020],
+                            reply_markup=call_kb,
+                            parse_mode=ParseMode.HTML,
+                        )
+                        return
+                    except Exception:
+                        pass
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=call_text,
+                    reply_markup=call_kb,
+                    parse_mode=ParseMode.HTML,
+                )
+            except Exception as exc:
+                logger.warning("Arama kartı DM gönderilemedi (%s): %s", uid, exc)
+            return
+
     # -------------------- İNCELENECEK İLANLAR HAVUZU --------------------
     if data == "menu:review" or data.startswith("rev:list:"):
         status_filter = data.split(":")[2] if data.startswith("rev:list:") else "all"
@@ -2946,6 +3072,12 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                         invite_lines.append(f"• ✨ Hazır İçerik & Reels: {inv.invite_link}")
                     except Exception as exc:
                         logger.warning("Hazır içerik davet linki oluşturulamadı: %s", exc)
+                if settings.review_channel_id:
+                    try:
+                        inv = await context.bot.create_chat_invite_link(chat_id=settings.review_channel_id)
+                        invite_lines.append(f"• 🔍 İlan İnceleme Kanalı: {inv.invite_link}")
+                    except Exception as exc:
+                        logger.warning("İnceleme kanalı davet linki oluşturulamadı: %s", exc)
                 inv_block = (
                     "\n\n<b>Arşiv Kanallarımıza Katılın:</b>\n" + "\n".join(invite_lines)
                     if invite_lines
@@ -4057,6 +4189,8 @@ async def handle_quick_url(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             ],
         ]
     )
+    if created and settings.review_channel_id:
+        await post_review_item_to_channel(context.bot, item)
     await update.message.reply_text(
         f"{tag}\n\n📌 <b>{item['title']}</b>\n🔗 {item['url']}",
         reply_markup=kb,

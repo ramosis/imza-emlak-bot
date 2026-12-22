@@ -67,6 +67,7 @@ class Settings:
     )
     raw_archive_channel_id: int = _parse_int(os.getenv("RAW_ARCHIVE_CHANNEL_ID", "0"))
     processed_archive_channel_id: int = _parse_int(os.getenv("PROCESSED_ARCHIVE_CHANNEL_ID", "0"))
+    review_channel_id: int = _parse_int(os.getenv("REVIEW_CHANNEL_ID", "0"))
     office_name: str = os.getenv("OFFICE_NAME", "Emlak Ofisi").strip()
     office_phone: str = os.getenv("OFFICE_PHONE", "").strip()
     office_instagram: str = os.getenv("OFFICE_INSTAGRAM", "").strip()

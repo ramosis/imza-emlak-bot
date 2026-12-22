@@ -46,6 +46,66 @@ def guess_title_from_url(url: str) -> str:
     return " ".join(words)[:110] or "İncelenecek İlan"
 
 
+def build_review_channel_caption(item: Dict[str, Any], badge_line: str = "") -> str:
+    price_str = format_price(item["price"]) if item.get("price") else "-"
+    seller_badge = f" ({item['seller_type']})" if item.get("seller_type") else ""
+    lines = [
+        f"🔍 <b>İlan #{item['id']}</b> ({str(item.get('portal') or 'sahibinden').capitalize()})",
+        f"📌 <b>{item['title']}</b>",
+        f"💰 Fiyat: <b>{price_str}</b>",
+        f"📍 Konum: {item.get('location_text') or '-'}",
+        f"📐 {item.get('specs_text') or '-'} | 🗓 {item.get('listing_date') or '-'}",
+        f"👤 Yayınlayan: <b>{item.get('advertiser_name') or '-'}</b>{seller_badge}",
+        f"📞 Telefon: <code>{item.get('advertiser_phone') or '-'}</code>",
+        f"🔗 {item['url']}",
+    ]
+    if badge_line:
+        lines.append(f"\n{badge_line}")
+    return "\n".join(lines)
+
+
+def build_review_channel_kb(rev_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("📞 Ara (Bilgileri Önüme Getir)", callback_data=f"chrev:call:{rev_id}")],
+            [
+                InlineKeyboardButton("⏭ Pas Geç", callback_data=f"chrev:skip:{rev_id}"),
+                InlineKeyboardButton("🏢 Emlak Ofisi İşaretle", callback_data=f"chrev:agency:{rev_id}"),
+            ],
+            [InlineKeyboardButton("⏰ FSBO Takibe Al (+25 Gün)", callback_data=f"chrev:fsbo:{rev_id}")],
+        ]
+    )
+
+
+async def post_review_item_to_channel(bot, item: Dict[str, Any]) -> None:
+    if not settings.review_channel_id:
+        return
+    caption = build_review_channel_caption(item)
+    kb = build_review_channel_kb(int(item["id"]))
+    photo_url = (item.get("photo_url") or "").strip()
+    if photo_url.startswith("http"):
+        try:
+            await bot.send_photo(
+                chat_id=settings.review_channel_id,
+                photo=photo_url,
+                caption=caption[:1020],
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        except Exception as exc:
+            logger.debug("Kanal fotoğrafı gönderilemedi (%s), metin olarak gönderiliyor: %s", photo_url, exc)
+    try:
+        await bot.send_message(
+            chat_id=settings.review_channel_id,
+            text=caption,
+            reply_markup=kb,
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception as exc:
+        logger.warning("İnceleme kanalına ilan gönderilemedi: %s", exc)
+
+
 async def _notify_ingested(
     office_app,
     target_id: int,
@@ -89,6 +149,10 @@ async def _notify_ingested(
     if len(combined) > 8:
         lines.append(f"<i>...ve {len(combined) - 8} ilan daha</i>")
     buttons.append([InlineKeyboardButton("📋 Tüm İncelenecek İlanlar", callback_data="menu:review")])
+
+    if settings.review_channel_id:
+        for item in added_items:
+            await post_review_item_to_channel(office_app.bot, item)
 
     try:
         await office_app.bot.send_message(
