@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <title>İmza GYO İlan Toplayıcı</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="hdr">
+    <div>
+      <div class="brand">İMZA GYO</div>
+      <div class="sub">İlan İnceleme Toplayıcı</div>
+    </div>
+    <button id="btn-settings-toggle" class="icon-btn" title="Ayarlar">⚙️</button>
+  </header>
+
+  <section id="settings-panel" class="panel hidden">
+    <label>Sunucu API Adresi
+      <input id="cfg-url" type="text" placeholder="http://34.74.169.214:8787" />
+    </label>
+    <label>API Anahtarı (INGEST_API_KEY)
+      <input id="cfg-key" type="password" placeholder="imza_..." />
+    </label>
+    <label>Telegram Kullanıcı ID (/id)
+      <input id="cfg-uid" type="text" placeholder="9223865643" />
+    </label>
+    <button id="btn-save-cfg" class="btn primary full">💾 Ayarları Kaydet</button>
+  </section>
+
+  <main id="main-panel">
+    <div class="filters">
+      <span class="lbl">Tarih Filtresi:</span>
+      <button class="chip active" data-days="all">Tümü</button>
+      <button class="chip" data-days="1">Bugün</button>
+      <button class="chip" data-days="3">Son 3 Gün</button>
+      <button class="chip" data-days="7">Son 7 Gün</button>
+    </div>
+
+    <div class="toolbar">
+      <label class="chk-all">
+        <input type="checkbox" id="chk-select-all" checked />
+        <span>Tümünü Seç (<span id="count-visible">0</span>)</span>
+      </label>
+      <button id="btn-rescan" class="link-btn">🔄 Yeniden Tara</button>
+    </div>
+
+    <div id="list-box" class="list-box">
+      <div class="empty">Aktif sekme taranıyor...</div>
+    </div>
+
+    <div class="actions">
+      <button id="btn-send" class="btn primary">📤 Seçilenleri Bota Gönder</button>
+      <button id="btn-copy" class="btn secondary">📋 Linkleri Kopyala</button>
+    </div>
+    <div id="status-msg" class="status"></div>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -76,6 +76,8 @@ class Settings:
     office_logo_path: Path = BASE_DIR / os.getenv("OFFICE_LOGO_PATH", "assets/logo.png")
     reels_music_path: Path = BASE_DIR / os.getenv("REELS_MUSIC_PATH", "assets/music.mp3")
     default_lang: str = os.getenv("DEFAULT_LANG", "tr").strip().lower()
+    ingest_api_key: str = os.getenv("INGEST_API_KEY", "").strip()
+    ingest_port: int = _parse_int(os.getenv("INGEST_PORT", "8787"), 8787)
 
 
 settings = Settings()

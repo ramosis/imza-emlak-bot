@@ -30,6 +30,7 @@ from services.archive import (
 from services.content_generator import generate_social_pack
 from services.formatting import format_price, format_property_card, listing_label, parse_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, reminder_iso_from_days
+from services.ingest_server import extract_portal_and_id, guess_title_from_url, normalize_listing_url
 from services.locations import (
     CITIES,
     DEFAULT_CITY,
@@ -278,9 +279,10 @@ def _main_menu_keyboard(user_id: int = 0) -> InlineKeyboardMarkup:
             InlineKeyboardButton("📞 FSBO & Takip CRM", callback_data="menu:fsbo"),
         ],
         [
+            InlineKeyboardButton("🔍 İncelenecek İlanlar", callback_data="menu:review"),
             InlineKeyboardButton("🤝 Satıcı Başvuruları", callback_data="menu:seller_leads"),
-            InlineKeyboardButton("📊 Ofis Özeti", callback_data="menu:stats"),
         ],
+        [InlineKeyboardButton("📊 Ofis Özeti", callback_data="menu:stats")],
     ]
     if user_id and db.is_admin(user_id):
         rows.append(
@@ -1396,6 +1398,27 @@ async def convert_lead_to_prop_start(update: Update, context: ContextTypes.DEFAU
         if lead.get("details"):
             summary_lines.append(f"📝 {lead['details']}")
         src_title = f"Satıcı Başvurusu #{lead_id}"
+    elif lead_kind == "rev":
+        lead = db.get_review_listing(lead_id)
+        if not lead:
+            await query.edit_message_text("İlan kaydı bulunamadı.", reply_markup=_main_menu_keyboard(user_id))
+            return ConversationHandler.END
+        new_prop["portal_url"] = lead.get("url", "")
+        notes_parts = [f"İnceleme #{lead_id}"]
+        if lead.get("title"):
+            notes_parts.append(lead["title"])
+        if lead.get("price"):
+            notes_parts.append(f"İlan fiyatı: {format_price(lead['price'])}")
+        if lead.get("specs_text"):
+            notes_parts.append(lead["specs_text"])
+        new_prop["owner_notes"] = " | ".join(notes_parts)
+        summary_lines.append(f"📌 {lead.get('title', '-')}")
+        if lead.get("price"):
+            summary_lines.append(f"💰 {format_price(lead['price'])}")
+        if lead.get("location_text"):
+            summary_lines.append(f"📍 {lead['location_text']}")
+        src_title = f"İncelenecek İlan #{lead_id}"
+        db.update_review_listing_status(lead_id, "portfoy_oldu", assigned_to=user_id)
     else:
         lead = db.get_fsbo_lead(lead_id)
         if not lead:
@@ -2189,6 +2212,145 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await query.edit_message_text(
             "✅ Başvuru kapatıldı.",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Başvurular", callback_data="menu:seller_leads")]]),
+        )
+        return
+
+    # -------------------- İNCELENECEK İLANLAR HAVUZU --------------------
+    if data == "menu:review" or data.startswith("rev:list:"):
+        status_filter = data.split(":")[2] if data.startswith("rev:list:") else "all"
+        db_status = None if status_filter == "all" else status_filter
+        items = db.list_review_listings(status=db_status, limit=20)
+        filter_row = [
+            InlineKeyboardButton("🆕 Yeni", callback_data="rev:list:yeni"),
+            InlineKeyboardButton("👀 İnceleniyor", callback_data="rev:list:inceleniyor"),
+            InlineKeyboardButton("📞 Arandı", callback_data="rev:list:arandi"),
+            InlineKeyboardButton("📋 Tümü", callback_data="rev:list:all"),
+        ]
+        buttons = [filter_row]
+        rev_icons = {"yeni": "🆕", "inceleniyor": "👀", "arandi": "📞", "fsbo_aktarildi": "⏰", "portfoy_oldu": "✅"}
+        for it in items:
+            ico = rev_icons.get(it["status"], "🔹")
+            p_str = format_price(it["price"]) if it.get("price") else "-"
+            buttons.append(
+                [
+                    InlineKeyboardButton(
+                        f"{ico} {it['title'][:30]} | {p_str}",
+                        callback_data=f"rev:view:{it['id']}",
+                    )
+                ]
+            )
+        buttons.append([InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")])
+        await _safe_edit_or_send(
+            query,
+            f"🔍 <b>İncelenecek İlanlar ({len(items)})</b>\n"
+            "<i>Chrome eklentisinden veya sohbete yapıştırdığınız Sahibinden/Hepsiemlak linkleri burada toplanır.</i>",
+            context=context,
+            reply_markup=InlineKeyboardMarkup(buttons),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data.startswith("rev:view:"):
+        rev_id = int(data.split(":")[2])
+        it = db.get_review_listing(rev_id)
+        if not it:
+            await _safe_edit_or_send(query, "İlan kaydı bulunamadı.", context=context, reply_markup=_main_menu_keyboard(query.from_user.id))
+            return
+        rev_labels = {
+            "yeni": "🆕 Yeni",
+            "inceleniyor": "👀 İnceleniyor",
+            "arandi": "📞 Arandı",
+            "uygun_degil": "🚫 Uygun Değil",
+            "fsbo_aktarildi": "⏰ FSBO'ya Aktarıldı",
+            "portfoy_oldu": "✅ Portföy Oldu",
+        }
+        assignee = "-"
+        if it.get("assigned_to"):
+            ag = db.get_agent(int(it["assigned_to"]))
+            assignee = ag["full_name"] if ag else str(it["assigned_to"])
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("👀 Ben İnceliyorum", callback_data=f"rev:claim:{rev_id}"),
+                    InlineKeyboardButton("📞 Arandı", callback_data=f"rev:st:{rev_id}:arandi"),
+                ],
+                [
+                    InlineKeyboardButton("⏰ FSBO Takibe Al (+25 Gün)", callback_data=f"rev:to_fsbo:{rev_id}"),
+                    InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:rev:{rev_id}"),
+                ],
+                [InlineKeyboardButton("🚫 Uygun Değil", callback_data=f"rev:st:{rev_id}:uygun_degil")],
+                [InlineKeyboardButton("⬅️ İncelenecek İlanlar", callback_data="menu:review")],
+            ]
+        )
+        await _safe_edit_or_send(
+            query,
+            f"🔍 <b>İncelenecek İlan #{rev_id}</b> ({it['portal'].capitalize()})\n\n"
+            f"📌 <b>{it['title']}</b>\n"
+            f"💰 Fiyat: <b>{format_price(it['price']) if it.get('price') else '-'}</b>\n"
+            f"📍 Konum: {it.get('location_text') or '-'}\n"
+            f"🗓 İlan Tarihi: {it.get('listing_date') or '-'}\n"
+            f"📐 Özellik: {it.get('specs_text') or '-'}\n"
+            f"📊 Durum: <b>{rev_labels.get(it['status'], it['status'])}</b> | 👤 İlgilenen: <b>{assignee}</b>\n"
+            f"🔗 {it['url']}",
+            context=context,
+            reply_markup=kb,
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data.startswith("rev:claim:"):
+        rev_id = int(data.split(":")[2])
+        db.update_review_listing_status(rev_id, "inceleniyor", assigned_to=query.from_user.id)
+        it = db.get_review_listing(rev_id)
+        if it:
+            await query.edit_message_text(
+                f"👀 <b>{it['title']}</b> sizin üzerinize alındı (İnceleniyor).",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ İlana Dön", callback_data=f"rev:view:{rev_id}")]]),
+                parse_mode=ParseMode.HTML,
+            )
+        return
+
+    if data.startswith("rev:st:"):
+        _, _, rev_id_s, new_st = data.split(":")
+        rev_id = int(rev_id_s)
+        db.update_review_listing_status(rev_id, new_st, assigned_to=query.from_user.id)
+        await query.edit_message_text(
+            f"✅ İlan durumu güncellendi: <b>{new_st}</b>",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ İncelenecek İlanlar", callback_data="menu:review")]]),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data.startswith("rev:to_fsbo:"):
+        rev_id = int(data.split(":")[2])
+        it = db.get_review_listing(rev_id)
+        if not it:
+            return
+        lead = db.add_fsbo_lead(
+            {
+                "created_by": query.from_user.id,
+                "owner_name": it["title"][:45],
+                "phone": "",
+                "district": it.get("location_text") or "Kütahya / Merkez",
+                "property_type": "Daire",
+                "price": int(it.get("price") or 0),
+                "listing_url": it["url"],
+                "next_call_at": reminder_iso_from_days(25),
+                "status": "yeni",
+                "notes": f"İnceleme #{rev_id} ({it.get('specs_text', '')})",
+            }
+        )
+        db.update_review_listing_status(rev_id, "fsbo_aktarildi", assigned_to=query.from_user.id)
+        await query.edit_message_text(
+            f"⏰ <b>FSBO Takibe Aktarıldı (#{lead['id']})!</b>\n"
+            f"25 gün sonrası ({lead['next_call_at'][:10]}) için otomatik geri arama hatırlatması kuruldu.",
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("📞 FSBO Kaydını Aç", callback_data=f"fsbo:view:{lead['id']}")],
+                    [InlineKeyboardButton("⬅️ İncelenecek İlanlar", callback_data="menu:review")],
+                ]
+            ),
+            parse_mode=ParseMode.HTML,
         )
         return
 
@@ -3404,6 +3566,51 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             )
 
 
+async def handle_quick_url(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Sohbete doğrudan yapıştırılan veya paylaşılan Sahibinden/Hepsiemlak linklerini yakalar."""
+    if not update.message or not update.message.text or not update.effective_user:
+        return
+    uid = update.effective_user.id
+    if not _is_authorized(uid):
+        return
+    txt = update.message.text.strip()
+    low = txt.lower()
+    if not ("sahibinden.com" in low or "hepsiemlak.com" in low):
+        return
+    import re as _re
+    m = _re.search(r"https?://[^\s]+", txt)
+    if not m:
+        return
+    norm_url = normalize_listing_url(m.group(0))
+    if not norm_url:
+        return
+    portal, ext_id = extract_portal_and_id(norm_url)
+    item, created = db.upsert_review_listing(
+        {
+            "url": norm_url,
+            "portal": portal,
+            "external_id": ext_id,
+            "title": guess_title_from_url(norm_url),
+            "added_by": uid,
+        }
+    )
+    tag = "🆕 <b>İncelenecek İlan Eklendi!</b>" if created else "ℹ️ <b>Bu ilan zaten inceleme havuzunda kayıtlı:</b>"
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("🔍 İlan Kartını Aç / İşaretle", callback_data=f"rev:view:{item['id']}")],
+            [
+                InlineKeyboardButton("👀 Ben İnceliyorum", callback_data=f"rev:claim:{item['id']}"),
+                InlineKeyboardButton("⏰ FSBO (+25 Gün)", callback_data=f"rev:to_fsbo:{item['id']}"),
+            ],
+        ]
+    )
+    await update.message.reply_text(
+        f"{tag}\n\n📌 <b>{item['title']}</b>\n🔗 {item['url']}",
+        reply_markup=kb,
+        parse_mode=ParseMode.HTML,
+    )
+
+
 def build_office_app() -> Application:
     if not settings.office_bot_token or "BURAYA_" in settings.office_bot_token:
         raise RuntimeError("OFFICE_BOT_TOKEN .env dosyasında tanımlı değil.")
@@ -3413,7 +3620,7 @@ def build_office_app() -> Application:
     add_prop_conv = ConversationHandler(
         entry_points=[
             CallbackQueryHandler(add_prop_start, pattern="^menu:add_prop$"),
-            CallbackQueryHandler(convert_lead_to_prop_start, pattern="^convert:(slead|fsbo):"),
+            CallbackQueryHandler(convert_lead_to_prop_start, pattern="^convert:(slead|fsbo|rev):"),
             CommandHandler("ekle", add_prop_start),
         ],
         states={
@@ -3589,6 +3796,7 @@ def build_office_app() -> Application:
     app.add_handler(add_req_conv)
     app.add_handler(search_conv)
     app.add_handler(CallbackQueryHandler(handle_callbacks))
+    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_quick_url))
     return app
 
 

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "İmza GYO — İlan Toplayıcı",
+  "version": "1.0.0",
+  "description": "Sahibinden ve Hepsiemlak'ta açık sekmedeki ilanları tek tıkla İmza GYO Telegram Ofis Botu inceleme havuzuna aktarır.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "http://34.74.169.214:8787/*",
+    "http://localhost:8787/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "İmza GYO İlan Toplayıcı"
+  }
+}

@@ -11,6 +11,7 @@ from database import db
 from office_bot import build_office_app
 from services.formatting import format_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS
+from services.ingest_server import start_ingest_server
 
 logging.basicConfig(
     format="%(asctime)s [RUNNER] %(levelname)s: %(message)s",
@@ -96,10 +97,13 @@ async def main() -> None:
 
     reminder_task = asyncio.create_task(_fsbo_reminder_loop(office_app)) if office_app else None
     backup_task = asyncio.create_task(_daily_db_backup_loop(office_app)) if office_app else None
+    ingest_srv = start_ingest_server(office_app, asyncio.get_running_loop()) if office_app else None
 
     try:
         await asyncio.Event().wait()
     finally:
+        if ingest_srv:
+            ingest_srv.shutdown()
         if reminder_task:
             reminder_task.cancel()
         if backup_task:

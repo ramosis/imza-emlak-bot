@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse, urlunparse
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.constants import ParseMode
+
+from config import settings
+from database import db
+from services.formatting import format_price
+
+logger = logging.getLogger(__name__)
+
+
+def normalize_listing_url(raw_url: str) -> str:
+    u = raw_url.strip()
+    if not u:
+        return ""
+    parsed = urlparse(u)
+    return urlunparse((parsed.scheme or "https", parsed.netloc.lower(), parsed.path.rstrip("/"), "", "", ""))
+
+
+def extract_portal_and_id(url: str) -> tuple[str, str]:
+    low = url.lower()
+    portal = "sahibinden" if "sahibinden.com" in low else ("hepsiemlak" if "hepsiemlak.com" in low else "diger")
+    m = re.search(r"-(\d{7,12})(?:/detay)?$", url.split("?")[0].rstrip("/"))
+    if not m:
+        m = re.search(r"(\d{7,12})", url.split("?")[0])
+    return portal, (m.group(1) if m else "")
+
+
+def guess_title_from_url(url: str) -> str:
+    path = urlparse(url).path.strip("/")
+    parts = [p for p in path.split("/") if p and p not in ("ilan", "detay")]
+    if not parts:
+        return "İncelenecek İlan"
+    slug = re.sub(r"-\d{7,12}$", "", parts[-1])
+    words = [w.capitalize() for w in slug.split("-") if w]
+    return " ".join(words)[:110] or "İncelenecek İlan"
+
+
+async def _notify_ingested(office_app, target_id: int, added_items: List[Dict[str, Any]], skipped: int) -> None:
+    if not office_app or not target_id:
+        return
+    if not added_items and skipped:
+        try:
+            await office_app.bot.send_message(
+                chat_id=target_id,
+                text=f"ℹ️ Tarayıcıdan gönderilen <b>{skipped}</b> ilan zaten inceleme havuzunda kayıtlıydı.",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception as exc:
+            logger.warning("İngest bildirimi gönderilemedi: %s", exc)
+        return
+
+    lines = [f"🔍 <b>Tarayıcıdan {len(added_items)} Yeni İncelenecek İlan Geldi!</b>"]
+    if skipped:
+        lines.append(f"<i>({skipped} mükerrer ilan otomatik atlandı)</i>")
+    lines.append("")
+    buttons: List[List[InlineKeyboardButton]] = []
+    for item in added_items[:8]:
+        price_str = format_price(item["price"]) if item.get("price") else "-"
+        lines.append(f"• <b>{item['title'][:55]}</b> — {price_str} ({item.get('location_text') or '-'})")
+        buttons.append(
+            [InlineKeyboardButton(f"🔍 İncele: {item['title'][:34]}", callback_data=f"rev:view:{item['id']}")]
+        )
+    if len(added_items) > 8:
+        lines.append(f"<i>...ve {len(added_items) - 8} ilan daha</i>")
+    buttons.append([InlineKeyboardButton("📋 Tüm İncelenecek İlanlar", callback_data="menu:review")])
+
+    try:
+        await office_app.bot.send_message(
+            chat_id=target_id,
+            text="\n".join(lines),
+            reply_markup=InlineKeyboardMarkup(buttons),
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception as exc:
+        logger.warning("İngest bildirimi gönderilemedi: %s", exc)
+
+
+def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional[ThreadingHTTPServer]:
+    if not settings.ingest_api_key:
+        logger.info("INGEST_API_KEY tanımlı değil; tarayıcı eklentisi API sunucusu başlatılmadı.")
+        return None
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            logger.debug("INGEST %s", format % args)
+
+        def _send_json(self, code: int, payload: Dict[str, Any]) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Api-Key")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_OPTIONS(self) -> None:
+            self._send_json(200, {"ok": True})
+
+        def do_GET(self) -> None:
+            if self.path.rstrip("/") == "/health":
+                self._send_json(200, {"ok": True, "service": "imza-ingest"})
+            else:
+                self._send_json(404, {"ok": False, "error": "not_found"})
+
+        def do_POST(self) -> None:
+            if self.path.rstrip("/") != "/api/review-listings":
+                self._send_json(404, {"ok": False, "error": "not_found"})
+                return
+
+            api_key = self.headers.get("X-Api-Key", "").strip()
+            if api_key != settings.ingest_api_key:
+                self._send_json(401, {"ok": False, "error": "unauthorized"})
+                return
+
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(min(length, 1_000_000))
+                data = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self._send_json(400, {"ok": False, "error": "invalid_json"})
+                return
+
+            uid = int(data.get("telegram_user_id") or 0)
+            if uid and not (db.is_admin(uid) or uid in db.get_approved_agent_ids()):
+                self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                return
+
+            items = data.get("items") or []
+            if not isinstance(items, list) or not items:
+                self._send_json(400, {"ok": False, "error": "empty_items"})
+                return
+
+            prepared: List[Dict[str, Any]] = []
+            for raw_item in items[:60]:
+                norm_url = normalize_listing_url(str(raw_item.get("url") or ""))
+                if not norm_url:
+                    continue
+                portal, ext_id = extract_portal_and_id(norm_url)
+                prepared.append(
+                    {
+                        "url": norm_url,
+                        "portal": raw_item.get("portal") or portal,
+                        "external_id": str(raw_item.get("external_id") or ext_id),
+                        "title": str(raw_item.get("title") or guess_title_from_url(norm_url))[:160],
+                        "price": int(raw_item.get("price") or 0),
+                        "location_text": str(raw_item.get("location_text") or "")[:120],
+                        "listing_date": str(raw_item.get("listing_date") or "")[:40],
+                        "specs_text": str(raw_item.get("specs_text") or "")[:120],
+                        "added_by": uid,
+                    }
+                )
+
+            res = db.upsert_review_listings_batch(prepared)
+            target_id = uid or (settings.admin_ids[0] if settings.admin_ids else 0)
+            if office_app and target_id:
+                asyncio.run_coroutine_threadsafe(
+                    _notify_ingested(office_app, target_id, res["added_items"], res["skipped"]),
+                    loop,
+                )
+
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "added": len(res["added_items"]),
+                    "skipped": res["skipped"],
+                },
+            )
+
+    server = ThreadingHTTPServer(("0.0.0.0", settings.ingest_port), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True, name="ingest-http")
+    thread.start()
+    logger.info("Tarayıcı eklentisi API sunucusu port %s üzerinde çalışıyor!", settings.ingest_port)
+    return server

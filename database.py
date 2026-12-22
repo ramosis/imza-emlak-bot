@@ -144,6 +144,23 @@ class Database:
                     status TEXT DEFAULT 'pending',       -- pending | approved | passived | rejected
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS review_listings (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    url TEXT UNIQUE NOT NULL,
+                    portal TEXT DEFAULT 'sahibinden',
+                    external_id TEXT DEFAULT '',
+                    title TEXT NOT NULL,
+                    price INTEGER DEFAULT 0,
+                    location_text TEXT DEFAULT '',
+                    listing_date TEXT DEFAULT '',
+                    specs_text TEXT DEFAULT '',
+                    status TEXT DEFAULT 'yeni',          -- yeni | inceleniyor | arandi | uygun_degil | fsbo_aktarildi | portfoy_oldu
+                    assigned_to INTEGER DEFAULT 0,
+                    added_by INTEGER DEFAULT 0,
+                    notes TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             existing_cols = {
@@ -820,6 +837,81 @@ class Database:
     def mark_fsbo_reminded(self, fsbo_id: int) -> None:
         with self.connect() as conn:
             conn.execute("UPDATE fsbo_leads SET reminded = 1 WHERE id = ?", (fsbo_id,))
+
+    # -------------------- İNCELENECEK İLANLAR (TARAYICI EKLENTİSİ) --------------------
+
+    def upsert_review_listing(self, data: Dict[str, Any]) -> tuple[Dict[str, Any], bool]:
+        now = datetime.now().isoformat(timespec="seconds")
+        url = data["url"].strip()
+        with self.connect() as conn:
+            existing = conn.execute("SELECT * FROM review_listings WHERE url = ?", (url,)).fetchone()
+            if existing:
+                return dict(existing), False
+            cur = conn.execute(
+                """
+                INSERT INTO review_listings (
+                    url, portal, external_id, title, price, location_text,
+                    listing_date, specs_text, status, assigned_to, added_by, notes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'yeni', 0, ?, ?, ?)
+                """,
+                (
+                    url,
+                    data.get("portal", "sahibinden"),
+                    data.get("external_id", ""),
+                    data.get("title", "İncelenecek İlan"),
+                    int(data.get("price", 0) or 0),
+                    data.get("location_text", ""),
+                    data.get("listing_date", ""),
+                    data.get("specs_text", ""),
+                    int(data.get("added_by", 0) or 0),
+                    data.get("notes", ""),
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM review_listings WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row), True
+
+    def upsert_review_listings_batch(self, items: List[Dict[str, Any]]) -> Dict[str, Any]:
+        added_items: List[Dict[str, Any]] = []
+        skipped = 0
+        for item in items:
+            row, created = self.upsert_review_listing(item)
+            if created:
+                added_items.append(row)
+            else:
+                skipped += 1
+        return {"added_items": added_items, "skipped": skipped}
+
+    def list_review_listings(self, status: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM review_listings WHERE status = ? ORDER BY id DESC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM review_listings WHERE status != 'uygun_degil' ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_review_listing(self, rev_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM review_listings WHERE id = ?", (rev_id,)).fetchone()
+            return dict(row) if row else None
+
+    def update_review_listing_status(
+        self, rev_id: int, status: str, assigned_to: Optional[int] = None
+    ) -> None:
+        with self.connect() as conn:
+            if assigned_to is not None:
+                conn.execute(
+                    "UPDATE review_listings SET status = ?, assigned_to = ? WHERE id = ?",
+                    (status, int(assigned_to), rev_id),
+                )
+            else:
+                conn.execute("UPDATE review_listings SET status = ? WHERE id = ?", (status, rev_id))
 
     def get_stats(self) -> Dict[str, int]:
         with self.connect() as conn:
