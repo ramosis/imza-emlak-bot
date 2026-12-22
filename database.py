@@ -115,6 +115,7 @@ class Database:
                     phone TEXT DEFAULT '',
                     role TEXT DEFAULT 'agent',           -- admin | agent
                     status TEXT DEFAULT 'pending',       -- pending | approved | revoked
+                    assigned_regions TEXT DEFAULT '',
                     created_at TEXT NOT NULL
                 );
 
@@ -217,6 +218,13 @@ class Database:
                 conn.execute("ALTER TABLE review_listings ADD COLUMN advertiser_phone TEXT DEFAULT ''")
             if "seller_type" not in rev_cols:
                 conn.execute("ALTER TABLE review_listings ADD COLUMN seller_type TEXT DEFAULT ''")
+
+            agent_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(agents)").fetchall()
+            }
+            if "assigned_regions" not in agent_cols:
+                conn.execute("ALTER TABLE agents ADD COLUMN assigned_regions TEXT DEFAULT ''")
 
             # Admin ID'lerini otomatik onaylı admin olarak kaydet
             now = datetime.now().isoformat(timespec="seconds")
@@ -749,6 +757,115 @@ class Database:
             conn.execute(
                 "UPDATE agents SET status = ? WHERE telegram_user_id = ?", (status, user_id)
             )
+
+    @staticmethod
+    def _tr_norm(text: str) -> str:
+        t = (text or "").strip().lower()
+        for src, dst in (
+            ("ç", "c"),
+            ("ğ", "g"),
+            ("ı", "i"),
+            ("i̇", "i"),
+            ("ö", "o"),
+            ("ş", "s"),
+            ("ü", "u"),
+        ):
+            t = t.replace(src, dst)
+        return t
+
+    @classmethod
+    def _matches_any_region(cls, location_text: str, regions: List[str]) -> bool:
+        if not regions:
+            return False
+        norm_loc = cls._tr_norm(location_text)
+        if not norm_loc:
+            return False
+        return any(cls._tr_norm(r) in norm_loc for r in regions if r.strip())
+
+    def set_agent_regions(self, user_id: int, regions: List[str]) -> None:
+        cleaned = []
+        seen = set()
+        for r in regions:
+            val = r.strip()
+            key = self._tr_norm(val)
+            if val and key not in seen:
+                seen.add(key)
+                cleaned.append(val)
+        csv = ", ".join(cleaned)
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE agents SET assigned_regions = ? WHERE telegram_user_id = ?",
+                (csv, user_id),
+            )
+
+    def get_agent_regions(self, user_id: int) -> List[str]:
+        ag = self.get_agent(user_id)
+        if not ag:
+            return []
+        raw = ag.get("assigned_regions") or ""
+        return [p.strip() for p in raw.split(",") if p.strip()]
+
+    def get_other_agents_regions(self, exclude_user_id: int) -> List[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT assigned_regions FROM agents WHERE status = 'approved' AND role != 'admin' AND telegram_user_id != ?",
+                (exclude_user_id,),
+            ).fetchall()
+        out: List[str] = []
+        for r in rows:
+            raw = r["assigned_regions"] or ""
+            out.extend(p.strip() for p in raw.split(",") if p.strip())
+        return out
+
+    def find_region_owner(self, location_text: str) -> Optional[int]:
+        if not location_text:
+            return None
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT telegram_user_id, assigned_regions FROM agents WHERE status = 'approved' AND role != 'admin' AND assigned_regions != ''"
+            ).fetchall()
+        for r in rows:
+            regs = [p.strip() for p in (r["assigned_regions"] or "").split(",") if p.strip()]
+            if self._matches_any_region(location_text, regs):
+                return int(r["telegram_user_id"])
+        return None
+
+    def filter_items_for_agent(
+        self,
+        user_id: int,
+        items: List[Dict[str, Any]],
+        loc_field: str,
+        unfinished_statuses: set[str],
+    ) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        """
+        Bölge izolasyonu ve öncelik kuralı:
+        1. Admin her şeyi görür.
+        2. Başka bir danışmana atanmış bölgedeki kayıtlar diğer danışmanlara ASLA gösterilmez.
+        3. Danışmanın kendi atanmış bölgelerinde bitmemiş kaydı varsa, diğer bölgeler gizlenir.
+        """
+        if self.is_admin(user_id):
+            return items, {"restricted_to_own": False, "my_regions": []}
+
+        my_regions = self.get_agent_regions(user_id)
+        claimed_by_others = self.get_other_agents_regions(user_id)
+
+        allowed = [
+            it for it in items
+            if not self._matches_any_region(str(it.get(loc_field) or ""), claimed_by_others)
+        ]
+
+        if not my_regions:
+            return allowed, {"restricted_to_own": False, "my_regions": []}
+
+        own_items = [
+            it for it in allowed
+            if self._matches_any_region(str(it.get(loc_field) or ""), my_regions)
+        ]
+        has_unfinished_own = any(it.get("status") in unfinished_statuses for it in own_items)
+        if has_unfinished_own:
+            return own_items, {"restricted_to_own": True, "my_regions": my_regions}
+
+        return allowed, {"restricted_to_own": False, "my_regions": my_regions}
 
     def list_agents(self) -> List[Dict[str, Any]]:
         with self.connect() as conn:

@@ -26,7 +26,8 @@ async def _fsbo_reminder_loop(office_app) -> None:
         try:
             due_leads = db.get_due_fsbo_reminders()
             for lead in due_leads:
-                target_id = lead.get("created_by") or (settings.admin_ids[0] if settings.admin_ids else 0)
+                region_owner = db.find_region_owner(lead.get("district") or "")
+                target_id = region_owner or lead.get("created_by") or (settings.admin_ids[0] if settings.admin_ids else 0)
                 if not target_id:
                     continue
                 msg = (

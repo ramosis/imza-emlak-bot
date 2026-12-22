@@ -2223,7 +2223,14 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if data == "menu:review" or data.startswith("rev:list:"):
         status_filter = data.split(":")[2] if data.startswith("rev:list:") else "all"
         db_status = None if status_filter == "all" else status_filter
-        items = db.list_review_listings(status=db_status, limit=20)
+        raw_items = db.list_review_listings(status=db_status, limit=60)
+        items, reg_info = db.filter_items_for_agent(
+            query.from_user.id,
+            raw_items,
+            loc_field="location_text",
+            unfinished_statuses={"yeni", "inceleniyor"},
+        )
+        items = items[:20]
         filter_row = [
             InlineKeyboardButton("🆕 Yeni", callback_data="rev:list:yeni"),
             InlineKeyboardButton("👀 İnceleniyor", callback_data="rev:list:inceleniyor"),
@@ -2244,9 +2251,16 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 ]
             )
         buttons.append([InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")])
+        reg_note = ""
+        if reg_info["my_regions"]:
+            regs_str = ", ".join(reg_info["my_regions"])
+            if reg_info["restricted_to_own"]:
+                reg_note = f"\n📍 <b>Bölgeniz ({regs_str}):</b> Kendi bölgenizdeki açık ilanlar bitmeden diğer bölgeler gösterilmez."
+            else:
+                reg_note = f"\n📍 <b>Bölgeniz ({regs_str}):</b> Bölgeniz tamamlandı; boştaki diğer bölgeler de açık."
         await _safe_edit_or_send(
             query,
-            f"🔍 <b>İncelenecek İlanlar ({len(items)})</b>\n"
+            f"🔍 <b>İncelenecek İlanlar ({len(items)})</b>{reg_note}\n"
             "<i>Chrome eklentisinden veya sohbete yapıştırdığınız Sahibinden/Hepsiemlak linkleri burada toplanır.</i>",
             context=context,
             reply_markup=InlineKeyboardMarkup(buttons),
@@ -2363,7 +2377,13 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     # -------------------- FSBO & TAKİP CRM --------------------
     if data == "menu:fsbo":
-        due = db.list_fsbo_leads(only_due=True, limit=20)
+        raw_due = db.list_fsbo_leads(only_due=True, limit=60)
+        due, _ = db.filter_items_for_agent(
+            query.from_user.id,
+            raw_due,
+            loc_field="district",
+            unfinished_statuses={"yeni", "ulasilamadi", "tekrar_ara", "randevu"},
+        )
         kb = InlineKeyboardMarkup(
             [
                 [InlineKeyboardButton("➕ Yeni FSBO / İlan Linki Ekle", callback_data="fsbo:add")],
@@ -2384,9 +2404,16 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     if data in ("fsbo:due", "fsbo:all"):
         only_due = data == "fsbo:due"
-        leads = db.list_fsbo_leads(only_due=only_due, limit=20)
+        raw_leads = db.list_fsbo_leads(only_due=only_due, limit=60)
+        leads, reg_info = db.filter_items_for_agent(
+            query.from_user.id,
+            raw_leads,
+            loc_field="district",
+            unfinished_statuses={"yeni", "ulasilamadi", "tekrar_ara", "randevu"},
+        )
+        leads = leads[:20]
         if not leads:
-            msg = "⏰ Bugün için zamanı gelen FSBO araması yok!" if only_due else "📋 Henüz FSBO kaydı yok."
+            msg = "⏰ Bugün için bölgenizde zamanı gelen FSBO araması yok!" if only_due else "📋 Bölgenizde görüntülenecek FSBO kaydı yok."
             await query.edit_message_text(
                 msg,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ FSBO Menüsü", callback_data="menu:fsbo")]]),
@@ -2403,6 +2430,9 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         ]
         buttons.append([InlineKeyboardButton("⬅️ FSBO Menüsü", callback_data="menu:fsbo")])
         title = f"⏰ <b>Bugün Aranacaklar ({len(leads)})</b>" if only_due else f"📋 <b>Tüm FSBO & Eski Kayıtlar ({len(leads)})</b>"
+        if reg_info["my_regions"]:
+            regs_str = ", ".join(reg_info["my_regions"])
+            title += f"\n<i>📍 Bölgeniz: {regs_str} (Diğer danışmanlara atanan bölgeler gizlidir.)</i>"
         await query.edit_message_text(title, reply_markup=InlineKeyboardMarkup(buttons), parse_mode=ParseMode.HTML)
         return
 
@@ -2498,18 +2528,122 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         rows = []
         for a in agents:
             icon = "👑" if a["role"] == "admin" else ("🟢" if a["status"] == "approved" else ("🟡" if a["status"] == "pending" else "🔴"))
-            label = f"{icon} {a['full_name']} ({a['phone'] or a['telegram_user_id']})"
+            regs = (a.get("assigned_regions") or "").strip()
+            reg_tag = f" 📍{regs[:18]}" if regs else ""
+            label = f"{icon} {a['full_name']}{reg_tag}"
             if a["role"] == "admin":
-                rows.append([InlineKeyboardButton(label, callback_data="noop")])
+                rows.append([InlineKeyboardButton(f"{label} (Yönetici)", callback_data="noop")])
             elif a["status"] == "approved":
-                rows.append([InlineKeyboardButton(f"{label} — 🚫 Kapat", callback_data=f"adm:revoke:{a['telegram_user_id']}")])
+                rows.append([InlineKeyboardButton(label, callback_data=f"adm:agent:{a['telegram_user_id']}")])
             else:
                 rows.append([InlineKeyboardButton(f"{label} — ✅ Onayla", callback_data=f"adm:approve:{a['telegram_user_id']}")])
         rows.append([InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")])
         await query.edit_message_text(
-            "👥 <b>Danışman Yetki Yönetimi</b>\nOnaylamak veya yetkiyi kapatmak için üzerine tıklayın:",
+            "👥 <b>Danışman & Bölge Yönetimi</b>\nOnaylamak veya bölge atamak için danışmana tıklayın:",
             reply_markup=InlineKeyboardMarkup(rows),
             parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data.startswith("adm:agent:"):
+        if not db.is_admin(query.from_user.id):
+            return
+        target_id = int(data.split(":")[2])
+        ag = db.get_agent(target_id)
+        if not ag:
+            return
+        regs = db.get_agent_regions(target_id)
+        reg_text = ", ".join(regs) if regs else "<i>Atanmamış (Boştaki tüm bölgeleri görür)</i>"
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("📍 Bölge Ata / Düzenle (Liste)", callback_data=f"adm:regions:{target_id}:0")],
+                [InlineKeyboardButton("✍️ Bölge Adını Elle Yaz", callback_data=f"adm:regions_txt:{target_id}")],
+                [InlineKeyboardButton("🧹 Atanan Bölgeleri Temizle", callback_data=f"adm:regions_clear:{target_id}")],
+                [InlineKeyboardButton("🚫 Danışman Yetkisini Kapat", callback_data=f"adm:revoke:{target_id}")],
+                [InlineKeyboardButton("⬅️ Danışman Listesi", callback_data="menu:agents")],
+            ]
+        )
+        await query.edit_message_text(
+            f"👤 <b>{ag['full_name']}</b>\n"
+            f"📞 {ag.get('phone') or '-'} | ID: <code>{target_id}</code>\n"
+            f"📍 <b>Atanan Bölgeler:</b> {reg_text}\n\n"
+            "<i>Bir danışmana bölge atadığınızda:\n"
+            "• O bölgedeki FSBO ve inceleme ilanları diğer danışmanlara gizlenir.\n"
+            "• Kendi bölgesindeki açık kayıtları bitirmeden diğer bölgeleri göremez.</i>",
+            reply_markup=kb,
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data.startswith("adm:regions:") or data.startswith("adm:reg_tog:"):
+        if not db.is_admin(query.from_user.id):
+            return
+        parts = data.split(":")
+        target_id = int(parts[2])
+        pool = KUTAHYA_MERKEZ_NEIGHBORHOODS + [d for d in DISTRICTS_BY_CITY.get(DEFAULT_CITY, []) if d != DEFAULT_DISTRICT]
+        if data.startswith("adm:reg_tog:"):
+            idx = int(parts[3])
+            page = int(parts[4])
+            reg_name = pool[idx]
+            cur_regs = db.get_agent_regions(target_id)
+            cur_norms = {db._tr_norm(r): r for r in cur_regs}
+            key = db._tr_norm(reg_name)
+            if key in cur_norms:
+                cur_regs = [r for r in cur_regs if db._tr_norm(r) != key]
+            else:
+                cur_regs.append(reg_name)
+            db.set_agent_regions(target_id, cur_regs)
+        else:
+            page = int(parts[3])
+
+        cur_regs = db.get_agent_regions(target_id)
+        cur_norms = {db._tr_norm(r) for r in cur_regs}
+        other_norms = {db._tr_norm(r) for r in db.get_other_agents_regions(target_id)}
+        per_page = 14
+        start = page * per_page
+        end = min(start + per_page, len(pool))
+        rows: List[List[InlineKeyboardButton]] = []
+        pair: List[InlineKeyboardButton] = []
+        for idx in range(start, end):
+            rname = pool[idx]
+            rn = db._tr_norm(rname)
+            if rn in cur_norms:
+                lbl = f"✅ {rname}"
+            elif rn in other_norms:
+                lbl = f"🔒 {rname}"
+            else:
+                lbl = f"⬜ {rname}"
+            pair.append(InlineKeyboardButton(lbl, callback_data=f"adm:reg_tog:{target_id}:{idx}:{page}"))
+            if len(pair) == 2:
+                rows.append(pair)
+                pair = []
+        if pair:
+            rows.append(pair)
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("⬅️ Önceki", callback_data=f"adm:regions:{target_id}:{page - 1}"))
+        if end < len(pool):
+            nav.append(InlineKeyboardButton("Sonraki ➡️", callback_data=f"adm:regions:{target_id}:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([InlineKeyboardButton("✅ Kaydet / Danışmana Dön", callback_data=f"adm:agent:{target_id}")])
+        ag = db.get_agent(target_id)
+        await query.edit_message_text(
+            f"📍 <b>{ag['full_name'] if ag else target_id} — Bölge Seçimi</b>\n"
+            "<i>✅ Seçili | 🔒 Başka danışmanda | ⬜ Boşta</i>",
+            reply_markup=InlineKeyboardMarkup(rows),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data.startswith("adm:regions_clear:"):
+        if not db.is_admin(query.from_user.id):
+            return
+        target_id = int(data.split(":")[2])
+        db.set_agent_regions(target_id, [])
+        await query.edit_message_text(
+            "🧹 Danışmanın atanmış bölgeleri temizlendi.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Danışmana Dön", callback_data=f"adm:agent:{target_id}")]]),
         )
         return
 
@@ -3573,6 +3707,41 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             )
 
 
+# Konum düzenleme ve manuel bölge atama
+ASSIGN_REGIONS_TEXT = 99
+
+
+async def adm_regions_txt_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    if not query or not db.is_admin(query.from_user.id):
+        return ConversationHandler.END
+    await query.answer()
+    target_id = int(query.data.split(":")[2])
+    context.user_data["assign_reg_uid"] = target_id
+    cur = ", ".join(db.get_agent_regions(target_id)) or "Yok"
+    await query.edit_message_text(
+        f"✍️ <b>Elle Bölge Ata</b>\n\nMevcut: <i>{cur}</i>\n"
+        "Atamak istediğiniz mahalle veya ilçeleri virgülle ayırarak yazın (örn: <code>Fuatpaşa, Fatih, Tavşanlı</code>):",
+        reply_markup=_cancel_kb(),
+        parse_mode=ParseMode.HTML,
+    )
+    return ASSIGN_REGIONS_TEXT
+
+
+async def adm_regions_txt_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    target_id = context.user_data.pop("assign_reg_uid", 0)
+    if not target_id or not update.message:
+        return ConversationHandler.END
+    regs = [x.strip() for x in update.message.text.split(",") if x.strip()]
+    db.set_agent_regions(target_id, regs)
+    await update.message.reply_text(
+        f"✅ Bölgeler kaydedildi: <b>{', '.join(regs) or 'Temizlendi'}</b>",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Danışmana Dön", callback_data=f"adm:agent:{target_id}")]]),
+        parse_mode=ParseMode.HTML,
+    )
+    return ConversationHandler.END
+
+
 async def handle_quick_url(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Sohbete doğrudan yapıştırılan veya paylaşılan Sahibinden/Hepsiemlak linklerini yakalar."""
     if not update.message or not update.message.text or not update.effective_user:
@@ -3803,7 +3972,20 @@ def build_office_app() -> Application:
     app.add_handler(add_req_conv)
     app.add_handler(search_conv)
     app.add_handler(CallbackQueryHandler(handle_callbacks))
+    assign_regions_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(adm_regions_txt_start, pattern="^adm:regions_txt:")],
+        states={
+            ASSIGN_REGIONS_TEXT: [MessageHandler(filters.TEXT & ~filters.COMMAND, adm_regions_txt_save)],
+        },
+        fallbacks=[
+            CallbackQueryHandler(cancel_conv, pattern="^cancel$"),
+            CommandHandler("iptal", cancel_conv),
+        ],
+        per_message=False,
+    )
+
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_quick_url))
+    app.add_handler(assign_regions_conv)
     return app
 
 
