@@ -1,0 +1,203 @@
+const DEFAULT_URL = "http://34.74.169.214:8787";
+const MAX_BATCH = 5;
+const DELAY_MIN_MS = 4500;
+const DELAY_MAX_MS = 6500;
+
+let stopRequested = false;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const randDelay = () => DELAY_MIN_MS + Math.floor(Math.random() * (DELAY_MAX_MS - DELAY_MIN_MS));
+
+async function setRunState(patch) {
+  const cur = await chrome.storage.local.get(["batchState"]);
+  const next = { ...(cur.batchState || {}), ...patch, updatedAt: Date.now() };
+  await chrome.storage.local.set({ batchState: next });
+}
+
+function waitForTabComplete(tabId, timeoutMs = 20000) {
+  return new Promise((resolve) => {
+    let done = false;
+    const timer = setTimeout(() => {
+      if (!done) {
+        done = true;
+        chrome.tabs.onUpdated.removeListener(listener);
+        resolve(false);
+      }
+    }, timeoutMs);
+
+    function listener(updatedId, info) {
+      if (updatedId === tabId && info.status === "complete") {
+        if (!done) {
+          done = true;
+          clearTimeout(timer);
+          chrome.tabs.onUpdated.removeListener(listener);
+          resolve(true);
+        }
+      }
+    }
+    chrome.tabs.onUpdated.addListener(listener);
+  });
+}
+
+async function checkAntiBotGate(tabId) {
+  const res = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => {
+      const title = (document.title || "").toLowerCase();
+      const bodyTxt = (document.body ? document.body.innerText : "").slice(0, 2000).toLowerCase();
+      const blockedWords = [
+        "olağandışı",
+        "robot değilim",
+        "güvenlik doğrulaması",
+        "just a moment",
+        "attention required",
+        "verify you are human",
+        "captcha",
+        "turnstile",
+      ];
+      return blockedWords.some((w) => title.includes(w) || bodyTxt.includes(w));
+    },
+  });
+  return Boolean(res && res[0] && res[0].result);
+}
+
+async function runBatchCollect(items) {
+  stopRequested = false;
+  const batch = (items || []).slice(0, MAX_BATCH);
+  if (!batch.length) {
+    await setRunState({ running: false, message: "Seçili ilan yok.", isError: true });
+    return;
+  }
+
+  const cfg = await chrome.storage.local.get(["serverUrl", "apiKey", "telegramUserId"]);
+  const serverUrl = (cfg.serverUrl || DEFAULT_URL).replace(/\/+$/, "");
+  if (!cfg.apiKey) {
+    await setRunState({ running: false, message: "Önce Ayarlar'dan API Anahtarını girin.", isError: true });
+    return;
+  }
+
+  await setRunState({
+    running: true,
+    total: batch.length,
+    current: 0,
+    collected: [],
+    message: `Başlatılıyor (${batch.length} ilan, yavaş/insan hızında)...`,
+    isError: false,
+  });
+
+  let workerTabId = null;
+  const enriched = [];
+
+  try {
+    const tab = await chrome.tabs.create({ url: batch[0].url, active: true });
+    workerTabId = tab.id;
+
+    for (let i = 0; i < batch.length; i++) {
+      if (stopRequested) {
+        await setRunState({
+          running: false,
+          message: `⏹ Kullanıcı tarafından durduruldu (${enriched.length} ilan toplandı).`,
+          isError: false,
+        });
+        break;
+      }
+
+      const target = batch[i];
+      await setRunState({
+        running: true,
+        current: i + 1,
+        message: `⏳ (${i + 1}/${batch.length}) Açılıyor: ${target.title.slice(0, 35)}...`,
+        isError: false,
+      });
+
+      if (i > 0) {
+        await chrome.tabs.update(workerTabId, { url: target.url });
+      }
+      await waitForTabComplete(workerTabId);
+      await sleep(1800);
+
+      const isBlocked = await checkAntiBotGate(workerTabId);
+      if (isBlocked) {
+        await setRunState({
+          running: false,
+          message: "⚠️ Doğrulama / CAPTCHA algılandı, tarama durduruldu. Lütfen sayfayı kendiniz kontrol edin.",
+          isError: true,
+        });
+        return; // Leave tab open for user to inspect
+      }
+
+      const extRes = await chrome.scripting.executeScript({
+        target: { tabId: workerTabId },
+        files: ["content_extractor.js"],
+      });
+      const payload = extRes && extRes[0] ? extRes[0].result : null;
+      const detail = payload && payload.items && payload.items[0] ? payload.items[0] : null;
+      if (detail) {
+        enriched.push({
+          ...target,
+          ...detail,
+          url: target.url,
+          listing_date: detail.listing_date || target.listing_date || "",
+          location_text: detail.location_text || target.location_text || "",
+        });
+      } else {
+        enriched.push(target);
+      }
+
+      if (i < batch.length - 1 && !stopRequested) {
+        await sleep(randDelay());
+      }
+    }
+
+    if (workerTabId !== null) {
+      try {
+        await chrome.tabs.remove(workerTabId);
+      } catch {
+        // ignore if user already closed it
+      }
+    }
+
+    if (!enriched.length) {
+      return;
+    }
+
+    const resp = await fetch(`${serverUrl}/api/review-listings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Api-Key": cfg.apiKey,
+      },
+      body: JSON.stringify({
+        telegram_user_id: parseInt(cfg.telegramUserId || "0", 10) || 0,
+        items: enriched,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      await setRunState({ running: false, message: `❌ Gönderim hatası: ${data.error || resp.status}`, isError: true });
+      return;
+    }
+    const parts = [];
+    if (data.added) parts.push(`${data.added} yeni`);
+    if (data.updated) parts.push(`${data.updated} güncellendi`);
+    if (data.skipped) parts.push(`${data.skipped} mükerrer`);
+    await setRunState({
+      running: false,
+      message: `✅ ${enriched.length} ilan detaylandı (${parts.join(", ")}). Telegram'a bak!`,
+      isError: false,
+    });
+  } catch (err) {
+    await setRunState({ running: false, message: `❌ Hata: ${err.message}`, isError: true });
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg && msg.type === "START_BATCH_COLLECT") {
+    runBatchCollect(msg.items || []);
+    sendResponse({ ok: true });
+  } else if (msg && msg.type === "STOP_BATCH_COLLECT") {
+    stopRequested = true;
+    sendResponse({ ok: true });
+  }
+  return true;
+});

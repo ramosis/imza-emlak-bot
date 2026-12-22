@@ -128,9 +128,51 @@ async function loadSettings() {
   document.getElementById("cfg-uid").value = cfg.telegramUserId || "";
 }
 
+async function syncBatchUI() {
+  const { batchState } = await chrome.storage.local.get(["batchState"]);
+  const stopBtn = document.getElementById("btn-stop");
+  const batchBtn = document.getElementById("btn-batch-5");
+  if (!batchState) return;
+  if (batchState.running) {
+    stopBtn.classList.remove("hidden");
+    batchBtn.disabled = true;
+    setStatus(batchState.message || "⏳ İşleniyor...", false);
+  } else {
+    stopBtn.classList.add("hidden");
+    batchBtn.disabled = false;
+    if (batchState.message && Date.now() - (batchState.updatedAt || 0) < 120000) {
+      setStatus(batchState.message, Boolean(batchState.isError));
+    }
+  }
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   await loadSettings();
   await scanActiveTab();
+  await syncBatchUI();
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.batchState) {
+      syncBatchUI();
+    }
+  });
+
+  document.getElementById("btn-batch-5").addEventListener("click", async () => {
+    const selected = getSelectedItems().slice(0, 5);
+    if (!selected.length) return setStatus("Detay çekmek için en az 1 ilan seçin.", true);
+    const cfg = await chrome.storage.local.get(["apiKey"]);
+    if (!cfg.apiKey) {
+      document.getElementById("settings-panel").classList.remove("hidden");
+      return setStatus("⚠️ Önce ⚙️ Ayarlar'dan API Anahtarını girin.", true);
+    }
+    chrome.runtime.sendMessage({ type: "START_BATCH_COLLECT", items: selected });
+    setStatus(`⏳ İlk 5 ilan sırayla açılıyor (sekme kapanınca da devam eder)...`);
+  });
+
+  document.getElementById("btn-stop").addEventListener("click", () => {
+    chrome.runtime.sendMessage({ type: "STOP_BATCH_COLLECT" });
+    setStatus("⏹ Durduruluyor...");
+  });
 
   document.getElementById("btn-settings-toggle").addEventListener("click", () => {
     document.getElementById("settings-panel").classList.toggle("hidden");

@@ -53,9 +53,12 @@ input[type="text"], input[type="password"] {
 .item-meta { font-size: 11px; color: #a7b0be; margin-top: 2px; }
 .item-price { color: #e5c67e; font-weight: 600; }
 .empty { color: #8c96a6; text-align: center; padding: 24px 8px; line-height: 1.5; }
-.actions { display: flex; gap: 8px; padding: 10px 14px 8px; }
+.actions { display: flex; gap: 8px; padding: 10px 14px 4px; }
+.actions-sub { display: flex; gap: 8px; padding: 4px 14px 8px; }
 .btn { flex: 1; padding: 9px 10px; border-radius: 7px; border: none; cursor: pointer; font-weight: 600; font-size: 12px; }
 .btn.primary { background: #e5c67e; color: #12151c; }
+.btn.accent { background: #263449; color: #e5c67e; border: 1px solid rgba(229, 198, 126, 0.45); }
+.btn.danger { background: #5a1f24; color: #fecaca; border: 1px solid #f87171; }
 .btn.secondary { background: #222a38; color: #f4f1ea; border: 1px solid #354156; }
 .btn.full { width: 100%; }
 .status { padding: 0 14px 12px; font-size: 11px; min-height: 18px; color: #86efac; }
