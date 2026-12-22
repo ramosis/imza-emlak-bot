@@ -128,6 +128,7 @@ class Database:
                     property_type TEXT DEFAULT 'Daire',
                     price INTEGER DEFAULT 0,
                     listing_url TEXT DEFAULT '',
+                    photo_url TEXT DEFAULT '',
                     next_call_at TEXT DEFAULT '',
                     status TEXT DEFAULT 'yeni',          -- yeni | ulasilamadi | tekrar_ara | olumsuz | eski_musteri | randevu | portfoye_donustu
                     notes TEXT DEFAULT '',
@@ -156,6 +157,7 @@ class Database:
                     location_text TEXT DEFAULT '',
                     listing_date TEXT DEFAULT '',
                     specs_text TEXT DEFAULT '',
+                    photo_url TEXT DEFAULT '',
                     advertiser_name TEXT DEFAULT '',
                     advertiser_phone TEXT DEFAULT '',
                     seller_type TEXT DEFAULT '',
@@ -225,6 +227,16 @@ class Database:
             }
             if "assigned_regions" not in agent_cols:
                 conn.execute("ALTER TABLE agents ADD COLUMN assigned_regions TEXT DEFAULT ''")
+
+            fsbo_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(fsbo_leads)").fetchall()
+            }
+            if "photo_url" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN photo_url TEXT DEFAULT ''")
+
+            if "photo_url" not in rev_cols:
+                conn.execute("ALTER TABLE review_listings ADD COLUMN photo_url TEXT DEFAULT ''")
 
             # Admin ID'lerini otomatik onaylı admin olarak kaydet
             now = datetime.now().isoformat(timespec="seconds")
@@ -893,8 +905,8 @@ class Database:
                 """
                 INSERT INTO fsbo_leads (
                     created_by, owner_name, phone, district, property_type,
-                    price, listing_url, next_call_at, status, notes, reminded, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                    price, listing_url, photo_url, next_call_at, status, notes, reminded, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     int(data.get("created_by", 0) or 0),
@@ -904,6 +916,7 @@ class Database:
                     data.get("property_type", "Daire"),
                     int(data.get("price", 0) or 0),
                     data.get("listing_url", ""),
+                    data.get("photo_url", ""),
                     data.get("next_call_at", ""),
                     data.get("status", "yeni"),
                     data.get("notes", ""),
@@ -984,6 +997,7 @@ class Database:
                     "advertiser_phone",
                     "seller_type",
                     "specs_text",
+                    "photo_url",
                     "location_text",
                     "listing_date",
                 ):
@@ -1005,9 +1019,9 @@ class Database:
                 """
                 INSERT INTO review_listings (
                     url, portal, external_id, title, price, location_text,
-                    listing_date, specs_text, advertiser_name, advertiser_phone, seller_type,
+                    listing_date, specs_text, photo_url, advertiser_name, advertiser_phone, seller_type,
                     status, assigned_to, added_by, notes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'yeni', 0, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'yeni', 0, ?, ?, ?)
                 """,
                 (
                     url,
@@ -1018,6 +1032,7 @@ class Database:
                     data.get("location_text", ""),
                     data.get("listing_date", ""),
                     data.get("specs_text", ""),
+                    data.get("photo_url", ""),
                     data.get("advertiser_name", ""),
                     data.get("advertiser_phone", ""),
                     data.get("seller_type", ""),

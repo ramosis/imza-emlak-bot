@@ -174,6 +174,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "location_text": str(raw_item.get("location_text") or "")[:120],
                         "listing_date": str(raw_item.get("listing_date") or "")[:40],
                         "specs_text": str(raw_item.get("specs_text") or "")[:120],
+                        "photo_url": str(raw_item.get("photo_url") or "")[:400],
                         "advertiser_name": str(raw_item.get("advertiser_name") or "")[:100],
                         "advertiser_phone": str(raw_item.get("advertiser_phone") or "")[:40],
                         "seller_type": str(raw_item.get("seller_type") or "")[:40],

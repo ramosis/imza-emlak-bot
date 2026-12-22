@@ -47,6 +47,8 @@
         const hasStore = Boolean(
           tr.querySelector(".store-icon, [title*='Mağaza'], [title*='Emlak'], td.searchResultsTitleValue img")
         );
+        const thumbImg = tr.querySelector("td.searchResultsLargeThumbnail img, td.searchResultsSmallThumbnail img");
+        const photoUrl = thumbImg ? (thumbImg.getAttribute("data-src") || thumbImg.getAttribute("src") || "") : "";
         items.push({
           url,
           portal: "sahibinden",
@@ -56,6 +58,7 @@
           location_text: locTxt,
           listing_date: dateTxt,
           specs_text: attrs,
+          photo_url: photoUrl.startsWith("http") ? photoUrl : "",
           advertiser_name: "",
           advertiser_phone: "",
           seller_type: hasStore ? "Emlak Ofisi / Firma" : "",
@@ -109,6 +112,10 @@
         ? (kimden || "Emlak Ofisi / Firma")
         : (kimden || "Sahibinden");
 
+      const mainImg = document.querySelector(".classifiedDetailMainPhoto img, #classifiedDetailPhoto img, .classifiedDetailPhotos img");
+      const ogImg = document.querySelector("meta[property='og:image']");
+      const detailPhoto = (mainImg && (mainImg.getAttribute("data-src") || mainImg.getAttribute("src"))) || (ogImg && ogImg.getAttribute("content")) || "";
+
       items.push({
         url: absUrl(location.href),
         portal: "sahibinden",
@@ -118,6 +125,7 @@
         location_text: loc,
         listing_date: listingDate,
         specs_text: specs.join(" | "),
+        photo_url: detailPhoto.startsWith("http") ? detailPhoto : "",
         advertiser_name: advertiserName,
         advertiser_phone: advertiserPhone,
         seller_type: sellerType,
@@ -142,6 +150,8 @@
           .filter(Boolean)
           .slice(0, 3)
           .join(" | ");
+        const thumbImg = card.querySelector("img.list-view-image, .img-wrap img, img");
+        const photoUrl = thumbImg ? (thumbImg.getAttribute("data-src") || thumbImg.getAttribute("src") || "") : "";
         items.push({
           url,
           portal: "hepsiemlak",
@@ -151,6 +161,7 @@
           location_text: locTxt,
           listing_date: dateTxt,
           specs_text: specs,
+          photo_url: photoUrl.startsWith("http") ? photoUrl : "",
           advertiser_name: firmTxt,
           advertiser_phone: "",
           seller_type: firmTxt ? "Emlak Ofisi / Firma" : "",
@@ -170,6 +181,8 @@
             break;
           }
         }
+        const ogImg = document.querySelector("meta[property='og:image']");
+        const dPhoto = (ogImg && ogImg.getAttribute("content")) || "";
         items.push({
           url: absUrl(location.href),
           portal: "hepsiemlak",
@@ -179,6 +192,7 @@
           location_text: cleanText(document.querySelector(".detail-info-location")),
           listing_date: "",
           specs_text: "",
+          photo_url: dPhoto.startsWith("http") ? dPhoto : "",
           advertiser_name: advertiserName,
           advertiser_phone: advertiserPhone,
           seller_type: firmName ? "Emlak Ofisi / Firma" : "Sahibinden",

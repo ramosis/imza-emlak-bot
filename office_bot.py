@@ -296,6 +296,47 @@ def _main_menu_keyboard(user_id: int = 0) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
+def _extract_nb_label(location_text: str) -> str:
+    txt = (location_text or "").strip()
+    if not txt:
+        return "Diğer / Belirtilmemiş"
+    norm_txt = db._tr_norm(txt)
+    for nb in KUTAHYA_MERKEZ_NEIGHBORHOODS:
+        if db._tr_norm(nb) in norm_txt:
+            return nb
+    parts = [p.strip() for p in txt.replace("-", "/").split("/") if p.strip()]
+    return parts[-1][:28] if parts else "Diğer / Belirtilmemiş"
+
+
+async def _send_card_with_optional_photo(
+    chat_id: int,
+    context: ContextTypes.DEFAULT_TYPE,
+    photo_url: str,
+    caption: str,
+    reply_markup: InlineKeyboardMarkup,
+) -> None:
+    if photo_url and photo_url.startswith("http"):
+        try:
+            sent = await context.bot.send_photo(
+                chat_id=chat_id,
+                photo=photo_url,
+                caption=caption[:1020],
+                reply_markup=reply_markup,
+                parse_mode=ParseMode.HTML,
+            )
+            _track_msg(context, sent.message_id)
+            return
+        except Exception as exc:
+            logger.debug("Harici fotoğraf gönderilemedi (%s), metin olarak gönderiliyor: %s", photo_url, exc)
+    sent = await context.bot.send_message(
+        chat_id=chat_id,
+        text=caption,
+        reply_markup=reply_markup,
+        parse_mode=ParseMode.HTML,
+    )
+    _track_msg(context, sent.message_id)
+
+
 async def _safe_edit_or_send(
     query,
     text: str,
@@ -2237,7 +2278,10 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             InlineKeyboardButton("📞 Arandı", callback_data="rev:list:arandi"),
             InlineKeyboardButton("📋 Tümü", callback_data="rev:list:all"),
         ]
-        buttons = [filter_row]
+        buttons = [
+            [InlineKeyboardButton("🏘 Mahalle Mahalle Tek Tek İncele (Fotoğraflı)", callback_data="rev:nb_list")],
+            filter_row,
+        ]
         rev_icons = {"yeni": "🆕", "inceleniyor": "👀", "arandi": "📞", "fsbo_aktarildi": "⏰", "portfoy_oldu": "✅"}
         for it in items:
             ico = rev_icons.get(it["status"], "🔹")
@@ -2356,6 +2400,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 "property_type": "Daire",
                 "price": int(it.get("price") or 0),
                 "listing_url": it["url"],
+                "photo_url": it.get("photo_url") or "",
                 "next_call_at": reminder_iso_from_days(25),
                 "status": "yeni",
                 "notes": f"İnceleme #{rev_id} ({it.get('seller_type') or ''} {it.get('specs_text', '')})".strip(),
@@ -2375,6 +2420,117 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
         return
 
+    if data == "rev:nb_list":
+        raw_items = db.list_review_listings(status=None, limit=200)
+        allowed, _ = db.filter_items_for_agent(
+            query.from_user.id,
+            raw_items,
+            loc_field="location_text",
+            unfinished_statuses={"yeni", "inceleniyor"},
+        )
+        groups: Dict[str, List[Dict[str, Any]]] = {}
+        for it in allowed:
+            nb = _extract_nb_label(it.get("location_text") or "")
+            groups.setdefault(nb, []).append(it)
+        if not groups:
+            await _safe_edit_or_send(
+                query,
+                "🔍 Bölgenizde incelenecek ilan bulunmuyor.",
+                context=context,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Geri", callback_data="menu:review")]]),
+            )
+            return
+        nb_names = sorted(groups.keys(), key=lambda k: (-len(groups[k]), k))
+        context.user_data["rev_nbs"] = nb_names
+        rows = [
+            [InlineKeyboardButton(f"🏘 {nb} ({len(groups[nb])} ilan)", callback_data=f"rev:walk:{idx}:0")]
+            for idx, nb in enumerate(nb_names)
+        ]
+        rows.append([InlineKeyboardButton("⬅️ İncelenecek İlanlar", callback_data="menu:review")])
+        await _safe_edit_or_send(
+            query,
+            "🏘 <b>Mahalle Seçin (Tek Tek Fotoğraflı İnceleme)</b>\n\nHangi mahalledeki ilanları tek tek incelemek istersiniz?",
+            context=context,
+            reply_markup=InlineKeyboardMarkup(rows),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data.startswith("rev:walk:") or data.startswith("rev:wact:"):
+        parts = data.split(":")
+        if data.startswith("rev:wact:"):
+            _, _, rev_id_s, act, nb_idx_s, pos_s = parts
+            rev_id, nb_idx, pos = int(rev_id_s), int(nb_idx_s), int(pos_s)
+            if act == "claim":
+                db.update_review_listing_status(rev_id, "inceleniyor", assigned_to=query.from_user.id)
+            elif act == "arandi":
+                db.update_review_listing_status(rev_id, "arandi", assigned_to=query.from_user.id)
+                pos += 1
+            elif act == "uygun_degil":
+                db.update_review_listing_status(rev_id, "uygun_degil", assigned_to=query.from_user.id)
+                pos += 1
+        else:
+            nb_idx, pos = int(parts[2]), int(parts[3])
+
+        nb_names = context.user_data.get("rev_nbs", [])
+        if not (0 <= nb_idx < len(nb_names)):
+            await _safe_edit_or_send(query, "Mahalle listesi yenilendi.", context=context, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏘 Mahalle Seç", callback_data="rev:nb_list")]]))
+            return
+        nb_name = nb_names[nb_idx]
+        raw_items = db.list_review_listings(status=None, limit=200)
+        allowed, _ = db.filter_items_for_agent(
+            query.from_user.id,
+            raw_items,
+            loc_field="location_text",
+            unfinished_statuses={"yeni", "inceleniyor"},
+        )
+        nb_items = [it for it in allowed if _extract_nb_label(it.get("location_text") or "") == nb_name]
+        if not nb_items:
+            await _safe_edit_or_send(
+                query,
+                f"✅ <b>{nb_name}</b> mahallesindeki inceleme ilanları tamamlandı!",
+                context=context,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏘 Diğer Mahalleler", callback_data="rev:nb_list")]]),
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        pos = max(0, min(pos, len(nb_items) - 1))
+        it = nb_items[pos]
+        rev_id = it["id"]
+        nav_row = []
+        if pos > 0:
+            nav_row.append(InlineKeyboardButton("⬅️ Önceki", callback_data=f"rev:walk:{nb_idx}:{pos - 1}"))
+        nav_row.append(InlineKeyboardButton(f"{pos + 1} / {len(nb_items)}", callback_data="noop"))
+        if pos + 1 < len(nb_items):
+            nav_row.append(InlineKeyboardButton("Sonraki ➡️", callback_data=f"rev:walk:{nb_idx}:{pos + 1}"))
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("👀 İnceliyorum", callback_data=f"rev:wact:{rev_id}:claim:{nb_idx}:{pos}"),
+                    InlineKeyboardButton("📞 Arandı", callback_data=f"rev:wact:{rev_id}:arandi:{nb_idx}:{pos}"),
+                ],
+                [
+                    InlineKeyboardButton("⏰ FSBO (+25 Gün)", callback_data=f"rev:to_fsbo:{rev_id}"),
+                    InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:rev:{rev_id}"),
+                ],
+                [InlineKeyboardButton("🚫 Uygun Değil", callback_data=f"rev:wact:{rev_id}:uygun_degil:{nb_idx}:{pos}")],
+                nav_row,
+                [InlineKeyboardButton("🏘 Mahalle Listesi", callback_data="rev:nb_list")],
+            ]
+        )
+        seller_badge = f" ({it['seller_type']})" if it.get("seller_type") else ""
+        caption = (
+            f"🏘 <b>{nb_name}</b> — İlan <b>{pos + 1}/{len(nb_items)}</b>\n\n"
+            f"📌 <b>{it['title']}</b>\n"
+            f"👤 Yayınlayan: <b>{it.get('advertiser_name') or '-'}</b>{seller_badge}\n"
+            f"📞 Telefon: <code>{it.get('advertiser_phone') or '-'}</code>\n"
+            f"💰 Fiyat: <b>{format_price(it['price']) if it.get('price') else '-'}</b>\n"
+            f"📐 {it.get('specs_text') or '-'} | 🗓 {it.get('listing_date') or '-'}\n"
+            f"🔗 {it['url']}"
+        )
+        await _send_card_with_optional_photo(query.message.chat_id, context, it.get("photo_url") or "", caption, kb)
+        return
+
     # -------------------- FSBO & TAKİP CRM --------------------
     if data == "menu:fsbo":
         raw_due = db.list_fsbo_leads(only_due=True, limit=60)
@@ -2386,6 +2542,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
         kb = InlineKeyboardMarkup(
             [
+                [InlineKeyboardButton("🏘 Mahalle Mahalle Tek Tek Ara (Fotoğraflı)", callback_data="fsbo:nb_list")],
                 [InlineKeyboardButton("➕ Yeni FSBO / İlan Linki Ekle", callback_data="fsbo:add")],
                 [InlineKeyboardButton(f"⏰ Bugün Aranacaklar ({len(due)})", callback_data="fsbo:due")],
                 [InlineKeyboardButton("📋 Tüm FSBO & Eski Kayıtlar", callback_data="fsbo:all")],
@@ -2393,13 +2550,133 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 [InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")],
             ]
         )
-        await query.edit_message_text(
+        await _safe_edit_or_send(
+            query,
             "📞 <b>FSBO & Eski Müşteri Takip (CRM)</b>\n\n"
-            "Sahibinden ilan linklerini, olumsuz dönen mal sahiplerini ve eski müşterileri buradan takip edin; "
-            "ilan süresi dolmadan otomatik hatırlatma alın!",
+            "• <b>Mahalle Mahalle Tek Tek Ara:</b> Kendi bölgenizdeki kayıtları mahalle seçip fotoğraflarıyla tek tek görerek arayın.\n"
+            "• İlan süresi dolmadan 25. günde otomatik hatırlatma alın!",
+            context=context,
             reply_markup=kb,
             parse_mode=ParseMode.HTML,
         )
+        return
+
+    if data == "fsbo:nb_list":
+        raw_leads = db.list_fsbo_leads(only_due=False, limit=200)
+        open_leads = [l for l in raw_leads if l.get("status") not in ("portfoye_donustu", "olumsuz")]
+        allowed, reg_info = db.filter_items_for_agent(
+            query.from_user.id,
+            open_leads,
+            loc_field="district",
+            unfinished_statuses={"yeni", "ulasilamadi", "tekrar_ara", "randevu"},
+        )
+        groups: Dict[str, List[Dict[str, Any]]] = {}
+        for l in allowed:
+            nb = _extract_nb_label(l.get("district") or "")
+            groups.setdefault(nb, []).append(l)
+        if not groups:
+            await _safe_edit_or_send(
+                query,
+                "📞 Bölgenizde aranacak açık FSBO kaydı bulunmuyor.",
+                context=context,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ FSBO Menüsü", callback_data="menu:fsbo")]]),
+            )
+            return
+        nb_names = sorted(groups.keys(), key=lambda k: (-len(groups[k]), k))
+        context.user_data["fsbo_nbs"] = nb_names
+        rows = [
+            [InlineKeyboardButton(f"🏘 {nb} ({len(groups[nb])} kayıt)", callback_data=f"fsbo:walk:{idx}:0")]
+            for idx, nb in enumerate(nb_names)
+        ]
+        rows.append([InlineKeyboardButton("⬅️ FSBO Menüsü", callback_data="menu:fsbo")])
+        reg_note = ""
+        if reg_info["my_regions"]:
+            reg_note = f"\n📍 <i>Bölgeniz: {', '.join(reg_info['my_regions'])}</i>"
+        await _safe_edit_or_send(
+            query,
+            f"🏘 <b>FSBO Arama — Mahalle Seçin</b>{reg_note}\n\nHangi mahalledeki portföyleri fotoğraflarıyla tek tek inceleyip aramak istersiniz?",
+            context=context,
+            reply_markup=InlineKeyboardMarkup(rows),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data.startswith("fsbo:walk:") or data.startswith("fsbo:wst:") or data.startswith("fsbo:wrem:"):
+        parts = data.split(":")
+        if data.startswith("fsbo:wst:"):
+            _, _, fid_s, new_st, nb_idx_s, pos_s = parts
+            fid, nb_idx, pos = int(fid_s), int(nb_idx_s), int(pos_s)
+            db.update_fsbo_status(fid, new_st)
+            pos += 1
+        elif data.startswith("fsbo:wrem:"):
+            _, _, fid_s, days_s, nb_idx_s, pos_s = parts
+            fid, days, nb_idx, pos = int(fid_s), int(days_s), int(nb_idx_s), int(pos_s)
+            db.set_fsbo_reminder(fid, reminder_iso_from_days(days))
+            db.update_fsbo_status(fid, "ulasilamadi" if days == 3 else "tekrar_ara")
+            pos += 1
+        else:
+            nb_idx, pos = int(parts[2]), int(parts[3])
+
+        nb_names = context.user_data.get("fsbo_nbs", [])
+        if not (0 <= nb_idx < len(nb_names)):
+            await _safe_edit_or_send(query, "Mahalle listesi yenilendi.", context=context, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏘 Mahalle Seç", callback_data="fsbo:nb_list")]]))
+            return
+        nb_name = nb_names[nb_idx]
+        raw_leads = db.list_fsbo_leads(only_due=False, limit=200)
+        open_leads = [l for l in raw_leads if l.get("status") not in ("portfoye_donustu", "olumsuz")]
+        allowed, _ = db.filter_items_for_agent(
+            query.from_user.id,
+            open_leads,
+            loc_field="district",
+            unfinished_statuses={"yeni", "ulasilamadi", "tekrar_ara", "randevu"},
+        )
+        nb_leads = [l for l in allowed if _extract_nb_label(l.get("district") or "") == nb_name]
+        if not nb_leads:
+            await _safe_edit_or_send(
+                query,
+                f"🎉 <b>{nb_name}</b> mahallesindeki tüm açık FSBO aramaları tamamlandı!",
+                context=context,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏘 Diğer Mahalleler", callback_data="fsbo:nb_list")]]),
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        pos = max(0, min(pos, len(nb_leads) - 1))
+        l = nb_leads[pos]
+        fid = l["id"]
+        nav_row = []
+        if pos > 0:
+            nav_row.append(InlineKeyboardButton("⬅️ Önceki", callback_data=f"fsbo:walk:{nb_idx}:{pos - 1}"))
+        nav_row.append(InlineKeyboardButton(f"{pos + 1} / {len(nb_leads)}", callback_data="noop"))
+        if pos + 1 < len(nb_leads):
+            nav_row.append(InlineKeyboardButton("Sonraki ➡️", callback_data=f"fsbo:walk:{nb_idx}:{pos + 1}"))
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("📅 Randevu Alındı", callback_data=f"fsbo:wst:{fid}:randevu:{nb_idx}:{pos}"),
+                    InlineKeyboardButton("🚫 Olumsuz", callback_data=f"fsbo:wst:{fid}:olumsuz:{nb_idx}:{pos}"),
+                ],
+                [
+                    InlineKeyboardButton("📵 Ulaşılamadı (+3g)", callback_data=f"fsbo:wrem:{fid}:3:{nb_idx}:{pos}"),
+                    InlineKeyboardButton("⏰ +25 Gün Hatırlat", callback_data=f"fsbo:wrem:{fid}:25:{nb_idx}:{pos}"),
+                ],
+                [InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:fsbo:{fid}")],
+                nav_row,
+                [
+                    InlineKeyboardButton("💬 İtiraz Kartları", callback_data="fsbo:scripts"),
+                    InlineKeyboardButton("🏘 Mahalleler", callback_data="fsbo:nb_list"),
+                ],
+            ]
+        )
+        caption = (
+            f"🏘 <b>{nb_name}</b> — FSBO <b>{pos + 1}/{len(nb_leads)}</b>\n\n"
+            f"👤 <b>{l['owner_name']}</b>\n"
+            f"📞 Telefon: <code>{l['phone'] or '-'}</code>\n"
+            f"🏠 {l['property_type']} | 💰 <b>{format_price(l['price']) if l['price'] else '-'}</b>\n"
+            f"📊 Durum: {FSBO_STATUS_LABELS.get(l['status'], l['status'])}\n"
+            f"📝 {l.get('notes') or '-'}\n"
+            + (f"🔗 {l['listing_url']}" if l.get("listing_url") else f"📍 {l.get('district', '-')}")
+        )
+        await _send_card_with_optional_photo(query.message.chat_id, context, l.get("photo_url") or "", caption, kb)
         return
 
     if data in ("fsbo:due", "fsbo:all"):
