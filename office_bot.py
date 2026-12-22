@@ -31,6 +31,7 @@ from services.content_generator import generate_social_pack
 from services.formatting import format_price, format_property_card, listing_label, parse_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, reminder_iso_from_days
 from services.ingest_server import (
+    _get_item_photo_urls,
     build_review_channel_caption,
     extract_portal_and_id,
     guess_title_from_url,
@@ -2362,8 +2363,9 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 ]
             )
             seller_badge = f" ({it['seller_type']})" if it.get("seller_type") else ""
+            ext_str = f" | No: <code>{it['external_id']}</code>" if it.get("external_id") else ""
             call_text = (
-                f"📞 <b>ARAMA KARTI — İlan #{rev_id}</b>\n\n"
+                f"📞 <b>ARAMA KARTI — İlan #{rev_id}</b>{ext_str}\n\n"
                 f"📌 <b>{it['title']}</b>\n"
                 f"👤 Yayınlayan: <b>{it.get('advertiser_name') or '-'}</b>{seller_badge}\n"
                 f"📱 Telefon: <code>{it.get('advertiser_phone') or '-'}</code>\n"
@@ -2374,12 +2376,20 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 "💬 <i>Kısa Giriş: \"Merhaba, ben İmza GYO'dan arıyorum. Bölgenizde aktif alıcılarımız var, mülkünüz hâlâ satılık/kiralık mı?\"</i>"
             )
             try:
-                photo_url = (it.get("photo_url") or "").strip()
-                if photo_url.startswith("http"):
+                urls = _get_item_photo_urls(it)
+                if len(urls) > 1:
+                    try:
+                        await context.bot.send_media_group(
+                            chat_id=uid,
+                            media=[InputMediaPhoto(media=u) for u in urls],
+                        )
+                    except Exception:
+                        pass
+                elif len(urls) == 1:
                     try:
                         await context.bot.send_photo(
                             chat_id=uid,
-                            photo=photo_url,
+                            photo=urls[0],
                             caption=call_text[:1020],
                             reply_markup=call_kb,
                             parse_mode=ParseMode.HTML,

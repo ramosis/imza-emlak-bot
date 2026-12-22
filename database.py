@@ -159,6 +159,7 @@ class Database:
                     listing_date TEXT DEFAULT '',
                     specs_text TEXT DEFAULT '',
                     photo_url TEXT DEFAULT '',
+                    photo_urls_json TEXT DEFAULT '[]',
                     advertiser_name TEXT DEFAULT '',
                     advertiser_phone TEXT DEFAULT '',
                     seller_type TEXT DEFAULT '',
@@ -240,6 +241,8 @@ class Database:
 
             if "photo_url" not in rev_cols:
                 conn.execute("ALTER TABLE review_listings ADD COLUMN photo_url TEXT DEFAULT ''")
+            if "photo_urls_json" not in rev_cols:
+                conn.execute("ALTER TABLE review_listings ADD COLUMN photo_urls_json TEXT DEFAULT '[]'")
 
             # Admin ID'lerini otomatik onaylı admin olarak kaydet
             now = datetime.now().isoformat(timespec="seconds")
@@ -1022,25 +1025,51 @@ class Database:
     # -------------------- İNCELENECEK İLANLAR (TARAYICI EKLENTİSİ) --------------------
 
     def upsert_review_listing(self, data: Dict[str, Any]) -> tuple[Dict[str, Any], bool]:
+        import json as _json
         now = datetime.now().isoformat(timespec="seconds")
         url = data["url"].strip()
+        ext_id = str(data.get("external_id") or "").strip()
+        portal = str(data.get("portal") or "sahibinden").strip()
+        raw_urls = data.get("photo_urls") or []
+        if isinstance(raw_urls, str):
+            try:
+                raw_urls = _json.loads(raw_urls)
+            except Exception:
+                raw_urls = []
+        clean_urls = [str(u).strip() for u in raw_urls if str(u).strip().startswith("http")][:10]
+        if not clean_urls and str(data.get("photo_url") or "").strip().startswith("http"):
+            clean_urls = [str(data["photo_url"]).strip()]
+        urls_json = _json.dumps(clean_urls, ensure_ascii=False)
+        cover_url = clean_urls[0] if clean_urls else str(data.get("photo_url") or "").strip()
+
         with self.connect() as conn:
-            existing = conn.execute("SELECT * FROM review_listings WHERE url = ?", (url,)).fetchone()
+            existing = None
+            if ext_id:
+                existing = conn.execute(
+                    "SELECT * FROM review_listings WHERE url = ? OR (portal = ? AND external_id = ?)",
+                    (url, portal, ext_id),
+                ).fetchone()
+            else:
+                existing = conn.execute("SELECT * FROM review_listings WHERE url = ?", (url,)).fetchone()
             if existing:
                 ex = dict(existing)
                 updates: Dict[str, Any] = {}
                 for field in (
+                    "external_id",
                     "advertiser_name",
                     "advertiser_phone",
                     "seller_type",
                     "specs_text",
-                    "photo_url",
                     "location_text",
                     "listing_date",
                 ):
                     val = str(data.get(field) or "").strip()
                     if val and val != ex.get(field, ""):
                         updates[field] = val
+                if cover_url and cover_url != ex.get("photo_url", ""):
+                    updates["photo_url"] = cover_url
+                if len(clean_urls) > 1 or (clean_urls and ex.get("photo_urls_json", "[]") in ("", "[]")):
+                    updates["photo_urls_json"] = urls_json
                 if data.get("price") and int(data["price"]) > 0 and int(data["price"]) != int(ex.get("price") or 0):
                     updates["price"] = int(data["price"])
                 if updates:
@@ -1056,20 +1085,22 @@ class Database:
                 """
                 INSERT INTO review_listings (
                     url, portal, external_id, title, price, location_text,
-                    listing_date, specs_text, photo_url, advertiser_name, advertiser_phone, seller_type,
+                    listing_date, specs_text, photo_url, photo_urls_json,
+                    advertiser_name, advertiser_phone, seller_type,
                     status, assigned_to, added_by, notes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'yeni', 0, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'yeni', 0, ?, ?, ?)
                 """,
                 (
                     url,
-                    data.get("portal", "sahibinden"),
-                    data.get("external_id", ""),
+                    portal,
+                    ext_id,
                     data.get("title", "İncelenecek İlan"),
                     int(data.get("price", 0) or 0),
                     data.get("location_text", ""),
                     data.get("listing_date", ""),
                     data.get("specs_text", ""),
-                    data.get("photo_url", ""),
+                    cover_url,
+                    urls_json,
                     data.get("advertiser_name", ""),
                     data.get("advertiser_phone", ""),
                     data.get("seller_type", ""),

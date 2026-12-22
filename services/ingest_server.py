@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse, urlunparse
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from telegram.constants import ParseMode
 
 from config import settings
@@ -49,8 +49,9 @@ def guess_title_from_url(url: str) -> str:
 def build_review_channel_caption(item: Dict[str, Any], badge_line: str = "") -> str:
     price_str = format_price(item["price"]) if item.get("price") else "-"
     seller_badge = f" ({item['seller_type']})" if item.get("seller_type") else ""
+    ext_str = f" | No: <code>{item['external_id']}</code>" if item.get("external_id") else ""
     lines = [
-        f"🔍 <b>İlan #{item['id']}</b> ({str(item.get('portal') or 'sahibinden').capitalize()})",
+        f"🔍 <b>İlan #{item['id']}</b> ({str(item.get('portal') or 'sahibinden').capitalize()}{ext_str})",
         f"📌 <b>{item['title']}</b>",
         f"💰 Fiyat: <b>{price_str}</b>",
         f"📍 Konum: {item.get('location_text') or '-'}",
@@ -77,24 +78,41 @@ def build_review_channel_kb(rev_id: int) -> InlineKeyboardMarkup:
     )
 
 
+def _get_item_photo_urls(item: Dict[str, Any]) -> List[str]:
+    raw_json = item.get("photo_urls_json") or "[]"
+    try:
+        urls = [str(u).strip() for u in json.loads(raw_json) if str(u).strip().startswith("http")]
+    except Exception:
+        urls = []
+    if not urls and str(item.get("photo_url") or "").strip().startswith("http"):
+        urls = [str(item["photo_url"]).strip()]
+    return urls[:10]
+
+
 async def post_review_item_to_channel(bot, item: Dict[str, Any]) -> None:
     if not settings.review_channel_id:
         return
     caption = build_review_channel_caption(item)
     kb = build_review_channel_kb(int(item["id"]))
-    photo_url = (item.get("photo_url") or "").strip()
-    if photo_url.startswith("http"):
+    urls = _get_item_photo_urls(item)
+    if len(urls) > 1:
+        try:
+            group = [InputMediaPhoto(media=u) for u in urls]
+            await bot.send_media_group(chat_id=settings.review_channel_id, media=group)
+        except Exception as exc:
+            logger.debug("Kanal albümü gönderilemedi: %s", exc)
+    elif len(urls) == 1:
         try:
             await bot.send_photo(
                 chat_id=settings.review_channel_id,
-                photo=photo_url,
+                photo=urls[0],
                 caption=caption[:1020],
                 reply_markup=kb,
                 parse_mode=ParseMode.HTML,
             )
             return
         except Exception as exc:
-            logger.debug("Kanal fotoğrafı gönderilemedi (%s), metin olarak gönderiliyor: %s", photo_url, exc)
+            logger.debug("Kanal fotoğrafı gönderilemedi (%s), metin olarak gönderiliyor: %s", urls[0], exc)
     try:
         await bot.send_message(
             chat_id=settings.review_channel_id,
@@ -239,6 +257,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "listing_date": str(raw_item.get("listing_date") or "")[:40],
                         "specs_text": str(raw_item.get("specs_text") or "")[:120],
                         "photo_url": str(raw_item.get("photo_url") or "")[:400],
+                        "photo_urls": raw_item.get("photo_urls") or [],
                         "advertiser_name": str(raw_item.get("advertiser_name") or "")[:100],
                         "advertiser_phone": str(raw_item.get("advertiser_phone") or "")[:40],
                         "seller_type": str(raw_item.get("seller_type") or "")[:40],

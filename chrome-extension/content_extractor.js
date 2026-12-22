@@ -13,7 +13,7 @@
     return d ? parseInt(d, 10) : 0;
   };
   const cleanPhone = (txt) => {
-    const m = (txt || "").match(/(?:\+?90|0)?\s*\(?5\d{2}\)?[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}|(?:\+?90|0)?\s*\(?\d{3}\)?[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}/);
+    const m = (txt || "").match(/(?:\+?90|0)?\s*\(?\s*[2-5]\d{2}\s*\)?[\s.\-]?\d{3}[\s.\-]?\d{2}[\s.\-]?\d{2}/);
     return m ? m[0].replace(/\s+/g, " ").trim() : "";
   };
   const absUrl = (href) => {
@@ -22,6 +22,10 @@
     } catch {
       return "";
     }
+  };
+  const upgradeSahibindenImg = (src) => {
+    if (!src || !src.startsWith("http") || src.includes("spacer") || src.includes("logo")) return "";
+    return src.replace(/\/s_thmb_|\/thmb_/g, "/x5_").replace(/_thmb\./g, ".");
   };
 
   const items = [];
@@ -59,49 +63,73 @@
           listing_date: dateTxt,
           specs_text: attrs,
           photo_url: photoUrl.startsWith("http") ? photoUrl : "",
+          photo_urls: photoUrl.startsWith("http") ? [photoUrl] : [],
           advertiser_name: "",
           advertiser_phone: "",
           seller_type: hasStore ? "Emlak Ofisi / Firma" : "",
         });
       });
     } else if (location.pathname.includes("/ilan/")) {
-      const title = cleanText(document.querySelector(".classifiedDetailTitle h1")) || document.title;
+      const title = cleanText(document.querySelector(".classifiedDetailTitle h1, h1")) || document.title;
       const price = parseDigits(cleanText(document.querySelector(".classifiedInfo h3")));
       const loc = Array.from(document.querySelectorAll(".classifiedInfo h2 a"))
         .map((a) => cleanText(a))
         .join(" / ");
       let listingDate = "";
       let kimden = "";
+      let externalId = cleanText(document.querySelector("#classifiedId, .classifiedId"));
       const specs = [];
       document.querySelectorAll(".classifiedInfoList li").forEach((li) => {
         const k = cleanText(li.querySelector("strong")).toLowerCase();
         const v = cleanText(li.querySelector("span"));
         if (!k || !v) return;
+        if (k.includes("ilan no") && !externalId) externalId = v.replace(/[^\d]/g, "");
         if (k.includes("ilan tarihi")) listingDate = v;
         if (k.includes("kimden")) kimden = v;
         if (k.includes("oda") || k.includes("m²")) specs.push(v);
       });
+      if (!externalId) {
+        const mId = location.pathname.match(/-(\d{7,12})(?:\/|$)/);
+        if (mId) externalId = mId[1];
+      }
 
+      // Yayınlayan kişi / mağaza adı — geniş seçici taraması
       const storeName = firstText([
         ".user-info-store-name",
         ".storeInfo h3",
         ".store-name",
         ".classifiedUserContent .storeName",
+        ".classifiedUserBox .storeName",
+        "[class*='store-name']",
+        "[class*='storeName']",
       ]);
       const personName = firstText([
         ".username-info-area h5",
+        ".username-info-area",
         ".user-info-agent h3",
+        ".user-info-agent",
         ".classifiedUserBox h5",
+        ".classifiedUserBox h3",
+        ".classifiedUserContent h5",
+        ".classifiedUserContent h3",
         ".user-info-module h5",
+        ".user-info-module h3",
+        "[class*='user-info'] h5",
+        "[class*='user-info'] h3",
+        "[class*='UserInfo'] h5",
       ]);
-      const advertiserName = [storeName, personName].filter(Boolean).join(" — ") || "";
+      const advertiserName = [storeName, personName]
+        .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
+        .join(" — ");
 
-      const phoneNodes = document.querySelectorAll(
-        ".user-info-phones dd, .user-info-phones span, dl.user-info-phones dd, #phoneInfoPart dd, a[href^='tel:']"
-      );
+      // Telefon numarası — tüm iletişim/kullanıcı kutularında regex taraması
       let advertiserPhone = "";
-      for (const pn of phoneNodes) {
-        const candidate = cleanPhone(cleanText(pn) || pn.getAttribute("href") || "");
+      const phoneContainers = document.querySelectorAll(
+        ".user-info-phones, dl.user-info-phones, #phoneInfoPart, .classifiedUserBox, .classifiedUserContent, .user-info-module, [class*='phone'], a[href^='tel:']"
+      );
+      for (const node of phoneContainers) {
+        const txt = (node.getAttribute && node.getAttribute("href")) || cleanText(node);
+        const candidate = cleanPhone(txt);
         if (candidate) {
           advertiserPhone = candidate;
           break;
@@ -112,20 +140,32 @@
         ? (kimden || "Emlak Ofisi / Firma")
         : (kimden || "Sahibinden");
 
-      const mainImg = document.querySelector(".classifiedDetailMainPhoto img, #classifiedDetailPhoto img, .classifiedDetailPhotos img");
+      // Tüm galeri fotoğrafları (en fazla 10)
+      const gallerySet = new Set();
+      document.querySelectorAll(
+        ".classifiedDetailPhotos img, .classifiedDetailMainPhoto img, #classifiedDetailPhoto img, .thmbImg, label[for^='photo'] img, .swiper-slide img"
+      ).forEach((im) => {
+        const raw = im.getAttribute("data-big-img") || im.getAttribute("data-src") || im.getAttribute("src") || "";
+        const up = upgradeSahibindenImg(raw);
+        if (up) gallerySet.add(up);
+      });
       const ogImg = document.querySelector("meta[property='og:image']");
-      const detailPhoto = (mainImg && (mainImg.getAttribute("data-src") || mainImg.getAttribute("src"))) || (ogImg && ogImg.getAttribute("content")) || "";
+      if (gallerySet.size === 0 && ogImg && ogImg.getAttribute("content")) {
+        gallerySet.add(ogImg.getAttribute("content"));
+      }
+      const photoUrls = Array.from(gallerySet).slice(0, 10);
 
       items.push({
         url: absUrl(location.href),
         portal: "sahibinden",
-        external_id: "",
+        external_id: externalId,
         title,
         price,
         location_text: loc,
         listing_date: listingDate,
         specs_text: specs.join(" | "),
-        photo_url: detailPhoto.startsWith("http") ? detailPhoto : "",
+        photo_url: photoUrls[0] || "",
+        photo_urls: photoUrls,
         advertiser_name: advertiserName,
         advertiser_phone: advertiserPhone,
         seller_type: sellerType,
@@ -140,6 +180,7 @@
         const url = absUrl(a.getAttribute("href"));
         if (!url || seen.has(url)) return;
         seen.add(url);
+        const mId = url.match(/-(\d{6,12})(?:\/|$)/);
         const title = cleanText(card.querySelector(".list-view-title, h3")) || cleanText(a);
         const price = parseDigits(cleanText(card.querySelector(".list-view-price")));
         const locTxt = cleanText(card.querySelector(".list-view-location"));
@@ -155,13 +196,14 @@
         items.push({
           url,
           portal: "hepsiemlak",
-          external_id: "",
+          external_id: mId ? mId[1] : "",
           title,
           price,
           location_text: locTxt,
           listing_date: dateTxt,
           specs_text: specs,
           photo_url: photoUrl.startsWith("http") ? photoUrl : "",
+          photo_urls: photoUrl.startsWith("http") ? [photoUrl] : [],
           advertiser_name: firmTxt,
           advertiser_phone: "",
           seller_type: firmTxt ? "Emlak Ofisi / Firma" : "",
@@ -170,6 +212,7 @@
     } else {
       const h1 = document.querySelector("h1");
       if (h1) {
+        const mId = location.pathname.match(/-(\d{6,12})(?:\/|$)/);
         const firmName = firstText([".firm-name", ".detail-company-name", ".owner-firm"]);
         const ownerName = firstText([".consultant-name", ".owner-name", ".detail-info-user-name", ".user-name"]);
         const advertiserName = [firmName, ownerName].filter(Boolean).join(" — ");
@@ -181,18 +224,27 @@
             break;
           }
         }
+        const gSet = new Set();
+        document.querySelectorAll(".detail-slider img, .swiper-slide img").forEach((im) => {
+          const u = im.getAttribute("data-src") || im.getAttribute("src") || "";
+          if (u.startsWith("http")) gSet.add(u);
+        });
         const ogImg = document.querySelector("meta[property='og:image']");
-        const dPhoto = (ogImg && ogImg.getAttribute("content")) || "";
+        if (gSet.size === 0 && ogImg && ogImg.getAttribute("content")) {
+          gSet.add(ogImg.getAttribute("content"));
+        }
+        const photoUrls = Array.from(gSet).slice(0, 10);
         items.push({
           url: absUrl(location.href),
           portal: "hepsiemlak",
-          external_id: "",
+          external_id: mId ? mId[1] : "",
           title: cleanText(h1),
           price: parseDigits(cleanText(document.querySelector(".fz24-text, .price"))),
           location_text: cleanText(document.querySelector(".detail-info-location")),
           listing_date: "",
           specs_text: "",
-          photo_url: dPhoto.startsWith("http") ? dPhoto : "",
+          photo_url: photoUrls[0] || "",
+          photo_urls: photoUrls,
           advertiser_name: advertiserName,
           advertiser_phone: advertiserPhone,
           seller_type: firmName ? "Emlak Ofisi / Firma" : "Sahibinden",
