@@ -75,8 +75,73 @@ def _clean_valid_phone(raw: str) -> str:
     return raw.strip()
 
 
+def _nav_kb(
+    kb: InlineKeyboardMarkup | None = None,
+    show_back: bool = True,
+    back_cb: str = "c:back",
+    cancel_cb: str = "c:cancel",
+) -> InlineKeyboardMarkup:
+    rows = [list(r) for r in kb.inline_keyboard] if kb else []
+    if rows and len(rows[-1]) == 1 and rows[-1][0].callback_data == cancel_cb:
+        rows.pop()
+    nav_row = []
+    if show_back:
+        nav_row.append(InlineKeyboardButton("⬅️ Geri Dön", callback_data=back_cb))
+    nav_row.append(InlineKeyboardButton("❌ İptal Et", callback_data=cancel_cb))
+    rows.append(nav_row)
+    return InlineKeyboardMarkup(rows)
+
+
+def _wiz_reset(context: ContextTypes.DEFAULT_TYPE) -> None:
+    context.user_data["cwiz_hist"] = []
+
+
+def _wiz_push(
+    context: ContextTypes.DEFAULT_TYPE,
+    state: int,
+    text: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+    parse_mode: str | None = ParseMode.HTML,
+) -> None:
+    hist = context.user_data.setdefault("cwiz_hist", [])
+    hist.append(
+        {
+            "state": state,
+            "text": text,
+            "reply_markup": reply_markup,
+            "parse_mode": parse_mode,
+        }
+    )
+
+
+async def cwiz_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    if not query:
+        return ConversationHandler.END
+    await query.answer()
+    hist = context.user_data.get("cwiz_hist") or []
+    if len(hist) >= 2:
+        hist.pop()
+        prev = hist[-1]
+        await _safe_edit_or_send(
+            query,
+            prev["text"],
+            reply_markup=prev["reply_markup"],
+            parse_mode=prev["parse_mode"],
+        )
+        return int(prev["state"])
+    return await cancel_conv(update, context)
+
+
 def _cancel_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")]])
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("⬅️ Geri Dön", callback_data="c:back"),
+                InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel"),
+            ]
+        ]
+    )
 
 
 def _share_phone_reply_kb() -> ReplyKeyboardMarkup:
@@ -160,6 +225,7 @@ async def alarm_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         "client_name": user.full_name,
         "source": "customer_bot",
     }
+    _wiz_reset(context)
     kb = InlineKeyboardMarkup(
         [
             [
@@ -169,11 +235,9 @@ async def alarm_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
             [InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")],
         ]
     )
-    await query.edit_message_text(
-        "🔔 <b>Fırsat Alarmı Kur</b>\n\nKriterinize uygun yeni bir portföy eklendiği an size haber verelim!\n\n1/6 — Ne arıyorsunuz?",
-        reply_markup=kb,
-        parse_mode=ParseMode.HTML,
-    )
+    msg = "🔔 <b>Fırsat Alarmı Kur</b>\n\nKriterinize uygun yeni bir portföy eklendiği an size haber verelim!\n\n1/6 — Ne arıyorsunuz?"
+    _wiz_push(context, A_LISTING_TYPE, msg, kb, ParseMode.HTML)
+    await query.edit_message_text(msg, reply_markup=kb, parse_mode=ParseMode.HTML)
     return A_LISTING_TYPE
 
 
@@ -181,24 +245,27 @@ async def alarm_type(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
     context.user_data["alarm"]["listing_type"] = query.data.split(":")[1]
-    kb = InlineKeyboardMarkup(
-        [
+    kb = _nav_kb(
+        InlineKeyboardMarkup(
             [
-                InlineKeyboardButton("🏢 Daire", callback_data="apt:Daire"),
-                InlineKeyboardButton("🏡 Villa", callback_data="apt:Villa"),
-            ],
-            [
-                InlineKeyboardButton("🏗 Arsa", callback_data="apt:Arsa"),
-                InlineKeyboardButton("🌾 Tarla", callback_data="apt:Tarla"),
-            ],
-            [
-                InlineKeyboardButton("🏪 İşyeri", callback_data="apt:İşyeri"),
-                InlineKeyboardButton("🌐 Farketmez", callback_data="apt:Farketmez"),
-            ],
-            [InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")],
-        ]
+                [
+                    InlineKeyboardButton("🏢 Daire", callback_data="apt:Daire"),
+                    InlineKeyboardButton("🏡 Villa", callback_data="apt:Villa"),
+                ],
+                [
+                    InlineKeyboardButton("🏗 Arsa", callback_data="apt:Arsa"),
+                    InlineKeyboardButton("🌾 Tarla", callback_data="apt:Tarla"),
+                ],
+                [
+                    InlineKeyboardButton("🏪 İşyeri", callback_data="apt:İşyeri"),
+                    InlineKeyboardButton("🌐 Farketmez", callback_data="apt:Farketmez"),
+                ],
+            ]
+        )
     )
-    await query.edit_message_text("2/6 — Hangi <b>mülk tipini</b> arıyorsunuz?", reply_markup=kb, parse_mode=ParseMode.HTML)
+    msg = "2/6 — Hangi <b>mülk tipini</b> arıyorsunuz?"
+    _wiz_push(context, A_PROP_TYPE, msg, kb, ParseMode.HTML)
+    await query.edit_message_text(msg, reply_markup=kb, parse_mode=ParseMode.HTML)
     return A_PROP_TYPE
 
 
@@ -206,26 +273,25 @@ async def alarm_prop_type(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     query = update.callback_query
     await query.answer()
     context.user_data["alarm"]["property_type"] = query.data.split(":")[1]
-    kb = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("📍 Kütahya / Merkez", callback_data="aloc:Kütahya:Merkez")],
+    kb = _nav_kb(
+        InlineKeyboardMarkup(
             [
-                InlineKeyboardButton("Kütahya (Genel)", callback_data="aloc:Kütahya:Farketmez"),
-                InlineKeyboardButton("Eskişehir", callback_data="aloc:Eskişehir:Farketmez"),
-            ],
-            [
-                InlineKeyboardButton("Bursa", callback_data="aloc:Bursa:Farketmez"),
-                InlineKeyboardButton("Afyonkarahisar", callback_data="aloc:Afyonkarahisar:Farketmez"),
-            ],
-            [InlineKeyboardButton("🌐 Bölge Farketmez", callback_data="aloc:Farketmez:Farketmez")],
-            [InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")],
-        ]
+                [InlineKeyboardButton("📍 Kütahya / Merkez", callback_data="aloc:Kütahya:Merkez")],
+                [
+                    InlineKeyboardButton("Kütahya (Genel)", callback_data="aloc:Kütahya:Farketmez"),
+                    InlineKeyboardButton("Eskişehir", callback_data="aloc:Eskişehir:Farketmez"),
+                ],
+                [
+                    InlineKeyboardButton("Bursa", callback_data="aloc:Bursa:Farketmez"),
+                    InlineKeyboardButton("Afyonkarahisar", callback_data="aloc:Afyonkarahisar:Farketmez"),
+                ],
+                [InlineKeyboardButton("🌐 Bölge Farketmez", callback_data="aloc:Farketmez:Farketmez")],
+            ]
+        )
     )
-    await query.edit_message_text(
-        "3/6 — Hangi <b>bölgede</b> arıyorsunuz? (veya ilçe/mahalle adını yazın):",
-        reply_markup=kb,
-        parse_mode=ParseMode.HTML,
-    )
+    msg = "3/6 — Hangi <b>bölgede</b> arıyorsunuz? (veya ilçe/mahalle adını yazın):"
+    _wiz_push(context, A_LOCATION, msg, kb, ParseMode.HTML)
+    await query.edit_message_text(msg, reply_markup=kb, parse_mode=ParseMode.HTML)
     return A_LOCATION
 
 
@@ -439,6 +505,7 @@ async def sell_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await query.answer()
     user = query.from_user
     context.user_data["sell"] = {"telegram_user_id": user.id, "name": user.full_name}
+    _wiz_reset(context)
     kb = InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("🏷 Satmak İstiyorum", callback_data="slt:satilik")],
@@ -446,11 +513,9 @@ async def sell_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
             [InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")],
         ]
     )
-    await query.edit_message_text(
-        "🤝 <b>Mülkümü Değerlendir</b>\n\n1/10 — İşlem türünü seçin:",
-        reply_markup=kb,
-        parse_mode=ParseMode.HTML,
-    )
+    msg = "🤝 <b>Mülkümü Değerlendir</b>\n\n1/10 — İşlem türünü seçin:"
+    _wiz_push(context, S_LISTING_TYPE, msg, kb, ParseMode.HTML)
+    await query.edit_message_text(msg, reply_markup=kb, parse_mode=ParseMode.HTML)
     return S_LISTING_TYPE
 
 
@@ -458,11 +523,10 @@ async def sell_type(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
     context.user_data["sell"]["listing_type"] = query.data.split(":")[1]
-    await query.edit_message_text(
-        "2/10 — Mülkünüzün bulunduğu <b>İl</b>'i seçin (veya yazın):",
-        reply_markup=_sell_city_kb(),
-        parse_mode=ParseMode.HTML,
-    )
+    kb = _nav_kb(_sell_city_kb())
+    msg = "2/10 — Mülkünüzün bulunduğu <b>İl</b>'i seçin (veya yazın):"
+    _wiz_push(context, S_CITY, msg, kb, ParseMode.HTML)
+    await query.edit_message_text(msg, reply_markup=kb, parse_mode=ParseMode.HTML)
     return S_CITY
 
 
@@ -974,6 +1038,7 @@ def build_customer_app() -> Application:
             A_PHONE: [MessageHandler((filters.TEXT | filters.CONTACT) & ~filters.COMMAND, alarm_finish)],
         },
         fallbacks=[
+            CallbackQueryHandler(cwiz_back, pattern="^c:back$"),
             CallbackQueryHandler(cancel_conv, pattern="^c:cancel$"),
             CommandHandler("iptal", cancel_conv),
         ],
@@ -1007,6 +1072,7 @@ def build_customer_app() -> Application:
             S_PHONE: [MessageHandler((filters.TEXT | filters.CONTACT) & ~filters.COMMAND, sell_finish)],
         },
         fallbacks=[
+            CallbackQueryHandler(cwiz_back, pattern="^c:back$"),
             CallbackQueryHandler(cancel_conv, pattern="^c:cancel$"),
             CommandHandler("iptal", cancel_conv),
         ],

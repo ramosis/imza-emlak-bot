@@ -163,7 +163,14 @@ def _is_authorized(user_id: int) -> bool:
 
 
 def _cancel_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[InlineKeyboardButton("❌ İptal Et", callback_data="cancel")]])
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("⬅️ Geri Dön", callback_data="wiz:back"),
+                InlineKeyboardButton("❌ İptal Et", callback_data="cancel"),
+            ]
+        ]
+    )
 
 
 def _build_room_queue(prop_type: str, rooms: str, survey_keys: List[str]) -> List[str]:
@@ -366,6 +373,67 @@ async def _send_card_with_optional_photo(
     _track_msg(context, sent.message_id)
 
 
+def _nav_kb(
+    kb: InlineKeyboardMarkup | None = None,
+    show_back: bool = True,
+    back_cb: str = "wiz:back",
+    cancel_cb: str = "cancel",
+) -> InlineKeyboardMarkup:
+    rows = [list(r) for r in kb.inline_keyboard] if kb else []
+    # Varolan tekli iptal satırını temizle ki tekrarlamasın
+    if rows and len(rows[-1]) == 1 and rows[-1][0].callback_data == cancel_cb:
+        rows.pop()
+    nav_row: List[InlineKeyboardButton] = []
+    if show_back:
+        nav_row.append(InlineKeyboardButton("⬅️ Geri Dön", callback_data=back_cb))
+    nav_row.append(InlineKeyboardButton("❌ İptal Et", callback_data=cancel_cb))
+    rows.append(nav_row)
+    return InlineKeyboardMarkup(rows)
+
+
+def _wiz_reset(context: ContextTypes.DEFAULT_TYPE) -> None:
+    context.user_data["wiz_hist"] = []
+
+
+def _wiz_push(
+    context: ContextTypes.DEFAULT_TYPE,
+    state: int,
+    text: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+    parse_mode: str | None = ParseMode.HTML,
+) -> None:
+    hist: List[Dict[str, Any]] = context.user_data.setdefault("wiz_hist", [])
+    hist.append(
+        {
+            "state": state,
+            "text": text,
+            "reply_markup": reply_markup,
+            "parse_mode": parse_mode,
+        }
+    )
+
+
+async def wiz_back(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    if not query:
+        return ConversationHandler.END
+    await query.answer()
+    hist: List[Dict[str, Any]] = context.user_data.get("wiz_hist") or []
+    # Mevcut adımı atla, bir önceki adıma dön
+    if len(hist) >= 2:
+        hist.pop()
+        prev = hist[-1]
+        await _safe_edit_or_send(
+            query,
+            prev["text"],
+            context=context,
+            reply_markup=prev["reply_markup"],
+            parse_mode=prev["parse_mode"],
+        )
+        return int(prev["state"])
+    return await cancel_conv(update, context)
+
+
 async def _safe_edit_or_send(
     query,
     text: str,
@@ -443,6 +511,12 @@ def _room_controls_keyboard(room_idx: int, total_rooms: int, total_saved: int) -
         rows.append(row1)
     rows.append(
         [InlineKeyboardButton(f"✅ Çekimi Bitir ve Kaydet ({total_saved} medya)", callback_data="media:done")]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton("⬅️ Geri Dön", callback_data="wiz:back"),
+            InlineKeyboardButton("❌ İptal Et", callback_data="cancel"),
+        ]
     )
     return InlineKeyboardMarkup(rows)
 
@@ -549,16 +623,18 @@ async def add_prop_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     context.user_data["room_queue"] = []
     context.user_data["room_idx"] = 0
 
+    _wiz_reset(context)
     kb = InlineKeyboardMarkup(
         [
             [
                 InlineKeyboardButton("🏷 Satılık", callback_data="lt:satilik"),
                 InlineKeyboardButton("🔑 Kiralık", callback_data="lt:kiralik"),
             ],
-            [InlineKeyboardButton("❌ İptal", callback_data="cancel")],
+            [InlineKeyboardButton("❌ İptal Et", callback_data="cancel")],
         ]
     )
     msg = "➕ <b>Yeni Portföy & Saha Anketi</b>\n\n1/11 — İlan türünü seçin:"
+    _wiz_push(context, P_LISTING_TYPE, msg, kb, ParseMode.HTML)
     if query:
         await query.edit_message_text(msg, reply_markup=kb, parse_mode=ParseMode.HTML)
     elif update.message:
@@ -571,23 +647,24 @@ async def add_prop_listing_type(update: Update, context: ContextTypes.DEFAULT_TY
     await query.answer()
     context.user_data["new_prop"]["listing_type"] = query.data.split(":")[1]
 
-    kb = InlineKeyboardMarkup(
-        [
+    kb = _nav_kb(
+        InlineKeyboardMarkup(
             [
-                InlineKeyboardButton("🏢 Daire", callback_data="pt:Daire"),
-                InlineKeyboardButton("🏡 Villa", callback_data="pt:Villa"),
-            ],
-            [
-                InlineKeyboardButton("🏗 Arsa", callback_data="pt:Arsa"),
-                InlineKeyboardButton("🌾 Tarla", callback_data="pt:Tarla"),
-            ],
-            [
-                InlineKeyboardButton("🏪 İşyeri", callback_data="pt:İşyeri"),
-                InlineKeyboardButton("❌ İptal", callback_data="cancel"),
-            ],
-        ]
+                [
+                    InlineKeyboardButton("🏢 Daire", callback_data="pt:Daire"),
+                    InlineKeyboardButton("🏡 Villa", callback_data="pt:Villa"),
+                ],
+                [
+                    InlineKeyboardButton("🏗 Arsa", callback_data="pt:Arsa"),
+                    InlineKeyboardButton("🌾 Tarla", callback_data="pt:Tarla"),
+                ],
+                [InlineKeyboardButton("🏪 İşyeri", callback_data="pt:İşyeri")],
+            ]
+        )
     )
-    await query.edit_message_text("2/11 — Mülk tipini seçin:", reply_markup=kb)
+    msg = "2/11 — Mülk tipini seçin:"
+    _wiz_push(context, P_PROP_TYPE, msg, kb, ParseMode.HTML)
+    await query.edit_message_text(msg, reply_markup=kb, parse_mode=ParseMode.HTML)
     return P_PROP_TYPE
 
 
@@ -685,9 +762,10 @@ async def add_prop_type(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     context.user_data["new_prop"]["property_type"] = query.data.split(":")[1]
     await query.edit_message_text(
         "3/12 — <b>İl</b> seçin (veya doğrudan yazın):",
-        reply_markup=_city_keyboard(),
+        reply_markup=_nav_kb(_city_keyboard()),
         parse_mode=ParseMode.HTML,
     )
+    _wiz_push(context, P_CITY, "3/12 — <b>İl</b> seçin (veya doğrudan yazın):", _nav_kb(_city_keyboard()), ParseMode.HTML)
     return P_CITY
 
 
@@ -4335,6 +4413,7 @@ def build_office_app() -> Application:
             ],
         },
         fallbacks=[
+            CallbackQueryHandler(wiz_back, pattern="^wiz:back$"),
             CallbackQueryHandler(cancel_conv, pattern="^cancel$"),
             CommandHandler("iptal", cancel_conv),
         ],
@@ -4371,6 +4450,7 @@ def build_office_app() -> Application:
             R_MAX_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_req_price)],
         },
         fallbacks=[
+            CallbackQueryHandler(wiz_back, pattern="^wiz:back$"),
             CallbackQueryHandler(cancel_conv, pattern="^cancel$"),
             CommandHandler("iptal", cancel_conv),
         ],
@@ -4384,6 +4464,7 @@ def build_office_app() -> Application:
             REG_PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, reg_phone)],
         },
         fallbacks=[
+            CallbackQueryHandler(wiz_back, pattern="^wiz:back$"),
             CallbackQueryHandler(cancel_conv, pattern="^cancel$"),
             CommandHandler("iptal", cancel_conv),
         ],
@@ -4402,6 +4483,7 @@ def build_office_app() -> Application:
             F_REMINDER: [CallbackQueryHandler(fsbo_finish, pattern="^frem:")],
         },
         fallbacks=[
+            CallbackQueryHandler(wiz_back, pattern="^wiz:back$"),
             CallbackQueryHandler(cancel_conv, pattern="^cancel$"),
             CommandHandler("iptal", cancel_conv),
         ],
