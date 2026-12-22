@@ -1,9 +1,20 @@
 (() => {
   const host = location.hostname.toLowerCase();
   const cleanText = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+  const firstText = (selectors) => {
+    for (const sel of selectors) {
+      const txt = cleanText(document.querySelector(sel));
+      if (txt) return txt;
+    }
+    return "";
+  };
   const parseDigits = (txt) => {
     const d = (txt || "").replace(/[^\d]/g, "");
     return d ? parseInt(d, 10) : 0;
+  };
+  const cleanPhone = (txt) => {
+    const m = (txt || "").match(/(?:\+?90|0)?\s*\(?5\d{2}\)?[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}|(?:\+?90|0)?\s*\(?\d{3}\)?[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}/);
+    return m ? m[0].replace(/\s+/g, " ").trim() : "";
   };
   const absUrl = (href) => {
     try {
@@ -33,6 +44,9 @@
           .map((td) => cleanText(td))
           .filter(Boolean)
           .join(" | ");
+        const hasStore = Boolean(
+          tr.querySelector(".store-icon, [title*='Mağaza'], [title*='Emlak'], td.searchResultsTitleValue img")
+        );
         items.push({
           url,
           portal: "sahibinden",
@@ -42,24 +56,59 @@
           location_text: locTxt,
           listing_date: dateTxt,
           specs_text: attrs,
+          advertiser_name: "",
+          advertiser_phone: "",
+          seller_type: hasStore ? "Emlak Ofisi / Firma" : "",
         });
       });
     } else if (location.pathname.includes("/ilan/")) {
       const title = cleanText(document.querySelector(".classifiedDetailTitle h1")) || document.title;
-      const priceEl = document.querySelector(".classifiedInfo h3");
-      const price = parseDigits(cleanText(priceEl));
+      const price = parseDigits(cleanText(document.querySelector(".classifiedInfo h3")));
       const loc = Array.from(document.querySelectorAll(".classifiedInfo h2 a"))
         .map((a) => cleanText(a))
         .join(" / ");
       let listingDate = "";
+      let kimden = "";
       const specs = [];
       document.querySelectorAll(".classifiedInfoList li").forEach((li) => {
-        const k = cleanText(li.querySelector("strong"));
+        const k = cleanText(li.querySelector("strong")).toLowerCase();
         const v = cleanText(li.querySelector("span"));
         if (!k || !v) return;
-        if (k.toLowerCase().includes("ilan tarihi")) listingDate = v;
-        if (k.toLowerCase().includes("oda") || k.toLowerCase().includes("m²")) specs.push(v);
+        if (k.includes("ilan tarihi")) listingDate = v;
+        if (k.includes("kimden")) kimden = v;
+        if (k.includes("oda") || k.includes("m²")) specs.push(v);
       });
+
+      const storeName = firstText([
+        ".user-info-store-name",
+        ".storeInfo h3",
+        ".store-name",
+        ".classifiedUserContent .storeName",
+      ]);
+      const personName = firstText([
+        ".username-info-area h5",
+        ".user-info-agent h3",
+        ".classifiedUserBox h5",
+        ".user-info-module h5",
+      ]);
+      const advertiserName = [storeName, personName].filter(Boolean).join(" — ") || "";
+
+      const phoneNodes = document.querySelectorAll(
+        ".user-info-phones dd, .user-info-phones span, dl.user-info-phones dd, #phoneInfoPart dd, a[href^='tel:']"
+      );
+      let advertiserPhone = "";
+      for (const pn of phoneNodes) {
+        const candidate = cleanPhone(cleanText(pn) || pn.getAttribute("href") || "");
+        if (candidate) {
+          advertiserPhone = candidate;
+          break;
+        }
+      }
+
+      const sellerType = storeName || (kimden && !kimden.toLowerCase().includes("sahibinden"))
+        ? (kimden || "Emlak Ofisi / Firma")
+        : (kimden || "Sahibinden");
+
       items.push({
         url: absUrl(location.href),
         portal: "sahibinden",
@@ -69,6 +118,9 @@
         location_text: loc,
         listing_date: listingDate,
         specs_text: specs.join(" | "),
+        advertiser_name: advertiserName,
+        advertiser_phone: advertiserPhone,
+        seller_type: sellerType,
       });
     }
   } else if (host.includes("hepsiemlak.com")) {
@@ -84,6 +136,7 @@
         const price = parseDigits(cleanText(card.querySelector(".list-view-price")));
         const locTxt = cleanText(card.querySelector(".list-view-location"));
         const dateTxt = cleanText(card.querySelector(".list-view-date"));
+        const firmTxt = cleanText(card.querySelector(".firm-link, .company-name"));
         const specs = Array.from(card.querySelectorAll(".celly"))
           .map((s) => cleanText(s))
           .filter(Boolean)
@@ -98,11 +151,25 @@
           location_text: locTxt,
           listing_date: dateTxt,
           specs_text: specs,
+          advertiser_name: firmTxt,
+          advertiser_phone: "",
+          seller_type: firmTxt ? "Emlak Ofisi / Firma" : "",
         });
       });
     } else {
       const h1 = document.querySelector("h1");
       if (h1) {
+        const firmName = firstText([".firm-name", ".detail-company-name", ".owner-firm"]);
+        const ownerName = firstText([".consultant-name", ".owner-name", ".detail-info-user-name", ".user-name"]);
+        const advertiserName = [firmName, ownerName].filter(Boolean).join(" — ");
+        let advertiserPhone = "";
+        for (const pn of document.querySelectorAll(".phone-number, .detail-phone-number, a[href^='tel:']")) {
+          const candidate = cleanPhone(cleanText(pn) || pn.getAttribute("href") || "");
+          if (candidate) {
+            advertiserPhone = candidate;
+            break;
+          }
+        }
         items.push({
           url: absUrl(location.href),
           portal: "hepsiemlak",
@@ -112,6 +179,9 @@
           location_text: cleanText(document.querySelector(".detail-info-location")),
           listing_date: "",
           specs_text: "",
+          advertiser_name: advertiserName,
+          advertiser_phone: advertiserPhone,
+          seller_type: firmName ? "Emlak Ofisi / Firma" : "Sahibinden",
         });
       }
     }

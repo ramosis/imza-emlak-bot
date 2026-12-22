@@ -1404,6 +1404,10 @@ async def convert_lead_to_prop_start(update: Update, context: ContextTypes.DEFAU
             await query.edit_message_text("İlan kaydı bulunamadı.", reply_markup=_main_menu_keyboard(user_id))
             return ConversationHandler.END
         new_prop["portal_url"] = lead.get("url", "")
+        if lead.get("advertiser_name"):
+            new_prop["owner_name"] = lead["advertiser_name"]
+        if lead.get("advertiser_phone"):
+            new_prop["owner_phone"] = lead["advertiser_phone"]
         notes_parts = [f"İnceleme #{lead_id}"]
         if lead.get("title"):
             notes_parts.append(lead["title"])
@@ -2282,10 +2286,13 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 [InlineKeyboardButton("⬅️ İncelenecek İlanlar", callback_data="menu:review")],
             ]
         )
+        seller_badge = f" <i>({it['seller_type']})</i>" if it.get("seller_type") else ""
         await _safe_edit_or_send(
             query,
             f"🔍 <b>İncelenecek İlan #{rev_id}</b> ({it['portal'].capitalize()})\n\n"
             f"📌 <b>{it['title']}</b>\n"
+            f"👤 Yayınlayan: <b>{it.get('advertiser_name') or '-'}</b>{seller_badge}\n"
+            f"📞 Telefon: <b>{it.get('advertiser_phone') or '-'}</b>\n"
             f"💰 Fiyat: <b>{format_price(it['price']) if it.get('price') else '-'}</b>\n"
             f"📍 Konum: {it.get('location_text') or '-'}\n"
             f"🗓 İlan Tarihi: {it.get('listing_date') or '-'}\n"
@@ -2329,15 +2336,15 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         lead = db.add_fsbo_lead(
             {
                 "created_by": query.from_user.id,
-                "owner_name": it["title"][:45],
-                "phone": "",
+                "owner_name": it.get("advertiser_name") or it["title"][:45],
+                "phone": it.get("advertiser_phone") or "",
                 "district": it.get("location_text") or "Kütahya / Merkez",
                 "property_type": "Daire",
                 "price": int(it.get("price") or 0),
                 "listing_url": it["url"],
                 "next_call_at": reminder_iso_from_days(25),
                 "status": "yeni",
-                "notes": f"İnceleme #{rev_id} ({it.get('specs_text', '')})",
+                "notes": f"İnceleme #{rev_id} ({it.get('seller_type') or ''} {it.get('specs_text', '')})".strip(),
             }
         )
         db.update_review_listing_status(rev_id, "fsbo_aktarildi", assigned_to=query.from_user.id)

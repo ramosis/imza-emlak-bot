@@ -155,6 +155,9 @@ class Database:
                     location_text TEXT DEFAULT '',
                     listing_date TEXT DEFAULT '',
                     specs_text TEXT DEFAULT '',
+                    advertiser_name TEXT DEFAULT '',
+                    advertiser_phone TEXT DEFAULT '',
+                    seller_type TEXT DEFAULT '',
                     status TEXT DEFAULT 'yeni',          -- yeni | inceleniyor | arandi | uygun_degil | fsbo_aktarildi | portfoy_oldu
                     assigned_to INTEGER DEFAULT 0,
                     added_by INTEGER DEFAULT 0,
@@ -203,6 +206,17 @@ class Database:
                 conn.execute("ALTER TABLE client_requests ADD COLUMN neighborhood TEXT DEFAULT ''")
             if "created_by" not in req_cols:
                 conn.execute("ALTER TABLE client_requests ADD COLUMN created_by INTEGER DEFAULT 0")
+
+            rev_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(review_listings)").fetchall()
+            }
+            if "advertiser_name" not in rev_cols:
+                conn.execute("ALTER TABLE review_listings ADD COLUMN advertiser_name TEXT DEFAULT ''")
+            if "advertiser_phone" not in rev_cols:
+                conn.execute("ALTER TABLE review_listings ADD COLUMN advertiser_phone TEXT DEFAULT ''")
+            if "seller_type" not in rev_cols:
+                conn.execute("ALTER TABLE review_listings ADD COLUMN seller_type TEXT DEFAULT ''")
 
             # Admin ID'lerini otomatik onaylı admin olarak kaydet
             now = datetime.now().isoformat(timespec="seconds")
@@ -846,13 +860,37 @@ class Database:
         with self.connect() as conn:
             existing = conn.execute("SELECT * FROM review_listings WHERE url = ?", (url,)).fetchone()
             if existing:
-                return dict(existing), False
+                ex = dict(existing)
+                updates: Dict[str, Any] = {}
+                for field in (
+                    "advertiser_name",
+                    "advertiser_phone",
+                    "seller_type",
+                    "specs_text",
+                    "location_text",
+                    "listing_date",
+                ):
+                    val = str(data.get(field) or "").strip()
+                    if val and val != ex.get(field, ""):
+                        updates[field] = val
+                if data.get("price") and int(data["price"]) > 0 and int(data["price"]) != int(ex.get("price") or 0):
+                    updates["price"] = int(data["price"])
+                if updates:
+                    set_sql = ", ".join(f"{k} = ?" for k in updates)
+                    conn.execute(
+                        f"UPDATE review_listings SET {set_sql} WHERE id = ?",
+                        [*updates.values(), ex["id"]],
+                    )
+                    updated_row = conn.execute("SELECT * FROM review_listings WHERE id = ?", (ex["id"],)).fetchone()
+                    return dict(updated_row), False
+                return ex, False
             cur = conn.execute(
                 """
                 INSERT INTO review_listings (
                     url, portal, external_id, title, price, location_text,
-                    listing_date, specs_text, status, assigned_to, added_by, notes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'yeni', 0, ?, ?, ?)
+                    listing_date, specs_text, advertiser_name, advertiser_phone, seller_type,
+                    status, assigned_to, added_by, notes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'yeni', 0, ?, ?, ?)
                 """,
                 (
                     url,
@@ -863,6 +901,9 @@ class Database:
                     data.get("location_text", ""),
                     data.get("listing_date", ""),
                     data.get("specs_text", ""),
+                    data.get("advertiser_name", ""),
+                    data.get("advertiser_phone", ""),
+                    data.get("seller_type", ""),
                     int(data.get("added_by", 0) or 0),
                     data.get("notes", ""),
                     now,
@@ -873,14 +914,21 @@ class Database:
 
     def upsert_review_listings_batch(self, items: List[Dict[str, Any]]) -> Dict[str, Any]:
         added_items: List[Dict[str, Any]] = []
+        updated_items: List[Dict[str, Any]] = []
         skipped = 0
         for item in items:
+            had_contact = bool(
+                str(item.get("advertiser_name") or "").strip()
+                or str(item.get("advertiser_phone") or "").strip()
+            )
             row, created = self.upsert_review_listing(item)
             if created:
                 added_items.append(row)
+            elif had_contact:
+                updated_items.append(row)
             else:
                 skipped += 1
-        return {"added_items": added_items, "skipped": skipped}
+        return {"added_items": added_items, "updated_items": updated_items, "skipped": skipped}
 
     def list_review_listings(self, status: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
         with self.connect() as conn:

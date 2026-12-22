@@ -66,6 +66,11 @@ function renderList() {
   visible.forEach((it, idx) => {
     const row = document.createElement("label");
     row.className = "item";
+    const contactBits = [
+      it.advertiser_name ? `👤 ${it.advertiser_name}` : "",
+      it.advertiser_phone ? `📞 ${it.advertiser_phone}` : "",
+      it.seller_type ? `🏷 ${it.seller_type}` : "",
+    ].filter(Boolean).join(" • ");
     row.innerHTML = `
       <input type="checkbox" class="item-chk" data-idx="${idx}" checked />
       <div class="item-body">
@@ -75,6 +80,7 @@ function renderList() {
           ${it.listing_date ? ` • ${it.listing_date}` : ""}
           ${it.location_text ? ` • ${it.location_text}` : ""}
         </div>
+        ${contactBits ? `<div class="item-meta">${contactBits}</div>` : ""}
       </div>
     `;
     box.appendChild(row);
@@ -157,7 +163,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("btn-copy").addEventListener("click", async () => {
     const selected = getSelectedItems();
     if (!selected.length) return setStatus("Seçili ilan yok.", true);
-    const text = selected.map((x) => `${x.title} — ${formatPrice(x.price)}\n${x.url}`).join("\n\n");
+    const text = selected.map((x) => {
+      const c = [x.advertiser_name, x.advertiser_phone, x.seller_type].filter(Boolean).join(" | ");
+      return `${x.title} — ${formatPrice(x.price)}${c ? `\n${c}` : ""}\n${x.url}`;
+    }).join("\n\n");
     await navigator.clipboard.writeText(text);
     setStatus(`📋 ${selected.length} ilan panoya kopyalandı!`);
   });
@@ -188,7 +197,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!resp.ok || !data.ok) {
         return setStatus(`❌ Hata: ${data.error || resp.status}`, true);
       }
-      setStatus(`✅ ${data.added} yeni ilan eklendi (${data.skipped} mükerrer atlandı). Telegram'a bak!`);
+      const parts = [];
+      if (data.added) parts.push(`${data.added} yeni eklendi`);
+      if (data.updated) parts.push(`${data.updated} güncellendi`);
+      if (data.skipped) parts.push(`${data.skipped} mükerrer atlandı`);
+      setStatus(`✅ ${parts.join(", ") || "Tamamlandı"}. Telegram'a bak!`);
     } catch (err) {
       setStatus(`❌ Sunucuya ulaşılamadı: ${err.message}`, true);
     }

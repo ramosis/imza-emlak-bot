@@ -46,10 +46,16 @@ def guess_title_from_url(url: str) -> str:
     return " ".join(words)[:110] or "İncelenecek İlan"
 
 
-async def _notify_ingested(office_app, target_id: int, added_items: List[Dict[str, Any]], skipped: int) -> None:
+async def _notify_ingested(
+    office_app,
+    target_id: int,
+    added_items: List[Dict[str, Any]],
+    updated_items: List[Dict[str, Any]],
+    skipped: int,
+) -> None:
     if not office_app or not target_id:
         return
-    if not added_items and skipped:
+    if not added_items and not updated_items and skipped:
         try:
             await office_app.bot.send_message(
                 chat_id=target_id,
@@ -60,19 +66,28 @@ async def _notify_ingested(office_app, target_id: int, added_items: List[Dict[st
             logger.warning("İngest bildirimi gönderilemedi: %s", exc)
         return
 
-    lines = [f"🔍 <b>Tarayıcıdan {len(added_items)} Yeni İncelenecek İlan Geldi!</b>"]
+    lines: List[str] = []
+    if added_items:
+        lines.append(f"🔍 <b>Tarayıcıdan {len(added_items)} Yeni İncelenecek İlan Geldi!</b>")
+    if updated_items:
+        lines.append(f"🔄 <b>{len(updated_items)} İlanın İletişim / Detay Bilgisi Güncellendi!</b>")
     if skipped:
         lines.append(f"<i>({skipped} mükerrer ilan otomatik atlandı)</i>")
     lines.append("")
     buttons: List[List[InlineKeyboardButton]] = []
-    for item in added_items[:8]:
+    combined = added_items + updated_items
+    for item in combined[:8]:
         price_str = format_price(item["price"]) if item.get("price") else "-"
-        lines.append(f"• <b>{item['title'][:55]}</b> — {price_str} ({item.get('location_text') or '-'})")
+        contact_bits = " | ".join(
+            x for x in [item.get("advertiser_name"), item.get("advertiser_phone")] if x
+        )
+        extra = f" | 👤 {contact_bits}" if contact_bits else ""
+        lines.append(f"• <b>{item['title'][:50]}</b> — {price_str}{extra}")
         buttons.append(
             [InlineKeyboardButton(f"🔍 İncele: {item['title'][:34]}", callback_data=f"rev:view:{item['id']}")]
         )
-    if len(added_items) > 8:
-        lines.append(f"<i>...ve {len(added_items) - 8} ilan daha</i>")
+    if len(combined) > 8:
+        lines.append(f"<i>...ve {len(combined) - 8} ilan daha</i>")
     buttons.append([InlineKeyboardButton("📋 Tüm İncelenecek İlanlar", callback_data="menu:review")])
 
     try:
@@ -159,6 +174,9 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "location_text": str(raw_item.get("location_text") or "")[:120],
                         "listing_date": str(raw_item.get("listing_date") or "")[:40],
                         "specs_text": str(raw_item.get("specs_text") or "")[:120],
+                        "advertiser_name": str(raw_item.get("advertiser_name") or "")[:100],
+                        "advertiser_phone": str(raw_item.get("advertiser_phone") or "")[:40],
+                        "seller_type": str(raw_item.get("seller_type") or "")[:40],
                         "added_by": uid,
                     }
                 )
@@ -167,7 +185,13 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
             target_id = uid or (settings.admin_ids[0] if settings.admin_ids else 0)
             if office_app and target_id:
                 asyncio.run_coroutine_threadsafe(
-                    _notify_ingested(office_app, target_id, res["added_items"], res["skipped"]),
+                    _notify_ingested(
+                        office_app,
+                        target_id,
+                        res["added_items"],
+                        res["updated_items"],
+                        res["skipped"],
+                    ),
                     loop,
                 )
 
@@ -176,6 +200,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 {
                     "ok": True,
                     "added": len(res["added_items"]),
+                    "updated": len(res["updated_items"]),
                     "skipped": res["skipped"],
                 },
             )
