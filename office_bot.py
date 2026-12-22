@@ -47,6 +47,7 @@ from services.media_generator import (
     generate_sold_card,
 )
 from services.notifier import notify_admins, notify_matching_customers
+from services.telegram_media import cleanup_paths, download_media_to_temp, has_media_source
 
 logging.basicConfig(
     format="%(asctime)s [OFIS] %(levelname)s: %(message)s",
@@ -1099,24 +1100,25 @@ async def add_prop_finish(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     kept_media = [m for m in raw_media if not m.get("deleted")]
 
     prop = db.add_property(prop_data)
-    prop_dir = MEDIA_DIR / prop["code"]
-    prop_dir.mkdir(parents=True, exist_ok=True)
 
     archived_raw_count = 0
-    for idx, item in enumerate(kept_media):
-        tg_file = await context.bot.get_file(item["file_id"])
-        ext = ".mp4" if item["type"] == "video" else ".jpg"
-        local_path = prop_dir / f"{idx:02d}_{item['type']}{ext}"
-        await tg_file.download_to_drive(custom_path=str(local_path))
+    for item in kept_media:
         mid = db.add_media(
             prop["id"],
             item["type"],
-            str(local_path),
-            item["file_id"],
+            file_path="",
+            telegram_file_id=item["file_id"],
             room_label=item.get("room", ""),
             is_cover=1 if item.get("is_cover") else 0,
         )
-        if await archive_raw_media(context.bot, prop, mid, item["type"], local_path, item.get("room", "")):
+        if await archive_raw_media(
+            context.bot,
+            prop,
+            mid,
+            item["type"],
+            telegram_file_id=item["file_id"],
+            room_label=item.get("room", ""),
+        ):
             archived_raw_count += 1
 
     matches = db.find_matching_requests(prop)
@@ -1204,6 +1206,7 @@ async def custom_reels_go(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
     status_msg = await query.edit_message_text("🎬 Özel Reels videosu hazırlanıyor... (10-25 saniye sürebilir)")
     tmp_dir = Path(tempfile.mkdtemp(prefix="creels_in_"))
+    out_video = None
     try:
         photos: List[Path] = []
         video_path = None
@@ -1223,19 +1226,23 @@ async def custom_reels_go(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         else:
             out_video = await asyncio.to_thread(generate_reels_from_photos, prop, photos, theme=reels_theme)
 
-        with open(out_video, "rb") as f_vid:
-            sent_v = await context.bot.send_video(
-                chat_id=query.message.chat_id,
-                video=f_vid,
-                caption=f"🎬 {prop['code']} — Özel Seçiminizle Hazırlanan Reels!",
-                supports_streaming=True,
-            )
-            _track_msg(context, sent_v.message_id)
-        await archive_processed_media(context.bot, prop, "reels", out_video)
+        sent_v = await context.bot.send_video(
+            chat_id=query.message.chat_id,
+            video=out_video.read_bytes(),
+            caption=f"🎬 {prop['code']} — Özel Seçiminizle Hazırlanan Reels!",
+            supports_streaming=True,
+        )
+        _track_msg(context, sent_v.message_id)
+        vid_fid = sent_v.video.file_id if sent_v.video else ""
+        await archive_processed_media(context.bot, prop, "reels", sent_file_id=vid_fid)
         await status_msg.delete()
     except Exception as exc:
         logger.exception("Özel Reels hatası")
         await status_msg.edit_text(f"❌ Reels üretilirken hata oluştu: {exc}")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        if out_video:
+            cleanup_paths(out_video)
     return ConversationHandler.END
 
 
@@ -1266,25 +1273,17 @@ async def add_more_media_receive(update: Update, context: ContextTypes.DEFAULT_T
     if not prop:
         return ConversationHandler.END
 
-    prop_dir = MEDIA_DIR / prop["code"]
-    prop_dir.mkdir(parents=True, exist_ok=True)
-    existing = db.get_property_media(prop_id)
-    next_idx = len(existing)
-
     if update.message.photo:
         file_id = update.message.photo[-1].file_id
-        mtype, ext = "photo", ".jpg"
+        mtype = "photo"
     elif update.message.video:
         file_id = update.message.video.file_id
-        mtype, ext = "video", ".mp4"
+        mtype = "video"
     else:
         return ADD_MORE_MEDIA
 
-    tg_file = await context.bot.get_file(file_id)
-    local_path = prop_dir / f"extra_{next_idx:02d}_{mtype}{ext}"
-    await tg_file.download_to_drive(custom_path=str(local_path))
-    mid = db.add_media(prop_id, mtype, str(local_path), file_id, room_label="Genel")
-    await archive_raw_media(context.bot, prop, mid, mtype, local_path, "Genel")
+    mid = db.add_media(prop_id, mtype, file_path="", telegram_file_id=file_id, room_label="Genel")
+    await archive_raw_media(context.bot, prop, mid, mtype, telegram_file_id=file_id, room_label="Genel")
 
     cnt = context.user_data.get("add_more_count", 0) + 1
     context.user_data["add_more_count"] = cnt
@@ -2552,7 +2551,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         prop_id = int(prop_id_s)
         prop = db.get_property(prop_id)
         media = db.get_property_media(prop_id)
-        photo_rows = [m for m in media if m["media_type"] == "photo" and Path(m["file_path"]).exists()]
+        photo_rows = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
         if not prop or not photo_rows:
             await context.bot.send_message(
                 chat_id=query.message.chat_id,
@@ -2560,14 +2559,19 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             )
             return
 
-        chosen_photo = Path(photo_rows[0]["file_path"])  # get_property_media kapak fotoğrafını ilk sırada döner
         theme_label = THEMES.get(theme, THEMES[DEFAULT_THEME])["name"]
         status_msg = await context.bot.send_message(
             chat_id=query.message.chat_id,
             text=f"🎨 <b>{theme_label}</b> temasıyla Story (9:16) ve Post (4:5) hazırlanıyor...",
             parse_mode=ParseMode.HTML,
         )
+        tmp_dir = None
+        story_path = post_path = None
         try:
+            tmp_dir, dl_items = await download_media_to_temp(context.bot, [photo_rows[0]])
+            if not dl_items:
+                raise RuntimeError("Fotoğraf Telegram'dan indirilemedi.")
+            chosen_photo = dl_items[0][1]
             story_path = await asyncio.to_thread(generate_branded_image, prop, chosen_photo, "story", theme)
             post_path = await asyncio.to_thread(generate_branded_image, prop, chosen_photo, "post", theme)
             m_st = await context.bot.send_photo(
@@ -2583,12 +2587,24 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             )
             _track_msg(context, m_po.message_id)
             pack = generate_social_pack(prop)
-            await archive_processed_media(context.bot, prop, "story", story_path)
-            await archive_processed_media(context.bot, prop, "post", post_path, extra_caption=pack["instagram"])
+            await archive_processed_media(
+                context.bot, prop, "story", sent_file_id=m_st.photo[-1].file_id if m_st.photo else ""
+            )
+            await archive_processed_media(
+                context.bot,
+                prop,
+                "post",
+                extra_caption=pack["instagram"],
+                sent_file_id=m_po.photo[-1].file_id if m_po.photo else "",
+            )
             await status_msg.delete()
         except Exception as exc:
             logger.exception("Görsel üretme hatası")
             await status_msg.edit_text(f"❌ Görsel üretilirken hata oluştu: {exc}")
+        finally:
+            if tmp_dir:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            cleanup_paths(*(p for p in (story_path, post_path) if p))
         return
 
     if data.startswith("img:carousel:"):
@@ -2596,7 +2612,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         prop_id = int(prop_id_s)
         prop = db.get_property(prop_id)
         media = db.get_property_media(prop_id)
-        photo_rows = [m for m in media if m["media_type"] == "photo" and Path(m["file_path"]).exists()]
+        photo_rows = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
         if not prop or not photo_rows:
             await context.bot.send_message(
                 chat_id=query.message.chat_id,
@@ -2610,8 +2626,13 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             text=f"🎠 <b>{theme_label}</b> Kaydırmalı Karusel seti hazırlanıyor...",
             parse_mode=ParseMode.HTML,
         )
+        tmp_dir = None
+        slide_paths: List[Path] = []
         try:
-            items = [(Path(m["file_path"]), m.get("room_label", "")) for m in photo_rows]
+            tmp_dir, dl_items = await download_media_to_temp(context.bot, photo_rows[:7])
+            if not dl_items:
+                raise RuntimeError("Fotoğraflar Telegram'dan indirilemedi.")
+            items = [(p, m.get("room_label", "")) for m, p in dl_items]
             slide_paths = await asyncio.to_thread(generate_carousel, prop, items, theme)
             group = []
             for idx, sp in enumerate(slide_paths):
@@ -2621,11 +2642,16 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             for msg_i in msgs:
                 _track_msg(context, msg_i.message_id)
             pack = generate_social_pack(prop)
-            await archive_processed_media(context.bot, prop, "post", slide_paths[0], extra_caption=pack["instagram"])
+            cover_fid = msgs[0].photo[-1].file_id if (msgs and msgs[0].photo) else ""
+            await archive_processed_media(context.bot, prop, "post", extra_caption=pack["instagram"], sent_file_id=cover_fid)
             await status_msg.delete()
         except Exception as exc:
             logger.exception("Karusel üretme hatası")
             await status_msg.edit_text(f"❌ Karusel üretilirken hata oluştu: {exc}")
+        finally:
+            if tmp_dir:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            cleanup_paths(*slide_paths)
         return
 
     if data.startswith("img:sold:"):
@@ -2633,7 +2659,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         prop_id = int(prop_id_s)
         prop = db.get_property(prop_id)
         media = db.get_property_media(prop_id)
-        photo_rows = [m for m in media if m["media_type"] == "photo" and Path(m["file_path"]).exists()]
+        photo_rows = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
         if not prop or not photo_rows:
             await context.bot.send_message(
                 chat_id=query.message.chat_id,
@@ -2641,13 +2667,18 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             )
             return
 
-        chosen_photo = Path(photo_rows[0]["file_path"])
         label = "SATILDI" if prop.get("listing_type") == "satilik" else "KİRALANDI"
         status_msg = await context.bot.send_message(
             chat_id=query.message.chat_id,
             text=f"🏆 {label} kartı hazırlanıyor...",
         )
+        tmp_dir = None
+        post_sold = None
         try:
+            tmp_dir, dl_items = await download_media_to_temp(context.bot, [photo_rows[0]])
+            if not dl_items:
+                raise RuntimeError("Fotoğraf Telegram'dan indirilemedi.")
+            chosen_photo = dl_items[0][1]
             post_sold = await asyncio.to_thread(generate_sold_card, prop, chosen_photo, "post", theme)
             m_s = await context.bot.send_photo(
                 chat_id=query.message.chat_id,
@@ -2655,11 +2686,18 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 caption=f"🏆 {prop['code']} — Hazır {label} Sosyal Kanıt Kartı (4:5)",
             )
             _track_msg(context, m_s.message_id)
-            await archive_processed_media(context.bot, prop, "post", post_sold)
+            await archive_processed_media(
+                context.bot, prop, "post", sent_file_id=m_s.photo[-1].file_id if m_s.photo else ""
+            )
             await status_msg.delete()
         except Exception as exc:
             logger.exception("Satıldı kartı hatası")
             await status_msg.edit_text(f"❌ Kart üretilirken hata oluştu: {exc}")
+        finally:
+            if tmp_dir:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            if post_sold:
+                cleanup_paths(post_sold)
         return
 
     if data.startswith("prop:get_raw:"):
@@ -2745,15 +2783,13 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 [InlineKeyboardButton("⬅️ Medya Listesi", callback_data=f"prop:media_mgr:{prop_id}")],
             ]
         )
-        p = Path(item["file_path"])
-        caption = (
-            f"🏷 <b>Oda Etiketi:</b> {item.get('room_label') or 'Genel'}\n"
-            f"⭐ <b>Kapak:</b> {'Evet ✅' if item.get('is_cover') else 'Hayır'}"
-        )
-        if p.exists() and item["media_type"] == "photo":
+        fid = (item.get("telegram_file_id") or "").strip()
+        fp = (item.get("file_path") or "").strip()
+        photo_src: Any = fid if fid else (Path(fp).read_bytes() if (fp and Path(fp).exists()) else None)
+        if photo_src and item["media_type"] == "photo":
             sent_ph = await context.bot.send_photo(
                 chat_id=query.message.chat_id,
-                photo=p.read_bytes(),
+                photo=photo_src,
                 caption=caption,
                 reply_markup=kb,
                 parse_mode=ParseMode.HTML,
@@ -2924,7 +2960,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if data.startswith("rpick:open:"):
         prop_id = int(data.split(":")[2])
         media = db.get_property_media(prop_id)
-        photos = [m for m in media if m["media_type"] == "photo" and Path(m["file_path"]).exists()]
+        photos = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
         if not photos:
             await context.bot.send_message(
                 chat_id=query.message.chat_id,
@@ -2949,7 +2985,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         else:
             selected.append(mid)
         media = db.get_property_media(prop_id)
-        photos = [m for m in media if m["media_type"] == "photo" and Path(m["file_path"]).exists()]
+        photos = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
         await query.edit_message_reply_markup(reply_markup=_reels_picker_keyboard(prop_id, photos, selected))
         return
 
@@ -2957,7 +2993,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         prop_id = int(data.split(":")[2])
         context.user_data[f"rpick_{prop_id}"] = []
         media = db.get_property_media(prop_id)
-        photos = [m for m in media if m["media_type"] == "photo" and Path(m["file_path"]).exists()]
+        photos = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
         await query.edit_message_reply_markup(reply_markup=_reels_picker_keyboard(prop_id, photos, []))
         return
 
@@ -2967,49 +3003,60 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         selected_ids: List[int] = context.user_data.get(f"rpick_{prop_id}", [])
         if not prop or not selected_ids:
             return
-        rows = db.get_media_by_ids(selected_ids)
-        items = [
-            (Path(r["file_path"]), r.get("room_label", ""))
-            for r in rows
-            if Path(r["file_path"]).exists()
-        ]
+        rows = [r for r in db.get_media_by_ids(selected_ids) if has_media_source(r)]
         status_msg = await context.bot.send_message(
             chat_id=query.message.chat_id,
-            text=f"🎬 Seçtiğiniz sırayla ({len(items)} kare) Reels hazırlanıyor...",
+            text=f"🎬 Seçtiğiniz sırayla ({len(rows)} kare) Reels hazırlanıyor...",
         )
+        tmp_dir = None
+        reels_path = None
         try:
+            tmp_dir, dl_items = await download_media_to_temp(context.bot, rows)
+            if not dl_items:
+                raise RuntimeError("Fotoğraflar Telegram'dan indirilemedi.")
+            items = [(p, r.get("room_label", "")) for r, p in dl_items]
             reels_theme = context.user_data.get("reels_theme", DEFAULT_THEME)
             reels_path = await asyncio.to_thread(generate_reels_from_photos, prop, items, theme=reels_theme)
-            with open(reels_path, "rb") as f_vid:
-                m_v = await context.bot.send_video(
-                    chat_id=query.message.chat_id,
-                    video=f_vid,
-                    caption=f"🎬 {prop['code']} — Seçtiğiniz Sırayla Hazırlanan Reels!",
-                    supports_streaming=True,
-                )
-                _track_msg(context, m_v.message_id)
+            m_v = await context.bot.send_video(
+                chat_id=query.message.chat_id,
+                video=reels_path.read_bytes(),
+                caption=f"🎬 {prop['code']} — Seçtiğiniz Sırayla Hazırlanan Reels!",
+                supports_streaming=True,
+            )
+            _track_msg(context, m_v.message_id)
             pack = generate_social_pack(prop)
-            await archive_processed_media(context.bot, prop, "reels", reels_path, extra_caption=pack["instagram"])
+            await archive_processed_media(
+                context.bot,
+                prop,
+                "reels",
+                extra_caption=pack["instagram"],
+                sent_file_id=m_v.video.file_id if m_v.video else "",
+            )
             await status_msg.delete()
         except Exception as exc:
             logger.exception("Seçmeli Reels hatası")
             await status_msg.edit_text(f"❌ Reels üretilirken hata oluştu: {exc}")
+        finally:
+            if tmp_dir:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            if reels_path:
+                cleanup_paths(reels_path)
         return
 
     if data.startswith("rquick:"):
         prop_id = int(data.split(":")[1])
         prop = db.get_property(prop_id)
         media = db.get_property_media(prop_id)
-        videos = [Path(m["file_path"]) for m in media if m["media_type"] == "video" and Path(m["file_path"]).exists()]
+        videos = [m for m in media if m["media_type"] == "video" and has_media_source(m)]
         photo_rows = [
             m
             for m in media
             if m["media_type"] == "photo"
-            and Path(m["file_path"]).exists()
+            and has_media_source(m)
             and (m.get("room_label") or "").strip().lower() not in EXCLUDED_QUICK_REELS_ROOMS
         ]
         if not photo_rows:
-            photo_rows = [m for m in media if m["media_type"] == "photo" and Path(m["file_path"]).exists()]
+            photo_rows = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
 
         if not prop or (not photo_rows and not videos):
             await context.bot.send_message(
@@ -3018,34 +3065,50 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             )
             return
 
-        # Kapak fotoğrafı varsa ilk sıraya al
-        photo_rows.sort(key=lambda r: (0 if r.get("is_cover") else 1, r["sort_order"]))
         status_msg = await context.bot.send_message(
             chat_id=query.message.chat_id,
             text="🎬 Hızlı Reels hazırlanıyor... (10-25 saniye sürebilir)",
         )
+        tmp_dir = None
+        reels_path = None
         try:
             reels_theme = context.user_data.get("reels_theme", DEFAULT_THEME)
             if videos:
-                reels_path = await asyncio.to_thread(generate_reels_from_video, prop, videos[0], theme=reels_theme)
+                tmp_dir, dl_items = await download_media_to_temp(context.bot, [videos[0]])
+                if not dl_items:
+                    raise RuntimeError("Video Telegram'dan indirilemedi.")
+                reels_path = await asyncio.to_thread(generate_reels_from_video, prop, dl_items[0][1], theme=reels_theme)
             else:
-                items = [(Path(r["file_path"]), r.get("room_label", "")) for r in photo_rows]
+                tmp_dir, dl_items = await download_media_to_temp(context.bot, photo_rows[:9])
+                if not dl_items:
+                    raise RuntimeError("Fotoğraflar Telegram'dan indirilemedi.")
+                items = [(p, r.get("room_label", "")) for r, p in dl_items]
                 reels_path = await asyncio.to_thread(generate_reels_from_photos, prop, items, theme=reels_theme)
 
-            with open(reels_path, "rb") as f_vid:
-                m_v = await context.bot.send_video(
-                    chat_id=query.message.chat_id,
-                    video=f_vid,
-                    caption=f"🎬 {prop['code']} — Paylaşıma Hazır Instagram Reels / Shorts!",
-                    supports_streaming=True,
-                )
-                _track_msg(context, m_v.message_id)
+            m_v = await context.bot.send_video(
+                chat_id=query.message.chat_id,
+                video=reels_path.read_bytes(),
+                caption=f"🎬 {prop['code']} — Paylaşıma Hazır Instagram Reels / Shorts!",
+                supports_streaming=True,
+            )
+            _track_msg(context, m_v.message_id)
             pack = generate_social_pack(prop)
-            await archive_processed_media(context.bot, prop, "reels", reels_path, extra_caption=pack["instagram"])
+            await archive_processed_media(
+                context.bot,
+                prop,
+                "reels",
+                extra_caption=pack["instagram"],
+                sent_file_id=m_v.video.file_id if m_v.video else "",
+            )
             await status_msg.delete()
         except Exception as exc:
             logger.exception("Hızlı Reels hatası")
             await status_msg.edit_text(f"❌ Reels üretilirken hata oluştu: {exc}")
+        finally:
+            if tmp_dir:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            if reels_path:
+                cleanup_paths(reels_path)
         return
 
     if data.startswith("prop:matches:"):

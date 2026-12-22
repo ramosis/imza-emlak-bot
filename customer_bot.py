@@ -26,8 +26,11 @@ from telegram.ext import (
 
 from config import settings
 from database import db
+from typing import Any, Dict, Tuple
+
 from services.formatting import format_price, format_property_card, listing_label, parse_price
 from services.notifier import notify_agents
+from services.telegram_media import fetch_photo_bytes_from_office_bot, has_media_source
 
 logging.basicConfig(
     format="%(asctime)s [MUSTERI] %(levelname)s: %(message)s",
@@ -82,6 +85,28 @@ def _customer_menu() -> InlineKeyboardMarkup:
             ],
         ]
     )
+
+
+async def _resolve_customer_photo_input(m: Dict[str, Any]) -> Tuple[Any, bool]:
+    """
+    (photo_source, needs_cache) döner.
+    İlk gösterimde Ofis botunun file_id'sinden RAM'e okur; sonraki gösterimlerde
+    Müşteri botunun kendi customer_file_id önbelleğini sıfır indirme ile kullanır.
+    """
+    cfid = (m.get("customer_file_id") or "").strip()
+    if cfid:
+        return cfid, False
+    ofid = (m.get("telegram_file_id") or "").strip()
+    if ofid:
+        try:
+            raw = await fetch_photo_bytes_from_office_bot(ofid)
+            return raw, True
+        except Exception as exc:
+            logger.warning("Ofis botundan fotoğraf alınamadı (id=%s): %s", m.get("id"), exc)
+    fp = (m.get("file_path") or "").strip()
+    if fp and Path(fp).exists():
+        return Path(fp).read_bytes(), True
+    return None, False
 
 
 async def _safe_edit_or_send(
@@ -484,10 +509,7 @@ async def handle_customer_callbacks(update: Update, context: ContextTypes.DEFAUL
             return
 
         media = db.get_property_media(prop_id)
-        photos = [
-            m for m in media
-            if m["media_type"] == "photo" and Path(m["file_path"]).exists()
-        ]
+        photos = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
         buttons = []
         if len(photos) > 1:
             buttons.append(
@@ -501,16 +523,19 @@ async def handle_customer_callbacks(update: Update, context: ContextTypes.DEFAUL
 
         card = format_property_card(prop, include_owner=False)
         if photos:
-            cover_path = Path(photos[0]["file_path"])
-            await context.bot.send_photo(
-                chat_id=query.message.chat_id,
-                photo=cover_path.read_bytes(),
-                caption=card,
-                reply_markup=kb,
-                parse_mode=ParseMode.HTML,
-            )
-        else:
-            await _safe_edit_or_send(query, card, reply_markup=kb, parse_mode=ParseMode.HTML)
+            src, needs_cache = await _resolve_customer_photo_input(photos[0])
+            if src is not None:
+                sent_msg = await context.bot.send_photo(
+                    chat_id=query.message.chat_id,
+                    photo=src,
+                    caption=card,
+                    reply_markup=kb,
+                    parse_mode=ParseMode.HTML,
+                )
+                if needs_cache and sent_msg.photo:
+                    db.update_media_customer_file_id(photos[0]["id"], sent_msg.photo[-1].file_id)
+                return
+        await _safe_edit_or_send(query, card, reply_markup=kb, parse_mode=ParseMode.HTML)
         return
 
     if data.startswith("c:photos:"):
@@ -521,10 +546,7 @@ async def handle_customer_callbacks(update: Update, context: ContextTypes.DEFAUL
             return
 
         media = db.get_property_media(prop_id)
-        photos = [
-            m for m in media
-            if m["media_type"] == "photo" and Path(m["file_path"]).exists()
-        ]
+        photos = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
         if not photos:
             await context.bot.send_message(
                 chat_id=query.message.chat_id,
@@ -536,20 +558,33 @@ async def handle_customer_callbacks(update: Update, context: ContextTypes.DEFAUL
         chat_id = query.message.chat_id
         for start in range(0, len(photos), 10):
             chunk = photos[start : start + 10]
-            if len(chunk) == 1:
-                await context.bot.send_photo(
+            resolved = []
+            for m in chunk:
+                src, needs_cache = await _resolve_customer_photo_input(m)
+                if src is not None:
+                    resolved.append((m, src, needs_cache))
+            if not resolved:
+                continue
+            if len(resolved) == 1:
+                m0, src0, nc0 = resolved[0]
+                sent_p = await context.bot.send_photo(
                     chat_id=chat_id,
-                    photo=Path(chunk[0]["file_path"]).read_bytes(),
-                    caption=f"📸 {prop['code']} — {chunk[0].get('room_label') or 'Fotoğraf'}",
+                    photo=src0,
+                    caption=f"📸 {prop['code']} — {m0.get('room_label') or 'Fotoğraf'}",
                 )
+                if nc0 and sent_p.photo:
+                    db.update_media_customer_file_id(m0["id"], sent_p.photo[-1].file_id)
             else:
                 group = []
-                for idx, m in enumerate(chunk):
+                for idx, (m, src, _) in enumerate(resolved):
                     cap = None
                     if idx == 0:
-                        cap = f"📸 {prop['code']} — {prop['title']} ({start + 1}-{start + len(chunk)}/{len(photos)})"
-                    group.append(InputMediaPhoto(media=Path(m["file_path"]).read_bytes(), caption=cap))
-                await context.bot.send_media_group(chat_id=chat_id, media=group)
+                        cap = f"📸 {prop['code']} — {prop['title']} ({start + 1}-{start + len(resolved)}/{len(photos)})"
+                    group.append(InputMediaPhoto(media=src, caption=cap))
+                msgs = await context.bot.send_media_group(chat_id=chat_id, media=group)
+                for (m, _, nc), sent_m in zip(resolved, msgs):
+                    if nc and sent_m.photo:
+                        db.update_media_customer_file_id(m["id"], sent_m.photo[-1].file_id)
 
         kb = InlineKeyboardMarkup(
             [

@@ -61,6 +61,7 @@ class Database:
                     media_type TEXT NOT NULL,            -- photo | video
                     file_path TEXT NOT NULL,
                     telegram_file_id TEXT DEFAULT '',
+                    customer_file_id TEXT DEFAULT '',
                     room_label TEXT DEFAULT '',
                     is_cover INTEGER DEFAULT 0,
                     sort_order INTEGER DEFAULT 0,
@@ -155,6 +156,8 @@ class Database:
                 conn.execute("ALTER TABLE property_media ADD COLUMN archive_chat_id INTEGER DEFAULT 0")
             if "archive_message_id" not in existing_cols:
                 conn.execute("ALTER TABLE property_media ADD COLUMN archive_message_id INTEGER DEFAULT 0")
+            if "customer_file_id" not in existing_cols:
+                conn.execute("ALTER TABLE property_media ADD COLUMN customer_file_id TEXT DEFAULT ''")
 
             prop_cols = {
                 row["name"]
@@ -328,6 +331,27 @@ class Database:
             conn.execute(
                 "UPDATE property_media SET archive_chat_id = ?, archive_message_id = ? WHERE id = ?",
                 (archive_chat_id, archive_message_id, media_id),
+            )
+
+    def update_media_customer_file_id(self, media_id: int, customer_file_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE property_media SET customer_file_id = ? WHERE id = ?",
+                (customer_file_id, media_id),
+            )
+
+    def update_media_telegram_file_id(self, media_id: int, telegram_file_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE property_media SET telegram_file_id = ? WHERE id = ?",
+                (telegram_file_id, media_id),
+            )
+
+    def clear_media_file_path(self, media_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE property_media SET file_path = '' WHERE id = ?",
+                (media_id,),
             )
 
     def add_processed_media(
