@@ -29,6 +29,13 @@ from database import db
 from typing import Any, Dict, Tuple
 
 from services.formatting import format_price, format_property_card, listing_label, parse_price
+from services.locations import (
+    CITIES,
+    DEFAULT_CITY,
+    DEFAULT_DISTRICT,
+    DISTRICTS_BY_CITY,
+    KUTAHYA_MERKEZ_NEIGHBORHOODS,
+)
 from services.notifier import notify_agents
 from services.telegram_media import fetch_photo_bytes_from_office_bot, has_media_source
 
@@ -41,11 +48,22 @@ logger = logging.getLogger(__name__)
 # Fırsat Alarmı adımları
 (A_LISTING_TYPE, A_PROP_TYPE, A_LOCATION, A_ROOMS, A_MAX_PRICE, A_PHONE) = range(6)
 
-# Mülkümü Sat/Kirala adımları
-(S_LISTING_TYPE, S_DISTRICT, S_DETAILS, S_PHONE) = range(10, 14)
+# Mülkümü Sat/Kirala adımları (İl -> İlçe -> Mahalle -> Mülk bilgileri sırayla)
+(
+    S_LISTING_TYPE,
+    S_CITY,
+    S_DISTRICT,
+    S_NEIGHBORHOOD,
+    S_PROP_TYPE,
+    S_ROOMS,
+    S_AREA,
+    S_PRICE,
+    S_NOTES,
+    S_PHONE,
+) = range(10, 20)
 
 # Randevu / Geri Arama adımı
-CB_PHONE = 20
+CB_PHONE = 25
 
 LAND_TYPES = {"Arsa", "Tarla"}
 
@@ -72,17 +90,11 @@ def _share_phone_reply_kb() -> ReplyKeyboardMarkup:
 def _customer_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
-            [
-                InlineKeyboardButton("🏷 Satılık Portföyler", callback_data="c:list:satilik"),
-                InlineKeyboardButton("🔑 Kiralık Portföyler", callback_data="c:list:kiralik"),
-            ],
-            [
-                InlineKeyboardButton("🔔 Fırsat Alarmı Kur", callback_data="c:alarm"),
-            ],
-            [
-                InlineKeyboardButton("🤝 Mülkümü Sat / Kirala", callback_data="c:sell"),
-                InlineKeyboardButton("📞 Danışmana Bağlan", callback_data="c:callback"),
-            ],
+            [InlineKeyboardButton("🏷 Satılık Portföyler", callback_data="c:list:satilik")],
+            [InlineKeyboardButton("🔑 Kiralık Portföyler", callback_data="c:list:kiralik")],
+            [InlineKeyboardButton("🔔 Fırsat Alarmı Kur", callback_data="c:alarm")],
+            [InlineKeyboardButton("🤝 Mülkümü Sat / Kirala", callback_data="c:sell")],
+            [InlineKeyboardButton("📞 Danışmana Bağlan", callback_data="c:callback")],
         ]
     )
 
@@ -322,6 +334,106 @@ async def alarm_finish(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
 
 # -------------------- MÜLKÜMÜ SAT / KİRALA --------------------
 
+def _sell_city_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("⚡ Hızlı: Kütahya / Merkez", callback_data="scity:quick_km")],
+            [
+                InlineKeyboardButton("📍 Kütahya", callback_data="scity:idx:0"),
+                InlineKeyboardButton("Eskişehir", callback_data="scity:idx:1"),
+            ],
+            [
+                InlineKeyboardButton("Bursa", callback_data="scity:idx:2"),
+                InlineKeyboardButton("Afyonkarahisar", callback_data="scity:idx:3"),
+            ],
+            [InlineKeyboardButton("✍️ Başka İl (Elle Yaz)", callback_data="scity:manual")],
+            [InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")],
+        ]
+    )
+
+
+def _sell_district_kb(city: str) -> InlineKeyboardMarkup:
+    districts = DISTRICTS_BY_CITY.get(city, [])
+    rows = []
+    pair = []
+    for idx, dist in enumerate(districts):
+        label = f"📍 {dist}" if (city == DEFAULT_CITY and dist == DEFAULT_DISTRICT) else dist
+        pair.append(InlineKeyboardButton(label, callback_data=f"sdist:idx:{idx}"))
+        if len(pair) == 2:
+            rows.append(pair)
+            pair = []
+    if pair:
+        rows.append(pair)
+    rows.append([InlineKeyboardButton("✍️ Başka İlçe (Elle Yaz)", callback_data="sdist:manual")])
+    rows.append([InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _sell_neighborhood_kb(page: int = 0, per_page: int = 14) -> InlineKeyboardMarkup:
+    total = len(KUTAHYA_MERKEZ_NEIGHBORHOODS)
+    start = page * per_page
+    end = min(start + per_page, total)
+    rows = []
+    pair = []
+    for idx in range(start, end):
+        pair.append(InlineKeyboardButton(KUTAHYA_MERKEZ_NEIGHBORHOODS[idx], callback_data=f"snb:idx:{idx}"))
+        if len(pair) == 2:
+            rows.append(pair)
+            pair = []
+    if pair:
+        rows.append(pair)
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Önceki", callback_data=f"snb:page:{page - 1}"))
+    if end < total:
+        nav.append(InlineKeyboardButton("Sonraki ➡️", callback_data=f"snb:page:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append(
+        [
+            InlineKeyboardButton("✍️ Elle Yaz", callback_data="snb:manual"),
+            InlineKeyboardButton("⏭ Geç", callback_data="snb:skip"),
+        ]
+    )
+    rows.append([InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _sell_prop_type_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("🏢 Daire", callback_data="spt:Daire"),
+                InlineKeyboardButton("🏡 Villa", callback_data="spt:Villa"),
+            ],
+            [
+                InlineKeyboardButton("🏗 Arsa", callback_data="spt:Arsa"),
+                InlineKeyboardButton("🌾 Tarla", callback_data="spt:Tarla"),
+            ],
+            [InlineKeyboardButton("🏪 İşyeri", callback_data="spt:İşyeri")],
+            [InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")],
+        ]
+    )
+
+
+def _sell_rooms_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("1+1", callback_data="srm:1+1"),
+                InlineKeyboardButton("2+1", callback_data="srm:2+1"),
+                InlineKeyboardButton("3+1", callback_data="srm:3+1"),
+            ],
+            [
+                InlineKeyboardButton("4+1", callback_data="srm:4+1"),
+                InlineKeyboardButton("5+1", callback_data="srm:5+1"),
+                InlineKeyboardButton("Stüdyo / Diğer", callback_data="srm:Diğer"),
+            ],
+            [InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")],
+        ]
+    )
+
+
 async def sell_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
@@ -329,14 +441,16 @@ async def sell_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data["sell"] = {"telegram_user_id": user.id, "name": user.full_name}
     kb = InlineKeyboardMarkup(
         [
-            [
-                InlineKeyboardButton("🏷 Satmak İstiyorum", callback_data="slt:satilik"),
-                InlineKeyboardButton("🔑 Kiraya Vermek İstiyorum", callback_data="slt:kiralik"),
-            ],
+            [InlineKeyboardButton("🏷 Satmak İstiyorum", callback_data="slt:satilik")],
+            [InlineKeyboardButton("🔑 Kiraya Vermek İstiyorum", callback_data="slt:kiralik")],
             [InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")],
         ]
     )
-    await query.edit_message_text("🤝 <b>Mülkümü Değerlendir</b>\n\n1/4 — İşlem türünü seçin:", reply_markup=kb, parse_mode=ParseMode.HTML)
+    await query.edit_message_text(
+        "🤝 <b>Mülkümü Değerlendir</b>\n\n1/10 — İşlem türünü seçin:",
+        reply_markup=kb,
+        parse_mode=ParseMode.HTML,
+    )
     return S_LISTING_TYPE
 
 
@@ -344,23 +458,241 @@ async def sell_type(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
     context.user_data["sell"]["listing_type"] = query.data.split(":")[1]
-    await query.edit_message_text("2/4 — Mülkünüz hangi ilçe / mahallede?", reply_markup=_cancel_kb())
+    await query.edit_message_text(
+        "2/10 — Mülkünüzün bulunduğu <b>İl</b>'i seçin (veya yazın):",
+        reply_markup=_sell_city_kb(),
+        parse_mode=ParseMode.HTML,
+    )
+    return S_CITY
+
+
+async def sell_city_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    data = query.data
+    if data == "scity:quick_km":
+        context.user_data["sell"]["city"] = DEFAULT_CITY
+        context.user_data["sell"]["district_only"] = DEFAULT_DISTRICT
+        await query.edit_message_text(
+            "4/10 — <b>Kütahya / Merkez Mahalle</b> seçin (veya elle yazın):",
+            reply_markup=_sell_neighborhood_kb(page=0),
+            parse_mode=ParseMode.HTML,
+        )
+        return S_NEIGHBORHOOD
+    if data == "scity:manual":
+        await query.edit_message_text(
+            "2/10 — <b>İl</b> adını yazın:",
+            reply_markup=_cancel_kb(),
+            parse_mode=ParseMode.HTML,
+        )
+        return S_CITY
+    idx = int(data.split(":")[2])
+    city = CITIES[idx] if 0 <= idx < len(CITIES) else DEFAULT_CITY
+    context.user_data["sell"]["city"] = city
+    await query.edit_message_text(
+        f"3/10 — <b>{city}</b> için <b>İlçe</b> seçin (veya yazın):",
+        reply_markup=_sell_district_kb(city),
+        parse_mode=ParseMode.HTML,
+    )
     return S_DISTRICT
 
 
-async def sell_district(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    context.user_data["sell"]["district"] = update.message.text.strip()
-    await update.message.reply_text(
-        "3/4 — Kısaca mülk bilgilerini yazın (tip, oda sayısı, m², beklediğiniz fiyat vb.):",
-        reply_markup=_cancel_kb(),
+async def sell_city_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    city = update.message.text.strip()
+    context.user_data["sell"]["city"] = city
+    if city in DISTRICTS_BY_CITY:
+        await update.message.reply_text(
+            f"3/10 — <b>{city}</b> için <b>İlçe</b> seçin (veya yazın):",
+            reply_markup=_sell_district_kb(city),
+            parse_mode=ParseMode.HTML,
+        )
+    else:
+        await update.message.reply_text(
+            f"3/10 — <b>{city}</b> için <b>İlçe</b> adını yazın:",
+            reply_markup=_cancel_kb(),
+            parse_mode=ParseMode.HTML,
+        )
+    return S_DISTRICT
+
+
+async def sell_district_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    data = query.data
+    city = context.user_data["sell"].get("city", DEFAULT_CITY)
+    if data == "sdist:manual":
+        await query.edit_message_text(
+            f"3/10 — <b>{city}</b> için <b>İlçe</b> adını yazın:",
+            reply_markup=_cancel_kb(),
+            parse_mode=ParseMode.HTML,
+        )
+        return S_DISTRICT
+    idx = int(data.split(":")[2])
+    districts = DISTRICTS_BY_CITY.get(city, [])
+    district = districts[idx] if 0 <= idx < len(districts) else DEFAULT_DISTRICT
+    context.user_data["sell"]["district_only"] = district
+    if city == DEFAULT_CITY and district == DEFAULT_DISTRICT:
+        await query.edit_message_text(
+            "4/10 — <b>Kütahya / Merkez Mahalle</b> seçin (veya elle yazın):",
+            reply_markup=_sell_neighborhood_kb(page=0),
+            parse_mode=ParseMode.HTML,
+        )
+    else:
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("⏭ Mahalle Bilgisini Geç", callback_data="snb:skip")],
+                [InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")],
+            ]
+        )
+        await query.edit_message_text(
+            f"4/10 — <b>{city} / {district}</b> için <b>Mahalle / Semt</b> yazın:",
+            reply_markup=kb,
+            parse_mode=ParseMode.HTML,
+        )
+    return S_NEIGHBORHOOD
+
+
+async def sell_district_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    district = update.message.text.strip()
+    city = context.user_data["sell"].get("city", DEFAULT_CITY)
+    context.user_data["sell"]["district_only"] = district
+    if city == DEFAULT_CITY and district.lower() == DEFAULT_DISTRICT.lower():
+        context.user_data["sell"]["district_only"] = DEFAULT_DISTRICT
+        await update.message.reply_text(
+            "4/10 — <b>Kütahya / Merkez Mahalle</b> seçin (veya elle yazın):",
+            reply_markup=_sell_neighborhood_kb(page=0),
+            parse_mode=ParseMode.HTML,
+        )
+    else:
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("⏭ Mahalle Bilgisini Geç", callback_data="snb:skip")],
+                [InlineKeyboardButton("❌ İptal Et", callback_data="c:cancel")],
+            ]
+        )
+        await update.message.reply_text(
+            f"4/10 — <b>{city} / {district}</b> için <b>Mahalle / Semt</b> yazın:",
+            reply_markup=kb,
+            parse_mode=ParseMode.HTML,
+        )
+    return S_NEIGHBORHOOD
+
+
+async def sell_neighborhood_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    data = query.data
+    if data.startswith("snb:page:"):
+        page = int(data.split(":")[2])
+        await query.edit_message_reply_markup(reply_markup=_sell_neighborhood_kb(page=page))
+        return S_NEIGHBORHOOD
+    if data == "snb:manual":
+        await query.edit_message_text(
+            "4/10 — <b>Mahalle / Semt</b> adını yazın (geçmek için <code>-</code>):",
+            reply_markup=_cancel_kb(),
+            parse_mode=ParseMode.HTML,
+        )
+        return S_NEIGHBORHOOD
+    if data == "snb:skip":
+        context.user_data["sell"]["neighborhood"] = ""
+    else:
+        idx = int(data.split(":")[2])
+        nb = KUTAHYA_MERKEZ_NEIGHBORHOODS[idx] if 0 <= idx < len(KUTAHYA_MERKEZ_NEIGHBORHOODS) else ""
+        context.user_data["sell"]["neighborhood"] = nb
+
+    await query.edit_message_text(
+        "5/10 — <b>Mülk tipini</b> seçin:",
+        reply_markup=_sell_prop_type_kb(),
+        parse_mode=ParseMode.HTML,
     )
-    return S_DETAILS
+    return S_PROP_TYPE
 
 
-async def sell_details(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    context.user_data["sell"]["details"] = update.message.text.strip()
+async def sell_neighborhood_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    val = update.message.text.strip()
+    context.user_data["sell"]["neighborhood"] = "" if val == "-" else val
     await update.message.reply_text(
-        "4/4 — Size ulaşabileceğimiz geçerli telefon numarasını yazın veya alttaki <b>📱 Telefon Numaramı Paylaş</b> butonuna basın:",
+        "5/10 — <b>Mülk tipini</b> seçin:",
+        reply_markup=_sell_prop_type_kb(),
+        parse_mode=ParseMode.HTML,
+    )
+    return S_PROP_TYPE
+
+
+async def sell_prop_type(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    ptype = query.data.split(":")[1]
+    context.user_data["sell"]["property_type"] = ptype
+    if ptype in LAND_TYPES:
+        context.user_data["sell"]["rooms"] = ""
+        await query.edit_message_text(
+            "7/10 — <b>Metrekare (m²)</b> bilgisini yazın (örn: 500, 3500; bilmiyorsanız <code>-</code>):",
+            reply_markup=_cancel_kb(),
+            parse_mode=ParseMode.HTML,
+        )
+        return S_AREA
+    await query.edit_message_text(
+        "6/10 — <b>Oda sayısını</b> seçin (veya yazın, örn: 3+2):",
+        reply_markup=_sell_rooms_kb(),
+        parse_mode=ParseMode.HTML,
+    )
+    return S_ROOMS
+
+
+async def sell_rooms_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    context.user_data["sell"]["rooms"] = query.data.split(":")[1]
+    await query.edit_message_text(
+        "7/10 — Yaklaşık <b>metrekare (m²)</b> yazın (örn: 145; bilmiyorsanız <code>-</code>):",
+        reply_markup=_cancel_kb(),
+        parse_mode=ParseMode.HTML,
+    )
+    return S_AREA
+
+
+async def sell_rooms_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    context.user_data["sell"]["rooms"] = update.message.text.strip()
+    await update.message.reply_text(
+        "7/10 — Yaklaşık <b>metrekare (m²)</b> yazın (örn: 145; bilmiyorsanız <code>-</code>):",
+        reply_markup=_cancel_kb(),
+        parse_mode=ParseMode.HTML,
+    )
+    return S_AREA
+
+
+async def sell_area(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    val = update.message.text.strip()
+    context.user_data["sell"]["area"] = "" if val == "-" else val
+    await update.message.reply_text(
+        "8/10 — Beklediğiniz <b>fiyatı (TL)</b> yazın (örn: 4.5m veya 4500000; görüşülecekse <code>-</code>):",
+        reply_markup=_cancel_kb(),
+        parse_mode=ParseMode.HTML,
+    )
+    return S_PRICE
+
+
+async def sell_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    val = update.message.text.strip()
+    if val == "-":
+        context.user_data["sell"]["price_txt"] = "Görüşülecek"
+    else:
+        p = parse_price(val)
+        context.user_data["sell"]["price_txt"] = format_price(p) if p > 0 else val
+    await update.message.reply_text(
+        "9/10 — Eklemek istediğiniz <b>not / kat / bina yaşı</b> (geçmek için <code>-</code>):",
+        reply_markup=_cancel_kb(),
+        parse_mode=ParseMode.HTML,
+    )
+    return S_NOTES
+
+
+async def sell_notes(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    val = update.message.text.strip()
+    context.user_data["sell"]["notes"] = "" if val == "-" else val
+    await update.message.reply_text(
+        "10/10 — Size ulaşabileceğimiz geçerli telefon numarasını yazın veya alttaki <b>📱 Telefon Numaramı Paylaş</b> butonuna basın:",
         reply_markup=_share_phone_reply_kb(),
         parse_mode=ParseMode.HTML,
     )
@@ -381,14 +713,35 @@ async def sell_finish(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
             )
             return S_PHONE
 
-    context.user_data["sell"]["phone"] = phone
-    lead = db.add_seller_lead(context.user_data.pop("sell"))
+    s = context.user_data.pop("sell")
+    loc_parts = [s.get("city", ""), s.get("district_only", ""), s.get("neighborhood", "")]
+    loc_str = " / ".join(p for p in loc_parts if p) or "-"
+    detail_parts = [
+        f"Tip: {s.get('property_type', '-')}",
+        f"Oda: {s['rooms']}" if s.get("rooms") else "",
+        f"Alan: {s['area']} m²" if s.get("area") else "",
+        f"Beklenen Fiyat: {s.get('price_txt', '-')}",
+        f"Not: {s['notes']}" if s.get("notes") else "",
+    ]
+    details_str = " | ".join(x for x in detail_parts if x)
+
+    lead = db.add_seller_lead(
+        {
+            "telegram_user_id": s.get("telegram_user_id", 0),
+            "name": s.get("name", "Müşteri"),
+            "phone": phone,
+            "listing_type": s.get("listing_type", "satilik"),
+            "district": loc_str,
+            "details": details_str,
+        }
+    )
 
     await notify_agents(
         f"🤝 <b>YENİ MÜLK SAHİBİ BAŞVURUSU!</b>\n\n"
         f"👤 {lead['name']}\n"
         f"📞 {lead['phone']}\n"
-        f"🏷 {listing_label(lead['listing_type'])} | 📍 {lead['district']}\n"
+        f"🏷 {listing_label(lead['listing_type'])}\n"
+        f"📍 {lead['district']}\n"
         f"📝 {lead['details']}"
     )
 
@@ -631,8 +984,26 @@ def build_customer_app() -> Application:
         entry_points=[CallbackQueryHandler(sell_start, pattern="^c:sell$")],
         states={
             S_LISTING_TYPE: [CallbackQueryHandler(sell_type, pattern="^slt:")],
-            S_DISTRICT: [MessageHandler(filters.TEXT & ~filters.COMMAND, sell_district)],
-            S_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, sell_details)],
+            S_CITY: [
+                CallbackQueryHandler(sell_city_cb, pattern="^scity:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, sell_city_text),
+            ],
+            S_DISTRICT: [
+                CallbackQueryHandler(sell_district_cb, pattern="^sdist:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, sell_district_text),
+            ],
+            S_NEIGHBORHOOD: [
+                CallbackQueryHandler(sell_neighborhood_cb, pattern="^snb:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, sell_neighborhood_text),
+            ],
+            S_PROP_TYPE: [CallbackQueryHandler(sell_prop_type, pattern="^spt:")],
+            S_ROOMS: [
+                CallbackQueryHandler(sell_rooms_cb, pattern="^srm:"),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, sell_rooms_text),
+            ],
+            S_AREA: [MessageHandler(filters.TEXT & ~filters.COMMAND, sell_area)],
+            S_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, sell_price)],
+            S_NOTES: [MessageHandler(filters.TEXT & ~filters.COMMAND, sell_notes)],
             S_PHONE: [MessageHandler((filters.TEXT | filters.CONTACT) & ~filters.COMMAND, sell_finish)],
         },
         fallbacks=[
