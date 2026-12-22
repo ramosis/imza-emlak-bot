@@ -50,6 +50,8 @@ class Database:
                     owner_notes TEXT DEFAULT '',
                     eids_code TEXT DEFAULT '',
                     portal_url TEXT DEFAULT '',
+                    lat REAL DEFAULT 0,
+                    lng REAL DEFAULT 0,
                     status TEXT DEFAULT 'aktif',         -- aktif | opsiyonlu | satildi | pasif
                     created_by INTEGER DEFAULT 0,
                     created_at TEXT NOT NULL
@@ -167,6 +169,10 @@ class Database:
                 conn.execute("ALTER TABLE properties ADD COLUMN eids_code TEXT DEFAULT ''")
             if "portal_url" not in prop_cols:
                 conn.execute("ALTER TABLE properties ADD COLUMN portal_url TEXT DEFAULT ''")
+            if "lat" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN lat REAL DEFAULT 0")
+            if "lng" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN lng REAL DEFAULT 0")
 
             req_cols = {
                 row["name"]
@@ -384,11 +390,29 @@ class Database:
             return [dict(r) for r in rows]
 
     def update_property_field(self, property_id: int, field: str, value: Any) -> None:
-        allowed = {"price", "title", "description", "features", "owner_notes", "status", "eids_code", "portal_url"}
+        allowed = {
+            "price",
+            "title",
+            "description",
+            "features",
+            "owner_notes",
+            "status",
+            "eids_code",
+            "portal_url",
+            "lat",
+            "lng",
+        }
         if field not in allowed:
             raise ValueError(f"İzin verilmeyen alan: {field}")
         with self.connect() as conn:
             conn.execute(f"UPDATE properties SET {field} = ? WHERE id = ?", (value, property_id))
+
+    def update_property_location(self, property_id: int, lat: float, lng: float) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE properties SET lat = ?, lng = ? WHERE id = ?",
+                (float(lat), float(lng), property_id),
+            )
 
     def get_property(self, property_id: int) -> Optional[Dict[str, Any]]:
         with self.connect() as conn:

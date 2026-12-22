@@ -8,7 +8,7 @@ from telegram.constants import ParseMode
 
 from config import settings
 from database import db
-from services.formatting import format_property_card
+from services.formatting import format_price, format_property_card
 
 logger = logging.getLogger(__name__)
 
@@ -72,4 +72,40 @@ async def notify_matching_customers(prop: Dict[str, Any], matches: List[Dict[str
                 sent += 1
             except Exception as exc:
                 logger.warning("Müşteriye (%s) bildirim gönderilemedi: %s", req["telegram_user_id"], exc)
+    return sent
+
+
+async def notify_price_drop_customers(
+    prop: Dict[str, Any], old_price: int, matches: List[Dict[str, Any]]
+) -> int:
+    """Fiyat düştüğünde kriteri tutan Müşteri Botu abonelerine fırsat bildirimi yollar."""
+    if not settings.customer_bot_token:
+        return 0
+    customer_targets = [
+        m for m in matches if m.get("source") == "customer_bot" and m.get("telegram_user_id")
+    ]
+    if not customer_targets:
+        return 0
+
+    currency = prop.get("currency", "TL")
+    card = (
+        "📉 <b>FİYAT DÜŞTÜ FIRSATI!</b>\n"
+        f"<s>{format_price(old_price, currency)}</s> → <b>{format_price(prop['price'], currency)}</b>\n\n"
+        f"{format_property_card(prop, include_owner=False)}\n\n"
+        f"📞 Detaylı bilgi için: {settings.office_name} {settings.office_phone}"
+    )
+
+    sent = 0
+    bot = Bot(token=settings.customer_bot_token)
+    async with bot:
+        for req in customer_targets:
+            try:
+                await bot.send_message(
+                    chat_id=int(req["telegram_user_id"]),
+                    text=card,
+                    parse_mode=ParseMode.HTML,
+                )
+                sent += 1
+            except Exception as exc:
+                logger.warning("Fiyat düşüşü bildirimi (%s) gönderilemedi: %s", req["telegram_user_id"], exc)
     return sent

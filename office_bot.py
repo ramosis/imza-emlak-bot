@@ -46,7 +46,7 @@ from services.media_generator import (
     generate_reels_from_video,
     generate_sold_card,
 )
-from services.notifier import notify_admins, notify_matching_customers
+from services.notifier import notify_admins, notify_matching_customers, notify_price_drop_customers
 from services.telegram_media import cleanup_paths, download_media_to_temp, has_media_source
 
 logging.basicConfig(
@@ -357,7 +357,7 @@ def _survey_keyboard(selected: List[str], prop_type: str = "Daire") -> InlineKey
     if pair:
         rows.append(pair)
     rows.append([InlineKeyboardButton(f"➡️ Anketi Bitir ({len(selected)} seçili)", callback_data="srv:done")])
-    rows.append([InlineKeyboardButton("❌ İptal", callback_data="cancel")])
+    rows.append([InlineKeyboardButton("❌ İptal Et", callback_data="cancel")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -585,6 +585,7 @@ def _neighborhood_keyboard(page: int = 0, per_page: int = 16) -> InlineKeyboardM
             InlineKeyboardButton("⏭ Geç", callback_data="nb:skip"),
         ]
     )
+    rows.append([InlineKeyboardButton("❌ İptal Et", callback_data="cancel")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -601,6 +602,7 @@ def _rooms_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton("5+1", callback_data="rm:5+1"),
                 InlineKeyboardButton("Yok / Arsa", callback_data="rm:-"),
             ],
+            [InlineKeyboardButton("❌ İptal Et", callback_data="cancel")],
         ]
     )
 
@@ -633,7 +635,11 @@ async def add_prop_city_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return P_NEIGHBORHOOD
 
     if data == "city:manual":
-        await query.edit_message_text("3/12 — <b>İl</b> adını elle yazın:", parse_mode=ParseMode.HTML)
+        await query.edit_message_text(
+            "3/12 — <b>İl</b> adını elle yazın:",
+            reply_markup=_cancel_kb(),
+            parse_mode=ParseMode.HTML,
+        )
         return P_CITY
 
     idx = int(data.split(":")[2])
@@ -659,6 +665,7 @@ async def add_prop_city_text(update: Update, context: ContextTypes.DEFAULT_TYPE)
     else:
         await update.message.reply_text(
             f"4/12 — <b>{city}</b> için <b>İlçe</b> adını yazın:",
+            reply_markup=_cancel_kb(),
             parse_mode=ParseMode.HTML,
         )
     return P_DISTRICT
@@ -673,6 +680,7 @@ async def add_prop_district_cb(update: Update, context: ContextTypes.DEFAULT_TYP
     if data == "dist:manual":
         await query.edit_message_text(
             f"4/12 — <b>{city}</b> için <b>İlçe</b> adını elle yazın:",
+            reply_markup=_cancel_kb(),
             parse_mode=ParseMode.HTML,
         )
         return P_DISTRICT
@@ -689,7 +697,12 @@ async def add_prop_district_cb(update: Update, context: ContextTypes.DEFAULT_TYP
             parse_mode=ParseMode.HTML,
         )
     else:
-        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⏭ Geç", callback_data="nb:skip")]])
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("⏭ Geç", callback_data="nb:skip")],
+                [InlineKeyboardButton("❌ İptal Et", callback_data="cancel")],
+            ]
+        )
         await query.edit_message_text(
             f"5/12 — <b>{city} / {district}</b> için <b>Mahalle / Semt</b> yazın:",
             reply_markup=kb,
@@ -711,7 +724,12 @@ async def add_prop_district_text(update: Update, context: ContextTypes.DEFAULT_T
             parse_mode=ParseMode.HTML,
         )
     else:
-        kb = InlineKeyboardMarkup([[InlineKeyboardButton("⏭ Geç", callback_data="nb:skip")]])
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("⏭ Geç", callback_data="nb:skip")],
+                [InlineKeyboardButton("❌ İptal Et", callback_data="cancel")],
+            ]
+        )
         await update.message.reply_text(
             f"5/12 — <b>{city} / {district}</b> için <b>Mahalle / Semt</b> yazın:",
             reply_markup=kb,
@@ -733,6 +751,7 @@ async def add_prop_neighborhood_cb(update: Update, context: ContextTypes.DEFAULT
     if data == "nb:manual":
         await query.edit_message_text(
             "5/12 — <b>Mahalle / Semt</b> adını elle yazın (geçmek için <code>-</code>):",
+            reply_markup=_cancel_kb(),
             parse_mode=ParseMode.HTML,
         )
         return P_NEIGHBORHOOD
@@ -749,6 +768,7 @@ async def add_prop_neighborhood_cb(update: Update, context: ContextTypes.DEFAULT
         context.user_data["new_prop"]["floor"] = ""
         await query.edit_message_text(
             "6/12 — <b>Arsa / Tarla Alanı (m²)</b> yazın (örn: 500, 3500):",
+            reply_markup=_cancel_kb(),
             parse_mode=ParseMode.HTML,
         )
         return P_AREA
@@ -769,6 +789,7 @@ async def add_prop_neighborhood_text(update: Update, context: ContextTypes.DEFAU
         context.user_data["new_prop"]["floor"] = ""
         await update.message.reply_text(
             "6/12 — <b>Arsa / Tarla Alanı (m²)</b> yazın (örn: 500, 3500):",
+            reply_markup=_cancel_kb(),
             parse_mode=ParseMode.HTML,
         )
         return P_AREA
@@ -786,14 +807,22 @@ async def add_prop_rooms_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     await query.answer()
     val = query.data.split(":")[1]
     context.user_data["new_prop"]["rooms"] = "" if val == "-" else val
-    await query.edit_message_text("6/11 — <b>Metrekare (m²)</b> yazın (örn: 145):", parse_mode=ParseMode.HTML)
+    await query.edit_message_text(
+        "6/11 — <b>Metrekare (m²)</b> yazın (örn: 145):",
+        reply_markup=_cancel_kb(),
+        parse_mode=ParseMode.HTML,
+    )
     return P_AREA
 
 
 async def add_prop_rooms_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     val = update.message.text.strip()
     context.user_data["new_prop"]["rooms"] = "" if val == "-" else val
-    await update.message.reply_text("6/11 — <b>Metrekare (m²)</b> yazın (örn: 145):", parse_mode=ParseMode.HTML)
+    await update.message.reply_text(
+        "6/11 — <b>Metrekare (m²)</b> yazın (örn: 145):",
+        reply_markup=_cancel_kb(),
+        parse_mode=ParseMode.HTML,
+    )
     return P_AREA
 
 
@@ -803,11 +832,13 @@ async def add_prop_area(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     if context.user_data["new_prop"].get("property_type") in LAND_TYPES:
         await update.message.reply_text(
             "8/12 — <b>Fiyat (TL)</b> yazın (örn: 2500000 veya 2.5m):",
+            reply_markup=_cancel_kb(),
             parse_mode=ParseMode.HTML,
         )
         return P_PRICE
     await update.message.reply_text(
         "7/12 — <b>Kat bilgisi</b> yazın (örn: 4. Kat, Bahçe Katı; geçmek için <code>-</code>):",
+        reply_markup=_cancel_kb(),
         parse_mode=ParseMode.HTML,
     )
     return P_FLOOR
@@ -818,6 +849,7 @@ async def add_prop_floor(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     context.user_data["new_prop"]["floor"] = "" if val == "-" else val
     await update.message.reply_text(
         "8/11 — <b>Fiyat (TL)</b> yazın (örn: 8500000 veya 8.5m veya 45bin):",
+        reply_markup=_cancel_kb(),
         parse_mode=ParseMode.HTML,
     )
     return P_PRICE
@@ -826,7 +858,10 @@ async def add_prop_floor(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 async def add_prop_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     price = parse_price(update.message.text)
     if price <= 0:
-        await update.message.reply_text("⚠️ Geçerli bir fiyat yazın (örn: 8500000 veya 8.5m):")
+        await update.message.reply_text(
+            "⚠️ Geçerli bir fiyat yazın (örn: 8500000 veya 8.5m):",
+            reply_markup=_cancel_kb(),
+        )
         return P_PRICE
     context.user_data["new_prop"]["price"] = price
 
@@ -878,7 +913,10 @@ async def add_prop_survey_done(update: Update, context: ContextTypes.DEFAULT_TYP
     context.user_data["auto_title"] = auto_title
 
     kb = InlineKeyboardMarkup(
-        [[InlineKeyboardButton(f"✨ Otomatik Kullan: {auto_title}", callback_data="title:auto")]]
+        [
+            [InlineKeyboardButton(f"✨ Otomatik Kullan: {auto_title}", callback_data="title:auto")],
+            [InlineKeyboardButton("❌ İptal Et", callback_data="cancel")],
+        ]
     )
     await query.edit_message_text(
         "10/11 — <b>İlan başlığını</b> yazın veya aşağıdaki otomatik başlığı seçin:",
@@ -888,13 +926,30 @@ async def add_prop_survey_done(update: Update, context: ContextTypes.DEFAULT_TYP
     return P_TITLE
 
 
+def _owner_prompt_text(new_prop: Dict[str, Any]) -> str:
+    base = (
+        "11/11 — <b>Mal sahibi bilgisi ve gizli ofis notu</b> (müşterilerle ASLA paylaşılmaz)\n"
+        "(örn: Mehmet Bey 0532..., anahtar ofiste; geçmek için <code>-</code>):"
+    )
+    owner_name = new_prop.get("owner_name", "")
+    owner_phone = new_prop.get("owner_phone", "")
+    if owner_name or owner_phone:
+        prefill = " - ".join(x for x in [owner_name, owner_phone] if x)
+        return (
+            f"11/11 — <b>Mal sahibi bilgisi ve gizli ofis notu</b> (müşterilerle ASLA paylaşılmaz)\n"
+            f"<i>Kayıttan aktarılan: <b>{prefill}</b></i>\n"
+            "Ek not yazabilir veya mevcut bilgiyi korumak için <code>-</code> gönderebilirsiniz:"
+        )
+    return base
+
+
 async def add_prop_title_auto(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
     context.user_data["new_prop"]["title"] = context.user_data.get("auto_title", "Yeni Portföy")
     await query.edit_message_text(
-        "11/11 — <b>Mal sahibi bilgisi ve gizli ofis notu</b> (müşterilerle ASLA paylaşılmaz)\n"
-        "(örn: Mehmet Bey 0532..., anahtar ofiste; geçmek için <code>-</code>):",
+        _owner_prompt_text(context.user_data["new_prop"]),
+        reply_markup=_cancel_kb(),
         parse_mode=ParseMode.HTML,
     )
     return P_OWNER
@@ -903,8 +958,8 @@ async def add_prop_title_auto(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def add_prop_title_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data["new_prop"]["title"] = update.message.text.strip()
     await update.message.reply_text(
-        "11/11 — <b>Mal sahibi bilgisi ve gizli ofis notu</b> (müşterilerle ASLA paylaşılmaz)\n"
-        "(örn: Mehmet Bey 0532..., anahtar ofiste; geçmek için <code>-</code>):",
+        _owner_prompt_text(context.user_data["new_prop"]),
+        reply_markup=_cancel_kb(),
         parse_mode=ParseMode.HTML,
     )
     return P_OWNER
@@ -944,6 +999,7 @@ async def add_prop_owner(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             [InlineKeyboardButton("📸 Oda Oda Çek (Saha Modu)", callback_data="mode:room")],
             [InlineKeyboardButton("📂 Toplu / Manuel Yükle (Galeri)", callback_data="mode:batch")],
             [InlineKeyboardButton("⏭ Şimdilik Medyasız Kaydet", callback_data="media:done")],
+            [InlineKeyboardButton("❌ İptal Et", callback_data="cancel")],
         ]
     )
     await update.message.reply_text(
@@ -971,7 +1027,10 @@ async def add_prop_choose_mode(update: Update, context: ContextTypes.DEFAULT_TYP
         await _send_room_prompt(query.message, context)
     else:
         kb = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("✅ Yüklemeyi Bitir ve Kaydet", callback_data="media:done")]]
+            [
+                [InlineKeyboardButton("✅ Yüklemeyi Bitir ve Kaydet", callback_data="media:done")],
+                [InlineKeyboardButton("❌ İptal Et", callback_data="cancel")],
+            ]
         )
         await query.edit_message_text(
             "📂 <b>Toplu / Manuel Yükleme Modu</b>\n\n"
@@ -1310,6 +1369,81 @@ async def add_more_media_done(update: Update, context: ContextTypes.DEFAULT_TYPE
     return ConversationHandler.END
 
 
+async def convert_lead_to_prop_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    if not _is_authorized(user_id):
+        return ConversationHandler.END
+
+    _, lead_kind, lead_id_s = query.data.split(":")
+    lead_id = int(lead_id_s)
+    new_prop: Dict[str, Any] = {"city": settings.office_city, "created_by": user_id}
+    summary_lines: List[str] = []
+
+    if lead_kind == "slead":
+        lead = db.get_seller_lead(lead_id)
+        if not lead:
+            await query.edit_message_text("Başvuru bulunamadı.", reply_markup=_main_menu_keyboard(user_id))
+            return ConversationHandler.END
+        new_prop["owner_name"] = lead.get("name", "")
+        new_prop["owner_phone"] = lead.get("phone", "")
+        if lead.get("details"):
+            new_prop["owner_notes"] = f"Satıcı başvurusu #{lead_id}: {lead['details']}"
+        if lead.get("district"):
+            summary_lines.append(f"📍 Bölge notu: {lead['district']}")
+        summary_lines.append(f"👤 {lead.get('name', '-')} ({lead.get('phone') or '-'})")
+        if lead.get("details"):
+            summary_lines.append(f"📝 {lead['details']}")
+        src_title = f"Satıcı Başvurusu #{lead_id}"
+    else:
+        lead = db.get_fsbo_lead(lead_id)
+        if not lead:
+            await query.edit_message_text("FSBO kaydı bulunamadı.", reply_markup=_main_menu_keyboard(user_id))
+            return ConversationHandler.END
+        new_prop["owner_name"] = lead.get("owner_name", "")
+        new_prop["owner_phone"] = lead.get("phone", "")
+        notes_parts = [f"FSBO #{lead_id}"]
+        if lead.get("notes"):
+            notes_parts.append(lead["notes"])
+        if lead.get("price"):
+            notes_parts.append(f"İlk ilan fiyatı: {format_price(lead['price'])}")
+        new_prop["owner_notes"] = " | ".join(notes_parts)
+        if lead.get("listing_url"):
+            new_prop["portal_url"] = lead["listing_url"]
+        summary_lines.append(f"👤 {lead.get('owner_name', '-')} ({lead.get('phone') or '-'})")
+        if lead.get("property_type"):
+            summary_lines.append(f"🏠 {lead['property_type']}")
+        if lead.get("price"):
+            summary_lines.append(f"💰 {format_price(lead['price'])}")
+        if lead.get("district"):
+            summary_lines.append(f"📍 {lead['district']}")
+        src_title = f"FSBO Kaydı #{lead_id}"
+
+    context.user_data["new_prop"] = new_prop
+    context.user_data["survey_keys"] = []
+    context.user_data["new_prop_media"] = []
+    context.user_data["room_queue"] = []
+    context.user_data["room_idx"] = 0
+
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("🏷 Satılık", callback_data="lt:satilik"),
+                InlineKeyboardButton("🔑 Kiralık", callback_data="lt:kiralik"),
+            ],
+            [InlineKeyboardButton("❌ İptal Et", callback_data="cancel")],
+        ]
+    )
+    msg = (
+        f"➕ <b>{src_title} → Portföye Çevir</b>\n\n"
+        f"<i>Ön doldurulan bilgiler:</i>\n" + "\n".join(summary_lines) + "\n\n"
+        "1/11 — İlan türünü seçin:"
+    )
+    await query.edit_message_text(msg, reply_markup=kb, parse_mode=ParseMode.HTML)
+    return P_LISTING_TYPE
+
+
 async def edit_prop_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
@@ -1319,25 +1453,80 @@ async def edit_prop_start(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     prompts = {
         "price": "💰 Yeni <b>fiyatı (TL)</b> yazın (örn: 9250000 veya 9.25m):",
         "title": "📌 Yeni <b>ilan başlığını</b> yazın:",
+        "features": "✨ Yeni <b>özellikleri</b> yazın (örn: Asansörlü, Kapalı Otopark, Balkonlu; temizlemek için <code>-</code>):",
+        "description": "📝 Yeni <b>ilan açıklamasını</b> yazın (temizlemek için <code>-</code>):",
+        "owner_notes": "🔒 Yeni <b>mal sahibi / gizli ofis notunu</b> yazın (müşterilere gizlidir; temizlemek için <code>-</code>):",
         "eids_code": "🛡 <b>EİDS / Doğrulanmış İlan Numarasını</b> yazın (temizlemek için <code>-</code>):",
         "portal_url": "🔗 <b>Doğrulanmış İlan Linkini</b> yapıştırın (Sahibinden / Hepsiemlak vb., temizlemek için <code>-</code>):",
+        "location": (
+            "📍 Telegram'daki <b>📎 (Ataş) → Konum</b> menüsünden portföyün konumunu paylaşın.\n"
+            "<i>(Müşterilere gizlidir, sadece ofis panelinde Google Haritalar linki olarak görünür. Temizlemek için <code>-</code> yazın.)</i>"
+        ),
     }
-    await query.edit_message_text(prompts.get(field, "Yeni değeri yazın:"), reply_markup=_cancel_kb(), parse_mode=ParseMode.HTML)
+    await query.edit_message_text(
+        prompts.get(field, "Yeni değeri yazın:"),
+        reply_markup=_cancel_kb(),
+        parse_mode=ParseMode.HTML,
+    )
     return EDIT_PROP_VALUE
+
+
+async def edit_prop_location(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if context.user_data.get("edit_prop_field") != "location" or not update.message or not update.message.location:
+        return EDIT_PROP_VALUE
+    prop_id = context.user_data.pop("edit_prop_id", 0)
+    context.user_data.pop("edit_prop_field", None)
+    loc = update.message.location
+    db.update_property_location(prop_id, loc.latitude, loc.longitude)
+    prop = db.get_property(prop_id)
+    if prop:
+        await update.message.reply_text(
+            f"✅ Konum kaydedildi!\n\n{format_property_card(prop, include_owner=True)}",
+            reply_markup=_property_actions_keyboard(prop_id, update.effective_user.id if update.effective_user else 0),
+            parse_mode=ParseMode.HTML,
+        )
+    return ConversationHandler.END
 
 
 async def edit_prop_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     prop_id = context.user_data.pop("edit_prop_id", 0)
     field = context.user_data.pop("edit_prop_field", "")
     raw = update.message.text.strip()
+
+    if field == "location":
+        if raw == "-":
+            db.update_property_location(prop_id, 0.0, 0.0)
+            prop = db.get_property(prop_id)
+            if prop:
+                await update.message.reply_text(
+                    f"✅ Konum temizlendi!\n\n{format_property_card(prop, include_owner=True)}",
+                    reply_markup=_property_actions_keyboard(prop_id, update.effective_user.id if update.effective_user else 0),
+                    parse_mode=ParseMode.HTML,
+                )
+            return ConversationHandler.END
+        context.user_data["edit_prop_id"] = prop_id
+        context.user_data["edit_prop_field"] = field
+        await update.message.reply_text(
+            "⚠️ Lütfen Telegram'dan <b>Konum (📎 → Konum)</b> paylaşın veya temizlemek için <code>-</code> yazın:",
+            reply_markup=_cancel_kb(),
+            parse_mode=ParseMode.HTML,
+        )
+        return EDIT_PROP_VALUE
+
+    old_price = 0
     if field == "price":
         val: Any = parse_price(raw)
         if val <= 0:
             context.user_data["edit_prop_id"] = prop_id
             context.user_data["edit_prop_field"] = field
-            await update.message.reply_text("⚠️ Geçerli bir fiyat yazın (örn: 9250000 veya 9.25m):")
+            await update.message.reply_text(
+                "⚠️ Geçerli bir fiyat yazın (örn: 9250000 veya 9.25m):",
+                reply_markup=_cancel_kb(),
+            )
             return EDIT_PROP_VALUE
-    elif field in ("eids_code", "portal_url") and raw == "-":
+        old_prop = db.get_property(prop_id)
+        old_price = int(old_prop["price"]) if old_prop and old_prop.get("price") else 0
+    elif field in ("features", "description", "owner_notes", "eids_code", "portal_url") and raw == "-":
         val = ""
     else:
         val = raw
@@ -1345,8 +1534,16 @@ async def edit_prop_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     db.update_property_field(prop_id, field, val)
     prop = db.get_property(prop_id)
     if prop:
+        prefix = "✅ Güncellendi!"
+        if field == "price" and old_price > 0 and val < old_price:
+            matches = db.find_matching_requests(prop)
+            sent_cust = await notify_price_drop_customers(prop, old_price, matches)
+            prefix = (
+                f"📉 <b>Fiyat düştü!</b> (<s>{format_price(old_price)}</s> → <b>{format_price(val)}</b>)\n"
+                f"🎯 Eşleşen talep: <b>{len(matches)}</b> | 📣 Müşteri botundan <b>{sent_cust}</b> aboneye fırsat bildirimi gönderildi!"
+            )
         await update.message.reply_text(
-            f"✅ Güncellendi!\n\n{format_property_card(prop, include_owner=True)}",
+            f"{prefix}\n\n{format_property_card(prop, include_owner=True)}",
             reply_markup=_property_actions_keyboard(prop_id, update.effective_user.id if update.effective_user else 0),
             parse_mode=ParseMode.HTML,
         )
@@ -1969,6 +2166,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
         kb = InlineKeyboardMarkup(
             [
+                [InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:slead:{lead_id}")],
                 [InlineKeyboardButton("✅ Arandı / Başvuruyu Kapat", callback_data=f"slead:close:{lead_id}")],
                 [InlineKeyboardButton("⬅️ Başvurular", callback_data="menu:seller_leads")],
             ]
@@ -2060,6 +2258,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                     InlineKeyboardButton("🚫 Olumsuz", callback_data=f"fsbo:st:{fid}:olumsuz"),
                     InlineKeyboardButton("✅ Portföy Oldu", callback_data=f"fsbo:st:{fid}:portfoye_donustu"),
                 ],
+                [InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:fsbo:{fid}")],
                 [InlineKeyboardButton("💬 İtiraz Kartları", callback_data="fsbo:scripts")],
                 [InlineKeyboardButton("⬅️ FSBO Menüsü", callback_data="menu:fsbo")],
             ]
@@ -2154,9 +2353,30 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         db.set_agent_status(target_id, new_status)
         try:
             if new_status == "approved":
+                invite_lines: List[str] = []
+                if settings.raw_archive_channel_id:
+                    try:
+                        inv = await context.bot.create_chat_invite_link(chat_id=settings.raw_archive_channel_id)
+                        invite_lines.append(f"• 📥 Ham Medya Arşivi: {inv.invite_link}")
+                    except Exception as exc:
+                        logger.warning("Ham arşiv davet linki oluşturulamadı: %s", exc)
+                if settings.processed_archive_channel_id:
+                    try:
+                        inv = await context.bot.create_chat_invite_link(chat_id=settings.processed_archive_channel_id)
+                        invite_lines.append(f"• ✨ Hazır İçerik & Reels: {inv.invite_link}")
+                    except Exception as exc:
+                        logger.warning("Hazır içerik davet linki oluşturulamadı: %s", exc)
+                inv_block = (
+                    "\n\n<b>Arşiv Kanallarımıza Katılın:</b>\n" + "\n".join(invite_lines)
+                    if invite_lines
+                    else ""
+                )
                 await context.bot.send_message(
                     chat_id=target_id,
-                    text=f"✅ <b>{settings.office_name}</b> danışman kaydınız onaylandı! /start yazarak panele erişebilirsiniz.",
+                    text=(
+                        f"✅ <b>{settings.office_name}</b> danışman kaydınız onaylandı! "
+                        f"/start yazarak panele erişebilirsiniz.{inv_block}"
+                    ),
                     parse_mode=ParseMode.HTML,
                 )
             else:
@@ -2898,6 +3118,14 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                     InlineKeyboardButton("📌 Başlığı Güncelle", callback_data=f"pedit:title:{prop_id}"),
                 ],
                 [
+                    InlineKeyboardButton("✨ Özellikler", callback_data=f"pedit:features:{prop_id}"),
+                    InlineKeyboardButton("📝 Açıklama", callback_data=f"pedit:description:{prop_id}"),
+                ],
+                [
+                    InlineKeyboardButton("🔒 Mal Sahibi / Not", callback_data=f"pedit:owner_notes:{prop_id}"),
+                    InlineKeyboardButton("📍 Konum Pin", callback_data=f"pedit:location:{prop_id}"),
+                ],
+                [
                     InlineKeyboardButton("🛡 EİDS Kodu", callback_data=f"pedit:eids_code:{prop_id}"),
                     InlineKeyboardButton("🔗 İlan Linki", callback_data=f"pedit:portal_url:{prop_id}"),
                 ],
@@ -3185,6 +3413,7 @@ def build_office_app() -> Application:
     add_prop_conv = ConversationHandler(
         entry_points=[
             CallbackQueryHandler(add_prop_start, pattern="^menu:add_prop$"),
+            CallbackQueryHandler(convert_lead_to_prop_start, pattern="^convert:(slead|fsbo):"),
             CommandHandler("ekle", add_prop_start),
         ],
         states={
@@ -3328,9 +3557,17 @@ def build_office_app() -> Application:
     )
 
     edit_prop_conv = ConversationHandler(
-        entry_points=[CallbackQueryHandler(edit_prop_start, pattern="^pedit:(price|title|eids_code|portal_url):")],
+        entry_points=[
+            CallbackQueryHandler(
+                edit_prop_start,
+                pattern="^pedit:(price|title|features|description|owner_notes|eids_code|portal_url|location):",
+            )
+        ],
         states={
-            EDIT_PROP_VALUE: [MessageHandler(filters.TEXT & ~filters.COMMAND, edit_prop_save)],
+            EDIT_PROP_VALUE: [
+                MessageHandler(filters.LOCATION, edit_prop_location),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, edit_prop_save),
+            ],
         },
         fallbacks=[
             CallbackQueryHandler(cancel_conv, pattern="^cancel$"),

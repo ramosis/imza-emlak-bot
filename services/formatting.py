@@ -98,5 +98,9 @@ def format_property_card(prop: Dict[str, Any], include_owner: bool = False) -> s
             lines.append(f"🔒 <b>Mal Sahibi:</b> {' - '.join(owner_parts)}")
         if prop.get("owner_notes"):
             lines.append(f"🔒 <b>İç Not:</b> {prop['owner_notes']}")
+        if prop.get("lat") and prop.get("lng"):
+            lines.append(
+                f"📍 <b>Konum Pin:</b> <a href=\"https://maps.google.com/?q={prop['lat']},{prop['lng']}\">Google Haritalar'da Aç</a>"
+            )
 
     return "\n".join(lines)
