@@ -122,6 +122,7 @@ class Database:
                 CREATE TABLE IF NOT EXISTS fsbo_leads (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     created_by INTEGER DEFAULT 0,
+                    assigned_to INTEGER DEFAULT 0,
                     owner_name TEXT NOT NULL,
                     phone TEXT DEFAULT '',
                     district TEXT DEFAULT '',
@@ -234,6 +235,8 @@ class Database:
             }
             if "photo_url" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN photo_url TEXT DEFAULT ''")
+            if "assigned_to" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN assigned_to INTEGER DEFAULT 0")
 
             if "photo_url" not in rev_cols:
                 conn.execute("ALTER TABLE review_listings ADD COLUMN photo_url TEXT DEFAULT ''")
@@ -858,6 +861,12 @@ class Database:
         if self.is_admin(user_id):
             return items, {"restricted_to_own": False, "my_regions": []}
 
+        # Tek kişiye atanmış görevleri başka danışmanlardan gizle (havuzdakiler assigned_to=0 herkesçe görülebilir)
+        items = [
+            it for it in items
+            if not it.get("assigned_to") or int(it.get("assigned_to") or 0) == user_id
+        ]
+
         my_regions = self.get_agent_regions(user_id)
         claimed_by_others = self.get_other_agents_regions(user_id)
 
@@ -904,12 +913,13 @@ class Database:
             cur = conn.execute(
                 """
                 INSERT INTO fsbo_leads (
-                    created_by, owner_name, phone, district, property_type,
+                    created_by, assigned_to, owner_name, phone, district, property_type,
                     price, listing_url, photo_url, next_call_at, status, notes, reminded, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     int(data.get("created_by", 0) or 0),
+                    int(data.get("assigned_to", data.get("created_by", 0)) or 0),
                     data["owner_name"],
                     data.get("phone", ""),
                     data.get("district", ""),
@@ -981,6 +991,33 @@ class Database:
     def mark_fsbo_reminded(self, fsbo_id: int) -> None:
         with self.connect() as conn:
             conn.execute("UPDATE fsbo_leads SET reminded = 1 WHERE id = ?", (fsbo_id,))
+
+    def assign_fsbo_lead(self, fsbo_id: int, agent_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE fsbo_leads SET assigned_to = ? WHERE id = ?", (int(agent_id), fsbo_id))
+
+    def release_neglected_fsbo_leads(self, overdue_cutoff_iso: str) -> List[Dict[str, Any]]:
+        """48 saatten fazla gecikmiş, işlem yapılmamış atanmış FSBO görevlerini ortak havuza düşürür."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM fsbo_leads
+                WHERE assigned_to > 0
+                  AND status NOT IN ('portfoye_donustu', 'olumsuz')
+                  AND next_call_at != ''
+                  AND next_call_at <= ?
+                """,
+                (overdue_cutoff_iso,),
+            ).fetchall()
+            released = [dict(r) for r in rows]
+            if released:
+                ids = [r["id"] for r in released]
+                placeholders = ",".join("?" for _ in ids)
+                conn.execute(
+                    f"UPDATE fsbo_leads SET assigned_to = 0, reminded = 0 WHERE id IN ({placeholders})",
+                    ids,
+                )
+            return released
 
     # -------------------- İNCELENECEK İLANLAR (TARAYICI EKLENTİSİ) --------------------
 

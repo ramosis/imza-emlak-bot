@@ -2311,23 +2311,34 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             return
 
         if action == "fsbo":
-            lead = db.add_fsbo_lead(
-                {
-                    "created_by": uid,
-                    "owner_name": it.get("advertiser_name") or it["title"][:45],
-                    "phone": it.get("advertiser_phone") or "",
-                    "district": it.get("location_text") or "Kütahya / Merkez",
-                    "property_type": "Daire",
-                    "price": int(it.get("price") or 0),
-                    "listing_url": it["url"],
-                    "photo_url": it.get("photo_url") or "",
-                    "next_call_at": reminder_iso_from_days(25),
-                    "status": "yeni",
-                    "notes": f"Kanal #{rev_id} ({it.get('specs_text', '')})".strip(),
-                }
+            day_kb = InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton("⏰ +3 Gün", callback_data=f"rev:fsbo_save:{rev_id}:3"),
+                        InlineKeyboardButton("⏰ +7 Gün", callback_data=f"rev:fsbo_save:{rev_id}:7"),
+                        InlineKeyboardButton("⏰ +15 Gün", callback_data=f"rev:fsbo_save:{rev_id}:15"),
+                    ],
+                    [
+                        InlineKeyboardButton("⏰ +25 Gün", callback_data=f"rev:fsbo_save:{rev_id}:25"),
+                        InlineKeyboardButton("⏰ +30 Gün", callback_data=f"rev:fsbo_save:{rev_id}:30"),
+                        InlineKeyboardButton("⏰ +60 Gün", callback_data=f"rev:fsbo_save:{rev_id}:60"),
+                    ],
+                ]
             )
-            db.update_review_listing_status(rev_id, "fsbo_aktarildi", assigned_to=uid)
-            await _edit_channel_post(f"⏰ <b>FSBO Takibe Alındı (#{lead['id']})</b> — {agent_name}")
+            await _edit_channel_post(f"⏳ <b>FSBO Süresi Seçiliyor...</b> ({agent_name})")
+            try:
+                await context.bot.send_message(
+                    chat_id=uid,
+                    text=(
+                        f"⏰ <b>FSBO Hatırlatma Süresi Seçin — İlan #{rev_id}</b>\n\n"
+                        f"📌 <b>{it['title']}</b>\n"
+                        "Görev size atanacak (48 saat gecikirse ortak havuza düşer). Kaç gün sonra hatırlatılsın?"
+                    ),
+                    reply_markup=day_kb,
+                    parse_mode=ParseMode.HTML,
+                )
+            except Exception as exc:
+                logger.warning("FSBO gün seçimi DM gönderilemedi (%s): %s", uid, exc)
             return
 
         if action == "call":
@@ -2517,9 +2528,42 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         it = db.get_review_listing(rev_id)
         if not it:
             return
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("⏰ +3 Gün", callback_data=f"rev:fsbo_save:{rev_id}:3"),
+                    InlineKeyboardButton("⏰ +7 Gün", callback_data=f"rev:fsbo_save:{rev_id}:7"),
+                    InlineKeyboardButton("⏰ +15 Gün", callback_data=f"rev:fsbo_save:{rev_id}:15"),
+                ],
+                [
+                    InlineKeyboardButton("⏰ +25 Gün", callback_data=f"rev:fsbo_save:{rev_id}:25"),
+                    InlineKeyboardButton("⏰ +30 Gün", callback_data=f"rev:fsbo_save:{rev_id}:30"),
+                    InlineKeyboardButton("⏰ +60 Gün", callback_data=f"rev:fsbo_save:{rev_id}:60"),
+                ],
+                [InlineKeyboardButton("⬅️ İlana Dön", callback_data=f"rev:view:{rev_id}")],
+            ]
+        )
+        await _safe_edit_or_send(
+            query,
+            f"⏰ <b>FSBO Hatırlatma Süresi Seçin — İlan #{rev_id}</b>\n\n"
+            "Görev yalnızca size atanır (son arama tarihinden 48 saat geçerse ortak havuza düşer):",
+            context=context,
+            reply_markup=kb,
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data.startswith("rev:fsbo_save:"):
+        _, _, rev_id_s, days_s = data.split(":")
+        rev_id, days = int(rev_id_s), int(days_s)
+        it = db.get_review_listing(rev_id)
+        if not it:
+            return
+        uid = query.from_user.id
         lead = db.add_fsbo_lead(
             {
-                "created_by": query.from_user.id,
+                "created_by": uid,
+                "assigned_to": uid,
                 "owner_name": it.get("advertiser_name") or it["title"][:45],
                 "phone": it.get("advertiser_phone") or "",
                 "district": it.get("location_text") or "Kütahya / Merkez",
@@ -2527,15 +2571,17 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 "price": int(it.get("price") or 0),
                 "listing_url": it["url"],
                 "photo_url": it.get("photo_url") or "",
-                "next_call_at": reminder_iso_from_days(25),
+                "next_call_at": reminder_iso_from_days(days),
                 "status": "yeni",
                 "notes": f"İnceleme #{rev_id} ({it.get('seller_type') or ''} {it.get('specs_text', '')})".strip(),
             }
         )
-        db.update_review_listing_status(rev_id, "fsbo_aktarildi", assigned_to=query.from_user.id)
-        await query.edit_message_text(
+        db.update_review_listing_status(rev_id, "fsbo_aktarildi", assigned_to=uid)
+        await _safe_edit_or_send(
+            query,
             f"⏰ <b>FSBO Takibe Aktarıldı (#{lead['id']})!</b>\n"
-            f"25 gün sonrası ({lead['next_call_at'][:10]}) için otomatik geri arama hatırlatması kuruldu.",
+            f"<b>{days} gün sonrası</b> ({lead['next_call_at'][:10]}) için size özel atandı.",
+            context=context,
             reply_markup=InlineKeyboardMarkup(
                 [
                     [InlineKeyboardButton("📞 FSBO Kaydını Aç", callback_data=f"fsbo:view:{lead['id']}")],
@@ -2839,40 +2885,59 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await query.edit_message_text(title, reply_markup=InlineKeyboardMarkup(buttons), parse_mode=ParseMode.HTML)
         return
 
+    if data.startswith("fsbo:claim:"):
+        fid = int(data.split(":")[2])
+        db.assign_fsbo_lead(fid, query.from_user.id)
+        data = f"fsbo:view:{fid}"
+
     if data.startswith("fsbo:view:"):
         fid = int(data.split(":")[2])
         l = db.get_fsbo_lead(fid)
         if not l:
             return
-        kb = InlineKeyboardMarkup(
+        assigned_id = int(l.get("assigned_to") or 0)
+        if assigned_id:
+            ag = db.get_agent(assigned_id)
+            owner_lbl = ag["full_name"] if ag else str(assigned_id)
+        else:
+            owner_lbl = "🔓 Ortak Havuzda"
+        rows = [
             [
-                [
-                    InlineKeyboardButton("⏰ +3 Gün", callback_data=f"fsbo:rem:{fid}:3"),
-                    InlineKeyboardButton("⏰ +15 Gün", callback_data=f"fsbo:rem:{fid}:15"),
-                    InlineKeyboardButton("⏰ +25 Gün", callback_data=f"fsbo:rem:{fid}:25"),
-                ],
-                [
-                    InlineKeyboardButton("⏰ +30 Gün", callback_data=f"fsbo:rem:{fid}:30"),
-                    InlineKeyboardButton("⏰ +60 Gün", callback_data=f"fsbo:rem:{fid}:60"),
-                ],
-                [
-                    InlineKeyboardButton("📅 Randevu", callback_data=f"fsbo:st:{fid}:randevu"),
-                    InlineKeyboardButton("🚫 Olumsuz", callback_data=f"fsbo:st:{fid}:olumsuz"),
-                    InlineKeyboardButton("✅ Portföy Oldu", callback_data=f"fsbo:st:{fid}:portfoye_donustu"),
-                ],
+                InlineKeyboardButton("⏰ +3 Gün", callback_data=f"fsbo:rem:{fid}:3"),
+                InlineKeyboardButton("⏰ +7 Gün", callback_data=f"fsbo:rem:{fid}:7"),
+                InlineKeyboardButton("⏰ +15 Gün", callback_data=f"fsbo:rem:{fid}:15"),
+            ],
+            [
+                InlineKeyboardButton("⏰ +25 Gün", callback_data=f"fsbo:rem:{fid}:25"),
+                InlineKeyboardButton("⏰ +30 Gün", callback_data=f"fsbo:rem:{fid}:30"),
+                InlineKeyboardButton("⏰ +60 Gün", callback_data=f"fsbo:rem:{fid}:60"),
+            ],
+            [
+                InlineKeyboardButton("📅 Randevu", callback_data=f"fsbo:st:{fid}:randevu"),
+                InlineKeyboardButton("🚫 Olumsuz", callback_data=f"fsbo:st:{fid}:olumsuz"),
+                InlineKeyboardButton("✅ Portföy Oldu", callback_data=f"fsbo:st:{fid}:portfoye_donustu"),
+            ],
+        ]
+        if not assigned_id:
+            rows.insert(0, [InlineKeyboardButton("🙋‍♂️ Görevi Üstlen (Bana Ata)", callback_data=f"fsbo:claim:{fid}")])
+        rows.extend(
+            [
                 [InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:fsbo:{fid}")],
                 [InlineKeyboardButton("💬 İtiraz Kartları", callback_data="fsbo:scripts")],
                 [InlineKeyboardButton("⬅️ FSBO Menüsü", callback_data="menu:fsbo")],
             ]
         )
-        await query.edit_message_text(
+        kb = InlineKeyboardMarkup(rows)
+        await _safe_edit_or_send(
+            query,
             f"📞 <b>FSBO Kaydı #{fid}</b>\n\n"
             f"👤 <b>{l['owner_name']}</b>\n"
-            f"📞 {l['phone'] or '-'}\n"
+            f"📞 <code>{l['phone'] or '-'}</code>\n"
             f"🏠 {l['property_type']} | 💰 {format_price(l['price']) if l['price'] else '-'}\n"
-            f"📊 Durum: {FSBO_STATUS_LABELS.get(l['status'], l['status'])}\n"
+            f"📊 Durum: {FSBO_STATUS_LABELS.get(l['status'], l['status'])} | 🎯 Sorumlu: <b>{owner_lbl}</b>\n"
             f"⏰ Sonraki Arama: <b>{l['next_call_at'][:10] if l['next_call_at'] else 'Yok'}</b>\n"
             + (f"🔗 {l['listing_url']}" if l["listing_url"] else f"📍 {l['district']}"),
+            context=context,
             reply_markup=kb,
             parse_mode=ParseMode.HTML,
         )

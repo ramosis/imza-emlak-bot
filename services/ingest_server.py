@@ -72,7 +72,7 @@ def build_review_channel_kb(rev_id: int) -> InlineKeyboardMarkup:
                 InlineKeyboardButton("⏭ Pas Geç", callback_data=f"chrev:skip:{rev_id}"),
                 InlineKeyboardButton("🏢 Emlak Ofisi İşaretle", callback_data=f"chrev:agency:{rev_id}"),
             ],
-            [InlineKeyboardButton("⏰ FSBO Takibe Al (+25 Gün)", callback_data=f"chrev:fsbo:{rev_id}")],
+            [InlineKeyboardButton("⏰ FSBO Takibe Al", callback_data=f"chrev:fsbo:{rev_id}")],
         ]
     )
 

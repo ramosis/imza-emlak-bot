@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta
 import logging
 
 from telegram.constants import ParseMode
@@ -27,7 +28,12 @@ async def _fsbo_reminder_loop(office_app) -> None:
             due_leads = db.get_due_fsbo_reminders()
             for lead in due_leads:
                 region_owner = db.find_region_owner(lead.get("district") or "")
-                target_id = region_owner or lead.get("created_by") or (settings.admin_ids[0] if settings.admin_ids else 0)
+                target_id = (
+                    int(lead.get("assigned_to") or 0)
+                    or region_owner
+                    or lead.get("created_by")
+                    or (settings.admin_ids[0] if settings.admin_ids else 0)
+                )
                 if not target_id:
                     continue
                 msg = (
@@ -45,6 +51,40 @@ async def _fsbo_reminder_loop(office_app) -> None:
                     db.mark_fsbo_reminded(lead["id"])
                 except Exception as exc:
                     logger.warning("FSBO hatırlatması gönderilemedi (id=%s): %s", lead["id"], exc)
+
+            # 48 saatten fazla ihmal edilen atanmış FSBO görevlerini ortak havuza düşür
+            cutoff = (datetime.now() - timedelta(hours=48)).isoformat(timespec="seconds")
+            released = db.release_neglected_fsbo_leads(cutoff)
+            for lead in released:
+                prev_uid = int(lead.get("assigned_to") or 0)
+                if prev_uid:
+                    try:
+                        await office_app.bot.send_message(
+                            chat_id=prev_uid,
+                            text=(
+                                f"⚠️ <b>FSBO Görevi Havuza Düştü (#{lead['id']})</b>\n\n"
+                                f"<b>{lead['owner_name']}</b> kaydı son arama tarihinden 48 saat geçmesine rağmen "
+                                "işlem yapılmadığı için ortak ofis havuzuna aktarıldı."
+                            ),
+                            parse_mode=ParseMode.HTML,
+                        )
+                    except Exception:
+                        pass
+                for aid in db.get_approved_agent_ids():
+                    if aid == prev_uid:
+                        continue
+                    try:
+                        await office_app.bot.send_message(
+                            chat_id=aid,
+                            text=(
+                                f"🔓 <b>Ortak Havuza Düşen FSBO Görevi (#{lead['id']})</b>\n\n"
+                                f"👤 {lead['owner_name']} | 📍 {lead.get('district') or '-'}\n"
+                                "<i>FSBO & Takip CRM menüsünden üstlenebilirsiniz.</i>"
+                            ),
+                            parse_mode=ParseMode.HTML,
+                        )
+                    except Exception:
+                        pass
         except Exception as exc:
             logger.warning("FSBO hatırlatma döngüsü hatası: %s", exc)
         await asyncio.sleep(600)
