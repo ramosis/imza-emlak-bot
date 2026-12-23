@@ -500,6 +500,79 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 recs = default_graph.recommend_fsbo_targets(srcs, claimed)
                 spill = default_graph.demand_spillover(srcs[0], threshold=0.65)
                 self._send_json(200, {"ok": True, "sources": srcs, "recommendations": recs, "spillover": spill})
+            elif path_only == "/api/requests" or path_only.startswith("/api/requests/"):
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                parts = [p for p in path_only.split("/") if p]
+                if len(parts) == 4 and parts[3] == "matches":
+                    try:
+                        req_id = int(parts[2])
+                    except ValueError:
+                        self._send_json(400, {"ok": False, "error": "bad_id"})
+                        return
+                    req_obj = db.get_client_request(req_id)
+                    if not req_obj:
+                        self._send_json(404, {"ok": False, "error": "not_found"})
+                        return
+                    matched_props = db.find_matching_properties(req_obj)
+                    rev_pool = db.list_review_listings(status="yeni", limit=120) + db.list_review_listings(status="inceleniyor", limit=120)
+                    matched_fsbo = []
+                    for rv in rev_pool:
+                        if db.is_agency_item(rv):
+                            continue
+                        hits = db.match_fsbo_with_requests(rv, flex_ratio=0.15)
+                        if any(h["id"] == req_id for h in hits):
+                            matched_fsbo.append(rv)
+                    self._send_json(200, {"ok": True, "request": req_obj, "properties": matched_props[:25], "fsbo": matched_fsbo[:25]})
+                    return
+                reqs = db.list_client_requests(limit=60)
+                for r in reqs:
+                    r["matched_count"] = len(db.find_matching_properties(r))
+                self._send_json(200, {"ok": True, "items": reqs})
+            elif path_only == "/api/seller-leads":
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                leads = db.list_seller_leads(only_open=True, limit=60)
+                self._send_json(200, {"ok": True, "items": leads})
+            elif path_only == "/api/office-overview":
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                stats = db.get_stats()
+                pub = db.get_publish_stats()
+                tasks = db.list_photo_tasks(auth_uid)
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "office_name": settings.office_name,
+                        "stats": stats,
+                        "publish": pub,
+                        "photo_tasks": tasks[:20],
+                        "is_admin": db.is_admin(auth_uid),
+                        "my_regions": db.get_agent_regions(auth_uid),
+                    },
+                )
             elif path_only == "/api/publish-stats":
                 qs = parse_qs(urlparse(self.path).query)
                 uid_q = int((qs.get("uid") or ["0"])[0] or 0)
@@ -760,6 +833,158 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         }
                     )
                     db.update_review_listing_status(rev_id, rev_status, assigned_to=uid)
+                self._send_json(200, {"ok": True})
+                return
+
+            if path_only.startswith("/api/listings/") and path_only.endswith("/studio"):
+                parts = [p for p in path_only.split("/") if p]
+                try:
+                    prop_id = int(parts[2])
+                except (ValueError, IndexError):
+                    self._send_json(400, {"ok": False, "error": "bad_id"})
+                    return
+                data = self._read_json_body() or {}
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                prop = db.get_property(prop_id)
+                if not prop:
+                    self._send_json(404, {"ok": False, "error": "not_found"})
+                    return
+                fmt = str(data.get("format") or "story")
+                theme = str(data.get("theme") or "editorial_dark")
+                photos = [m for m in db.get_property_media(prop_id) if m.get("media_type") == "photo"]
+                if not photos:
+                    self._send_json(400, {"ok": False, "error": "no_photos"})
+                    return
+                if not office_app:
+                    self._send_json(503, {"ok": False, "error": "bot_unavailable"})
+                    return
+
+                async def _make_and_send() -> None:
+                    import shutil
+                    from services.content_generator import generate_social_pack
+                    from services.media_generator import generate_branded_image
+                    from services.telegram_media import cleanup_paths, download_media_to_temp
+
+                    tmp_dir, downloaded = await download_media_to_temp(office_app.bot, [photos[0]])
+                    if not downloaded:
+                        return
+                    try:
+                        out_path = generate_branded_image(prop, downloaded[0][1], format_type=fmt, theme=theme)
+                        pack = generate_social_pack(prop)
+                        await office_app.bot.send_photo(
+                            chat_id=auth_uid,
+                            photo=out_path.read_bytes(),
+                            caption=f"🎨 <b>{prop['code']} — {fmt.upper()} Hazır!</b>\n\n{pack['instagram'][:750]}",
+                            parse_mode=ParseMode.HTML,
+                        )
+                        cleanup_paths(out_path)
+                    finally:
+                        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+                asyncio.run_coroutine_threadsafe(_make_and_send(), loop)
+                self._send_json(200, {"ok": True, "message": "Görsel hazırlanıp Telegram sohbetinize gönderiliyor!"})
+                return
+
+            if path_only == "/api/requests":
+                data = self._read_json_body()
+                if data is None:
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                if not str(data.get("client_name") or "").strip():
+                    self._send_json(400, {"ok": False, "error": "client_name_required"})
+                    return
+                req_row = db.add_client_request(
+                    {
+                        "telegram_user_id": auth_uid,
+                        "created_by": auth_uid,
+                        "client_name": str(data["client_name"]).strip()[:80],
+                        "phone": str(data.get("phone") or "")[:30],
+                        "listing_type": data.get("listing_type") or "satilik",
+                        "property_type": data.get("property_type") or "Daire",
+                        "city": data.get("city") or settings.office_city,
+                        "district": data.get("district") or "Merkez",
+                        "neighborhood": normalize_neighborhood(str(data.get("neighborhood") or "")),
+                        "rooms": str(data.get("rooms") or ""),
+                        "max_price": int(data.get("max_price") or 0),
+                        "notes": str(data.get("notes") or ""),
+                        "source": "mini_app",
+                    }
+                )
+                self._send_json(200, {"ok": True, "item": req_row})
+                return
+
+            if path_only.startswith("/api/requests/") and path_only.endswith("/close"):
+                parts = [p for p in path_only.split("/") if p]
+                try:
+                    req_id = int(parts[2])
+                except (ValueError, IndexError):
+                    self._send_json(400, {"ok": False, "error": "bad_id"})
+                    return
+                data = self._read_json_body() or {}
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                db.close_client_request(req_id)
+                self._send_json(200, {"ok": True})
+                return
+
+            if path_only.startswith("/api/seller-leads/") and path_only.endswith("/action"):
+                parts = [p for p in path_only.split("/") if p]
+                try:
+                    lead_id = int(parts[2])
+                except (ValueError, IndexError):
+                    self._send_json(400, {"ok": False, "error": "bad_id"})
+                    return
+                data = self._read_json_body() or {}
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                lead = db.get_seller_lead(lead_id)
+                if not lead:
+                    self._send_json(404, {"ok": False, "error": "not_found"})
+                    return
+                action = str(data.get("action") or "close")
+                if action == "convert":
+                    parsed_d = parse_location_text(lead.get("district") or "")
+                    prop = db.add_property(
+                        {
+                            "listing_type": lead.get("listing_type") or "satilik",
+                            "property_type": normalize_property_type(lead.get("details") or ""),
+                            "city": parsed_d.get("city") or settings.office_city,
+                            "district": parsed_d.get("district") or (lead.get("district") or "Merkez"),
+                            "neighborhood": parsed_d.get("neighborhood") or "",
+                            "title": f"{lead['name']} — {lead.get('district') or 'Kütahya'}"[:120],
+                            "description": lead.get("details") or "",
+                            "owner_name": lead.get("name") or "",
+                            "owner_phone": lead.get("phone") or "",
+                            "created_by": auth_uid,
+                        }
+                    )
+                    db.update_seller_lead_status(lead_id, "kapali")
+                    self._send_json(200, {"ok": True, "property": prop})
+                    return
+                db.update_seller_lead_status(lead_id, "kapali")
                 self._send_json(200, {"ok": True})
                 return
 

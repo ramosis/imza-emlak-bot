@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>İmza GYO — Ofis Mini App</title>
+  <title>İmza GYO — Tek Ekran Ofis Paneli</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     * { box-sizing: border-box; }
@@ -16,7 +16,7 @@
       flex-shrink: 0; position: relative; z-index: 5;
     }
     .top {
-      padding: 10px 14px; background: #141923; border-bottom: 1px solid rgba(229,198,126,0.25);
+      padding: 9px 14px; background: #141923; border-bottom: 1px solid rgba(229,198,126,0.25);
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
     }
     .brand { color: #e5c67e; font-weight: 700; letter-spacing: 1.5px; font-size: 13px; }
@@ -45,7 +45,7 @@
       display: flex; align-items: center; justify-content: center;
     }
     .card {
-      width: 100%; max-width: 440px; height: 100%; max-height: 100%;
+      width: 100%; max-width: 460px; height: 100%; max-height: 100%;
       background: #171e2b; border: 1px solid rgba(229,198,126,0.35); border-radius: 18px;
       overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 16px 40px rgba(0,0,0,0.45);
       touch-action: pan-y;
@@ -83,19 +83,19 @@
       display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 8px 12px 12px; background: #141923;
     }
     .act {
-      border: none; border-radius: 10px; padding: 9px 4px; font-weight: 700; font-size: 11px; cursor: pointer;
+      border: none; border-radius: 10px; padding: 9px 6px; font-weight: 700; font-size: 11px; cursor: pointer;
     }
     .act.contacted { background: #1e3a2f; color: #86efac; border: 1px solid #4ade80; }
     .act.unreachable { background: #3b2a1a; color: #fdba74; border: 1px solid #fb923c; }
     .act.recall { background: #e5c67e; color: #12151c; }
     .act.agency { background: #272d3d; color: #cbd5e1; }
     .list-scroll {
-      width: 100%; max-width: 520px; height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-bottom: 10px;
+      width: 100%; max-width: 540px; height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-bottom: 10px;
     }
     .prop-row {
-      display: flex; gap: 10px; background: #171e2b; border: 1px solid #263144; border-radius: 12px; padding: 9px; cursor: pointer; align-items: center;
+      display: flex; gap: 10px; background: #171e2b; border: 1px solid #263144; border-radius: 12px; padding: 10px; align-items: center;
     }
-    .prop-thumb { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; background: #0b0e14; flex-shrink: 0; }
+    .prop-thumb { width: 62px; height: 62px; border-radius: 8px; object-fit: cover; background: #0b0e14; flex-shrink: 0; }
     .prop-info { flex: 1; min-width: 0; }
     .prop-code { color: #e5c67e; font-size: 11px; font-weight: 700; }
     .form-grid { display: flex; flex-direction: column; gap: 8px; width: 100%; }
@@ -106,6 +106,9 @@
       display: flex; align-items: center; gap: 6px; background: #1c2433; border: 1px solid #313d54;
       border-radius: 8px; padding: 6px 8px; font-size: 11px;
     }
+    .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .kpi { background: #171e2b; border: 1px solid rgba(229,198,126,0.28); border-radius: 12px; padding: 10px; }
+    .kpi-num { font-size: 20px; font-weight: 700; color: #e5c67e; }
     .hidden { display: none !important; }
     .empty { text-align: center; color: #9ea7b5; padding: 30px; line-height: 1.6; }
   </style>
@@ -116,21 +119,28 @@
     <select id="nb-select" style="max-width:170px;"><option value="">Tüm Mahalleler</option></select>
   </div>
   <div class="tabs">
-    <button class="tab-btn active" onclick="setTab('cards', this)">🃏 FSBO Kartlar</button>
-    <button class="tab-btn" onclick="setTab('recall', this)">⏰ Yeniden Ara</button>
-    <button class="tab-btn" onclick="setTab('agency', this)">🏢 Ofis Arşivi</button>
-    <button class="tab-btn" onclick="setTab('listings', this)">🏠 Portföyler</button>
+    <button class="tab-btn active" onclick="setHub('fsbo', this)">🃏 FSBO</button>
+    <button class="tab-btn" onclick="setHub('listings', this)">🏠 Portföyler</button>
+    <button class="tab-btn" onclick="setHub('requests', this)">👥 Talepler</button>
+    <button class="tab-btn" onclick="setHub('sellers', this)">🤝 Satıcılar</button>
+    <button class="tab-btn" onclick="setHub('recs', this)">🧭 Bölge Öneri</button>
+    <button class="tab-btn" onclick="setHub('stats', this)">📊 Özet</button>
   </div>
-  <div class="focus-row" id="focus-row">
+
+  <div class="focus-row" id="fsbo-sub-row">
+    <button class="tab-btn active" onclick="setFsboSub('cards', this)">Yeni Kartlar</button>
+    <button class="tab-btn" onclick="setFsboSub('recall', this)">⏰ Yeniden Ara</button>
+    <button class="tab-btn" onclick="setFsboSub('agency', this)">🏢 Ofis Arşivi</button>
     <button class="focus-btn active" onclick="setFocus('all', this)">Tümü</button>
-    <button class="focus-btn" onclick="setFocus('talep_eslesen', this)">🎯 Talep Eşleşen</button>
+    <button class="focus-btn" onclick="setFocus('talep_eslesen', this)">🎯 Talep</button>
     <button class="focus-btn" onclick="setFocus('takas', this)">🔄 Takas</button>
-    <button class="focus-btn" onclick="setFocus('acil', this)">⚡ Acil/Fırsat</button>
+    <button class="focus-btn" onclick="setFocus('acil', this)">⚡ Acil</button>
     <button class="focus-btn" onclick="setFocus('satilik', this)">🏷 Satılık</button>
     <button class="focus-btn" onclick="setFocus('kiralik', this)">🔑 Kiralık</button>
   </div>
+
   <div class="focus-row hidden" id="listings-filter-row">
-    <input id="q-search" type="text" placeholder="🔎 Kod, başlık, mahalle..." style="flex:1;min-width:140px;" />
+    <input id="q-search" type="text" placeholder="🔎 Kod, başlık, mahalle..." style="flex:1;min-width:130px;" />
     <select id="st-filter">
       <option value="aktif">🟢 Aktif</option>
       <option value="pasif">🟡 Pasif</option>
@@ -139,6 +149,27 @@
     </select>
     <button class="focus-btn active" onclick="openNewListing()">➕ Yeni İlan</button>
   </div>
+
+  <div class="focus-row hidden" id="requests-filter-row">
+    <span class="meta" style="align-self:center;flex:1;">🎯 +%15 Bütçe Esnekliği Aktif</span>
+    <button class="focus-btn active" onclick="openNewRequest()">➕ Yeni Müşteri Talebi</button>
+  </div>
+
+  <div class="focus-row hidden" id="recs-filter-row">
+    <span class="meta" style="align-self:center;">Kaynak Mahalle:</span>
+    <select id="rec-source" style="flex:1;">
+      <option value="Zafertepe">Zafertepe</option>
+      <option value="Alipaşa">Alipaşa</option>
+      <option value="Dumlupınar">Dumlupınar</option>
+      <option value="Akkent">Akkent</option>
+      <option value="Bölücek">Bölücek</option>
+      <option value="Evliya Çelebi">Evliya Çelebi</option>
+      <option value="Cumhuriyet">Cumhuriyet</option>
+      <option value="Gaybiefendi">Gaybiefendi</option>
+    </select>
+    <button class="focus-btn active" onclick="loadRecs()">Hesapla</button>
+  </div>
+
   <div class="nav-row" id="nav-row">
     <button class="nav-btn" onclick="moveCard(-1)">◀️ Önceki</button>
     <span id="counter">0 / 0</span>
@@ -177,41 +208,52 @@
     let cards = [];
     let idx = 0;
     let photoIdx = 0;
-    let currentTab = "cards";
+    let currentHub = "fsbo";
+    let fsboSub = "cards";
     let currentFocus = "all";
-    let activeListing = null;
 
-    function setTab(t, btn) {
-      currentTab = t;
-      activeListing = null;
-      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    function setHub(hub, btn) {
+      currentHub = hub;
+      document.querySelectorAll(".tabs .tab-btn").forEach(b => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
-      const isList = t === "listings";
-      document.getElementById("focus-row").classList.toggle("hidden", isList);
-      document.getElementById("nav-row").classList.toggle("hidden", isList);
-      document.getElementById("note-wrap").classList.toggle("hidden", isList || t === "agency");
-      document.getElementById("action-bar").classList.toggle("hidden", isList);
-      document.getElementById("nb-select").classList.toggle("hidden", isList);
-      document.getElementById("listings-filter-row").classList.toggle("hidden", !isList);
-      if (isList) {
-        loadListings();
-      } else {
-        document.getElementById("nb-select").value = "";
-        updateBarForTab();
-        loadCards();
-      }
+      const isFsbo = hub === "fsbo";
+      document.getElementById("fsbo-sub-row").classList.toggle("hidden", !isFsbo);
+      document.getElementById("nav-row").classList.toggle("hidden", !isFsbo);
+      document.getElementById("note-wrap").classList.toggle("hidden", !isFsbo || fsboSub === "agency");
+      document.getElementById("action-bar").classList.toggle("hidden", !isFsbo);
+      document.getElementById("nb-select").classList.toggle("hidden", !isFsbo);
+      document.getElementById("listings-filter-row").classList.toggle("hidden", hub !== "listings");
+      document.getElementById("requests-filter-row").classList.toggle("hidden", hub !== "requests");
+      document.getElementById("recs-filter-row").classList.toggle("hidden", hub !== "recs");
+
+      if (hub === "fsbo") { updateBarForTab(); loadCards(); }
+      else if (hub === "listings") loadListings();
+      else if (hub === "requests") loadRequests();
+      else if (hub === "sellers") loadSellers();
+      else if (hub === "recs") loadRecs();
+      else if (hub === "stats") loadOverview();
+    }
+
+    function setFsboSub(sub, btn) {
+      fsboSub = sub;
+      document.querySelectorAll("#fsbo-sub-row .tab-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      document.getElementById("note-wrap").classList.toggle("hidden", sub === "agency");
+      document.getElementById("nb-select").value = "";
+      updateBarForTab();
+      loadCards();
     }
 
     function setFocus(f, btn) {
       currentFocus = f;
-      document.querySelectorAll(".focus-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll("#fsbo-sub-row .focus-btn").forEach(b => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
       loadCards();
     }
 
     function updateBarForTab() {
       const bar = document.getElementById("action-bar");
-      if (currentTab === "agency") {
+      if (fsboSub === "agency") {
         bar.innerHTML = `<button class="act contacted" style="grid-column: span 3;" onclick="act('restore_fsbo', 0)">↩️ Yanlışlıkla İşaretlendi — FSBO'ya Geri Al</button>`;
       } else {
         bar.innerHTML = `
@@ -226,7 +268,7 @@
 
     async function loadCards() {
       const nb = document.getElementById("nb-select").value;
-      const resp = await fetch(`/api/swipe-cards?uid=${encodeURIComponent(uid)}&nb=${encodeURIComponent(nb)}&tab=${encodeURIComponent(currentTab)}&focus=${encodeURIComponent(currentFocus)}`, {
+      const resp = await fetch(`/api/swipe-cards?uid=${encodeURIComponent(uid)}&nb=${encodeURIComponent(nb)}&tab=${encodeURIComponent(fsboSub)}&focus=${encodeURIComponent(currentFocus)}`, {
         headers: apiHeaders()
       });
       const data = await resp.json();
@@ -283,11 +325,11 @@
       const phoneHtml = c.advertiser_phone && !c.advertiser_phone.includes("Gizli")
         ? `<a class="call-btn" href="tel:${c.advertiser_phone.replace(/[^\d+]/g,'')}">📞 Hemen Ara: ${c.advertiser_phone}</a>`
         : `<div class="meta">📞 Telefon: ${c.advertiser_phone || "Belirtilmemiş"}</div>`;
-      const matchHtml = (c.matched_requests && c.matched_requests.length)
-        ? `<div class="match-badge">🎯 <b>${c.matched_requests.length} Müşteri Talebiyle Uyuşuyor</b> (+%15 esneklik): ${c.matched_requests.slice(0,2).map(m => `${m.client_name} (${m.max_price ? Number(m.max_price).toLocaleString('tr-TR') + ' TL' : '-'})`).join(', ')}</div>`
-        : "";
       const oppHtml = c.opportunity_score
         ? `<div class="meta" style="color:#e5c67e;font-weight:600;">🧭 Önerilen Komşu Bölge (FSBO Skoru: ${Math.round(c.opportunity_score * 100)}/100${c.opportunity_reasons && c.opportunity_reasons.length ? ' • ' + c.opportunity_reasons.join(', ') : ''})</div>`
+        : "";
+      const matchHtml = (c.matched_requests && c.matched_requests.length)
+        ? `<div class="match-badge">🎯 <b>${c.matched_requests.length} Müşteri Talebiyle Uyuşuyor</b> (+%15 esneklik): ${c.matched_requests.slice(0,2).map(m => `${m.client_name} (${m.max_price ? Number(m.max_price).toLocaleString('tr-TR') + ' TL' : '-'})`).join(', ')}</div>`
         : "";
       st.innerHTML = `
         <div class="card" id="active-card">
@@ -327,29 +369,24 @@
         headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ id: c.id, source: c.source || "review", action, days, note, telegram_user_id: parseInt(uid, 10) || 0 })
       });
-      if (!cards.length && currentTab === "cards") {
+      if (!cards.length && fsboSub === "cards") {
         document.getElementById("nb-select").value = "";
         await loadCards();
       }
     }
 
-    // -------------------- PORTFÖY YÖNETİMİ (/api/listings) --------------------
+    // -------------------- PORTFÖY YÖNETİMİ --------------------
     async function loadListings() {
       const q = document.getElementById("q-search").value.trim();
       const status = document.getElementById("st-filter").value;
       const st = document.getElementById("stage");
       st.innerHTML = '<div class="empty">Portföyler yükleniyor...</div>';
-      const resp = await fetch(`/api/listings?uid=${encodeURIComponent(uid)}&status=${encodeURIComponent(status)}&q=${encodeURIComponent(q)}`, {
-        headers: apiHeaders()
-      });
+      const resp = await fetch(`/api/listings?uid=${encodeURIComponent(uid)}&status=${encodeURIComponent(status)}&q=${encodeURIComponent(q)}`, { headers: apiHeaders() });
       const data = await resp.json();
       const items = data.items || [];
-      if (!items.length) {
-        st.innerHTML = '<div class="empty">Eşleşen portföy bulunamadı. "➕ Yeni İlan" ile ekleyebilirsiniz.</div>';
-        return;
-      }
-      const listHtml = items.map(p => `
-        <div class="prop-row" onclick="openListingDetail(${p.id})">
+      if (!items.length) { st.innerHTML = '<div class="empty">Portföy bulunamadı. "➕ Yeni İlan" ile ekleyebilirsiniz.</div>'; return; }
+      const html = items.map(p => `
+        <div class="prop-row" style="cursor:pointer;" onclick="openListingDetail(${p.id})">
           <img class="prop-thumb" src="${p.cover_url || ''}" onerror="this.style.visibility='hidden'" />
           <div class="prop-info">
             <div class="prop-code">${p.code} • ${p.property_type} (${p.listing_type === 'kiralik' ? 'Kiralık' : 'Satılık'})</div>
@@ -357,7 +394,7 @@
             <div class="meta">💰 ${Number(p.price || 0).toLocaleString("tr-TR")} TL • 📍 ${p.neighborhood || p.district || '-'} • 📷 ${p.media_count || 0}</div>
           </div>
         </div>`).join("");
-      st.innerHTML = `<div class="list-scroll">${listHtml}</div>`;
+      st.innerHTML = `<div class="list-scroll">${html}</div>`;
     }
 
     async function openListingDetail(propId) {
@@ -367,9 +404,8 @@
       const data = await resp.json();
       if (!data.ok) { st.innerHTML = '<div class="empty">İlan açılamadı.</div>'; return; }
       const p = data.item;
-      activeListing = p;
       const gallery = (p.media || []).filter(m => m.media_type === "photo").map(m =>
-        `<img src="${m.public_url}" style="height:70px;width:90px;object-fit:cover;border-radius:8px;flex-shrink:0;" />`
+        `<img src="${m.public_url}" style="height:68px;width:88px;object-fit:cover;border-radius:8px;flex-shrink:0;" />`
       ).join("") || '<span class="meta">Henüz fotoğraf yok</span>';
       const pubHist = (p.publish_history || []).slice(0, 4).map(h =>
         `<div>• ${h.platform}: <b>${h.status}</b> ${h.error_msg ? '(' + h.error_msg.slice(0,40) + ')' : ''}</div>`
@@ -396,19 +432,25 @@
                 <input id="ed-nb" value="${(p.neighborhood || '').replace(/"/g,'&quot;')}" placeholder="Mahalle" />
                 <input id="ed-eids" value="${(p.eids_code || '').replace(/"/g,'&quot;')}" placeholder="EİDS Kodu" />
               </div>
-              <button class="act contacted" onclick="saveListingEdit(${p.id})">💾 Bilgileri Güncelle</button>
-              <label class="act agency" style="text-align:center;cursor:pointer;">
-                📸 Fotoğraf Ekle (Telefondan Seç)
-                <input type="file" accept="image/*" style="display:none;" onchange="uploadListingPhoto(${p.id}, this)" />
-              </label>
-              <div class="meta" style="margin-top:4px;font-weight:700;color:#e5c67e;">📣 Sosyal Medyaya Kuyrukla:</div>
+              <div class="form-row">
+                <button class="act contacted" onclick="saveListingEdit(${p.id})">💾 Güncelle</button>
+                <label class="act agency" style="text-align:center;cursor:pointer;">
+                  📸 Foto Ekle
+                  <input type="file" accept="image/*" style="display:none;" onchange="uploadListingPhoto(${p.id}, this)" />
+                </label>
+              </div>
+              <div class="form-row">
+                <button class="act recall" onclick="generateStudio(${p.id}, 'story')">🎨 Story Üret → TG</button>
+                <button class="act recall" onclick="generateStudio(${p.id}, 'post')">🖼 Post Üret → TG</button>
+              </div>
+              <div class="meta" style="margin-top:2px;font-weight:700;color:#e5c67e;">📣 Sosyal Medyaya Kuyrukla:</div>
               <div class="chk-grid">
                 <label class="chk-pill"><input type="checkbox" class="pub-chk" value="instagram" checked /> Instagram</label>
                 <label class="chk-pill"><input type="checkbox" class="pub-chk" value="facebook" checked /> Facebook</label>
                 <label class="chk-pill"><input type="checkbox" class="pub-chk" value="whatsapp" checked /> WA Kanal</label>
                 <label class="chk-pill"><input type="checkbox" class="pub-chk" value="tiktok" /> TikTok</label>
               </div>
-              <button class="act recall" onclick="queuePublish(${p.id})">📤 Seçili Platformlara Gönder</button>
+              <button class="act contacted" onclick="queuePublish(${p.id})">📤 Seçili Platformlara Gönder</button>
               <div id="pub-status" class="meta">${pubHist}</div>
             </div>
           </div>
@@ -425,9 +467,7 @@
         eids_code: document.getElementById("ed-eids").value.trim(),
       };
       const resp = await fetch(`/api/listings/${propId}`, {
-        method: "PATCH",
-        headers: apiHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(payload)
+        method: "PATCH", headers: apiHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload)
       });
       const data = await resp.json();
       document.getElementById("pub-status").innerHTML = data.ok ? "✅ Portföy güncellendi!" : "❌ Güncelleme hatası";
@@ -440,8 +480,7 @@
       reader.onload = async () => {
         document.getElementById("pub-status").textContent = "⏳ Fotoğraf yükleniyor...";
         const resp = await fetch(`/api/listings/${propId}/photos`, {
-          method: "POST",
-          headers: apiHeaders({ "Content-Type": "application/json" }),
+          method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0, data_base64: reader.result })
         });
         const data = await resp.json();
@@ -451,49 +490,54 @@
       reader.readAsDataURL(file);
     }
 
+    async function generateStudio(propId, format) {
+      document.getElementById("pub-status").textContent = "🎨 Tasarım üretiliyor...";
+      const resp = await fetch(`/api/listings/${propId}/studio`, {
+        method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0, format, theme: "editorial_dark" })
+      });
+      const data = await resp.json();
+      document.getElementById("pub-status").innerHTML = data.ok ? `✅ ${data.message}` : `❌ ${data.error || 'Hata (önce fotoğraf ekleyin)'}`;
+    }
+
     async function queuePublish(propId) {
       const plats = Array.from(document.querySelectorAll(".pub-chk:checked")).map(c => c.value);
       if (!plats.length) return;
       const resp = await fetch(`/api/listings/${propId}/publish`, {
-        method: "POST",
-        headers: apiHeaders({ "Content-Type": "application/json" }),
+        method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0, platforms: plats })
       });
       const data = await resp.json();
       document.getElementById("pub-status").innerHTML = data.ok
-        ? `✅ <b>${(data.queued || []).length} platform</b> yayın kuyruğuna eklendi (arka plan çalışanı 30 sn içinde işler).`
-        : "❌ Kuyruk hatası";
+        ? `✅ <b>${(data.queued || []).length} platform</b> yayın kuyruğuna eklendi (30 sn içinde işlenir).` : "❌ Kuyruk hatası";
     }
 
     function openNewListing() {
-      const st = document.getElementById("stage");
-      st.innerHTML = `
-        <div class="card">
-          <div class="card-body">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span class="prop-code">➕ YENİ PORTFÖY</span>
-              <button class="nav-btn" onclick="loadListings()">İptal</button>
-            </div>
-            <div class="form-grid">
-              <div class="form-row">
-                <select id="nw-lt"><option value="satilik">Satılık</option><option value="kiralik">Kiralık</option></select>
-                <select id="nw-pt"><option value="Daire">Daire</option><option value="Villa">Villa</option><option value="Arsa">Arsa</option><option value="Tarla">Tarla</option><option value="İş Yeri">İş Yeri</option><option value="Müstakil Ev">Müstakil Ev</option></select>
-              </div>
-              <input id="nw-title" placeholder="İlan başlığı..." />
-              <div class="form-row">
-                <input id="nw-dist" value="Merkez" placeholder="İlçe" />
-                <input id="nw-nb" placeholder="Mahalle (ör. Alipaşa)" />
-              </div>
-              <div class="form-row">
-                <input id="nw-rooms" placeholder="Oda (ör. 3+1)" />
-                <input id="nw-sqm" type="number" placeholder="m²" />
-                <input id="nw-price" type="number" placeholder="Fiyat TL" />
-              </div>
-              <button class="act contacted" onclick="createListing()">✅ Portföyü Kaydet</button>
-              <div id="nw-msg" class="meta"></div>
-            </div>
+      document.getElementById("stage").innerHTML = `
+        <div class="card"><div class="card-body">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="prop-code">➕ YENİ PORTFÖY</span>
+            <button class="nav-btn" onclick="loadListings()">İptal</button>
           </div>
-        </div>`;
+          <div class="form-grid">
+            <div class="form-row">
+              <select id="nw-lt"><option value="satilik">Satılık</option><option value="kiralik">Kiralık</option></select>
+              <select id="nw-pt"><option value="Daire">Daire</option><option value="Villa">Villa</option><option value="Arsa">Arsa</option><option value="Tarla">Tarla</option><option value="İş Yeri">İş Yeri</option><option value="Müstakil Ev">Müstakil Ev</option></select>
+            </div>
+            <input id="nw-title" placeholder="İlan başlığı..." />
+            <div class="form-row">
+              <input id="nw-dist" value="Merkez" placeholder="İlçe" />
+              <input id="nw-nb" placeholder="Mahalle (ör. Alipaşa)" />
+            </div>
+            <div class="form-row">
+              <input id="nw-rooms" placeholder="Oda (ör. 3+1)" />
+              <input id="nw-sqm" type="number" placeholder="m²" />
+              <input id="nw-price" type="number" placeholder="Fiyat TL" />
+            </div>
+            <button class="act contacted" onclick="createListing()">✅ Portföyü Kaydet</button>
+            <div id="nw-msg" class="meta"></div>
+          </div>
+        </div></div>`;
     }
 
     async function createListing() {
@@ -508,18 +552,186 @@
         area_sqm: parseInt(document.getElementById("nw-sqm").value || "0", 10),
         price: parseInt(document.getElementById("nw-price").value || "0", 10),
       };
-      if (!payload.title) {
-        document.getElementById("nw-msg").textContent = "⚠️ Başlık zorunludur.";
-        return;
-      }
+      if (!payload.title) { document.getElementById("nw-msg").textContent = "⚠️ Başlık zorunludur."; return; }
       const resp = await fetch("/api/listings", {
-        method: "POST",
-        headers: apiHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(payload)
+        method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload)
       });
       const data = await resp.json();
       if (data.ok && data.item) openListingDetail(data.item.id);
       else document.getElementById("nw-msg").textContent = "❌ Kaydedilemedi.";
+    }
+
+    // -------------------- MÜŞTERİ TALEPLERİ --------------------
+    async function loadRequests() {
+      const st = document.getElementById("stage");
+      st.innerHTML = '<div class="empty">Talepler yükleniyor...</div>';
+      const resp = await fetch(`/api/requests?uid=${encodeURIComponent(uid)}`, { headers: apiHeaders() });
+      const data = await resp.json();
+      const items = data.items || [];
+      if (!items.length) { st.innerHTML = '<div class="empty">Açık müşteri talebi yok.</div>'; return; }
+      const html = items.map(r => `
+        <div class="prop-row" style="flex-direction:column;align-items:stretch;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="prop-code">#${r.id} • ${r.client_name}</span>
+            <span class="meta">${r.listing_type === 'kiralik' ? '🔑 Kiralık' : '🏷 Satılık'} • ${r.property_type || 'Daire'}</span>
+          </div>
+          <div class="meta">📍 ${r.neighborhood || r.district || '-'} • 🛏 ${r.rooms || 'Farketmez'} • 💰 Maks ${Number(r.max_price || 0).toLocaleString("tr-TR")} TL</div>
+          <div class="meta">📞 ${r.phone || '-'} • 🎯 Eşleşen Portföy: <b>${r.matched_count || 0}</b></div>
+          <div class="form-row" style="margin-top:4px;">
+            <button class="act contacted" onclick="viewReqMatches(${r.id})">🎯 Eşleşmeleri Gör</button>
+            <button class="act agency" onclick="closeRequest(${r.id})">✅ Kapat</button>
+          </div>
+        </div>`).join("");
+      st.innerHTML = `<div class="list-scroll">${html}</div>`;
+    }
+
+    async function viewReqMatches(reqId) {
+      const st = document.getElementById("stage");
+      st.innerHTML = '<div class="empty">Portföy + FSBO eşleşmeleri taranıyor...</div>';
+      const resp = await fetch(`/api/requests/${reqId}/matches?uid=${encodeURIComponent(uid)}`, { headers: apiHeaders() });
+      const data = await resp.json();
+      if (!data.ok) { loadRequests(); return; }
+      const props = (data.properties || []).map(p =>
+        `<div class="prop-row" style="cursor:pointer;" onclick="setHub('listings');openListingDetail(${p.id})"><div class="prop-info"><div class="prop-code">PORTFÖY ${p.code}</div><div class="title">${p.title}</div><div class="meta">💰 ${Number(p.price||0).toLocaleString('tr-TR')} TL • 📍 ${p.neighborhood || p.district}</div></div></div>`
+      ).join("") || '<div class="meta">Eşleşen aktif portföy yok.</div>';
+      const fsbos = (data.fsbo || []).map(f =>
+        `<div class="prop-row"><div class="prop-info"><div class="prop-code">FSBO ADAY #${f.id}</div><div class="title">${f.title}</div><div class="meta">💰 ${Number(f.price||0).toLocaleString('tr-TR')} TL • 📞 ${f.advertiser_phone || '-'} • 📍 ${f.location_text}</div></div></div>`
+      ).join("") || '<div class="meta">Eşleşen FSBO yok.</div>';
+      st.innerHTML = `<div class="list-scroll"><button class="nav-btn" onclick="loadRequests()">⬅️ Taleplere Dön</button><div class="prop-code">🏠 EŞLEŞEN PORTFÖYLER (+%15 Esnek)</div>${props}<div class="prop-code">📞 EŞLEŞEN FSBO İLANLARI</div>${fsbos}</div>`;
+    }
+
+    async function closeRequest(reqId) {
+      await fetch(`/api/requests/${reqId}/close`, {
+        method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0 })
+      });
+      loadRequests();
+    }
+
+    function openNewRequest() {
+      document.getElementById("stage").innerHTML = `
+        <div class="card"><div class="card-body">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="prop-code">➕ YENİ MÜŞTERİ TALEBİ</span>
+            <button class="nav-btn" onclick="loadRequests()">İptal</button>
+          </div>
+          <div class="form-grid">
+            <input id="rq-name" placeholder="Müşteri Ad Soyad..." />
+            <input id="rq-phone" placeholder="Telefon (05xx...)" />
+            <div class="form-row">
+              <select id="rq-lt"><option value="satilik">Satılık</option><option value="kiralik">Kiralık</option></select>
+              <select id="rq-pt"><option value="Daire">Daire</option><option value="Villa">Villa</option><option value="Arsa">Arsa</option><option value="Tarla">Tarla</option><option value="İş Yeri">İş Yeri</option><option value="Farketmez">Farketmez</option></select>
+            </div>
+            <div class="form-row">
+              <input id="rq-nb" placeholder="Mahalle (ör. Bölücek)" />
+              <input id="rq-rooms" placeholder="Oda (ör. 3+1)" />
+            </div>
+            <input id="rq-price" type="number" placeholder="Maksimum Bütçe TL (+%15 esneklik otomatik eklenir)" />
+            <button class="act contacted" onclick="createRequest()">✅ Talebi Kaydet</button>
+            <div id="rq-msg" class="meta"></div>
+          </div>
+        </div></div>`;
+    }
+
+    async function createRequest() {
+      const payload = {
+        telegram_user_id: parseInt(uid, 10) || 0,
+        client_name: document.getElementById("rq-name").value.trim(),
+        phone: document.getElementById("rq-phone").value.trim(),
+        listing_type: document.getElementById("rq-lt").value,
+        property_type: document.getElementById("rq-pt").value,
+        neighborhood: document.getElementById("rq-nb").value.trim(),
+        rooms: document.getElementById("rq-rooms").value.trim(),
+        max_price: parseInt(document.getElementById("rq-price").value || "0", 10),
+      };
+      if (!payload.client_name) { document.getElementById("rq-msg").textContent = "⚠️ Müşteri adı zorunludur."; return; }
+      const resp = await fetch("/api/requests", {
+        method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload)
+      });
+      const data = await resp.json();
+      if (data.ok) loadRequests();
+      else document.getElementById("rq-msg").textContent = "❌ Kaydedilemedi.";
+    }
+
+    // -------------------- SATICI BAŞVURULARI --------------------
+    async function loadSellers() {
+      const st = document.getElementById("stage");
+      st.innerHTML = '<div class="empty">Satıcı başvuruları yükleniyor...</div>';
+      const resp = await fetch(`/api/seller-leads?uid=${encodeURIComponent(uid)}`, { headers: apiHeaders() });
+      const data = await resp.json();
+      const items = data.items || [];
+      if (!items.length) { st.innerHTML = '<div class="empty">Bekleyen satıcı başvurusu yok.</div>'; return; }
+      const html = items.map(s => `
+        <div class="prop-row" style="flex-direction:column;align-items:stretch;">
+          <div style="display:flex;justify-content:space-between;"><span class="prop-code">#${s.id} • ${s.name}</span><span class="meta">${s.listing_type}</span></div>
+          <div class="meta">📍 ${s.district || '-'} • 📞 ${s.phone || '-'}</div>
+          <div class="meta">${s.details || ''}</div>
+          <div class="form-row" style="margin-top:4px;">
+            <button class="act contacted" onclick="sellerAct(${s.id}, 'convert')">➕ Portföye Çevir</button>
+            <button class="act agency" onclick="sellerAct(${s.id}, 'close')">✅ Kapat</button>
+          </div>
+        </div>`).join("");
+      st.innerHTML = `<div class="list-scroll">${html}</div>`;
+    }
+
+    async function sellerAct(leadId, action) {
+      const resp = await fetch(`/api/seller-leads/${leadId}/action`, {
+        method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0, action })
+      });
+      const data = await resp.json();
+      if (action === "convert" && data.ok && data.property) {
+        setHub("listings", document.querySelectorAll(".tabs .tab-btn")[1]);
+        openListingDetail(data.property.id);
+      } else {
+        loadSellers();
+      }
+    }
+
+    // -------------------- BÖLGE ÖNERİ (NEIGHBORHOOD GRAPH) --------------------
+    async function loadRecs() {
+      const src = document.getElementById("rec-source").value;
+      const st = document.getElementById("stage");
+      st.innerHTML = '<div class="empty">Mahalle grafiği hesaplanıyor...</div>';
+      const resp = await fetch(`/api/fsbo-recommendations?uid=${encodeURIComponent(uid)}&source=${encodeURIComponent(src)}`, { headers: apiHeaders() });
+      const data = await resp.json();
+      const recs = data.recommendations || [];
+      if (!recs.length) { st.innerHTML = '<div class="empty">Öneri bulunamadı.</div>'; return; }
+      const html = recs.map((r, i) => `
+        <div class="prop-row" style="justify-content:space-between;">
+          <div>
+            <div class="prop-code">#${i + 1} • ${r.target}</div>
+            <div class="meta">Yayılım: ${Math.round(r.spillover * 100)}% • Yoğunluk: ${Math.round(r.density_factor * 100)}% • Kamu Bonusu: +${Math.round(r.public_bonus * 100)}%</div>
+            <div class="meta">${(r.reasons || []).join(", ")}</div>
+          </div>
+          <div class="price" style="font-size:16px;">${Math.round(r.score * 100)}</div>
+        </div>`).join("");
+      st.innerHTML = `<div class="list-scroll">${html}</div>`;
+    }
+
+    // -------------------- OFİS ÖZETİ & YAYIN KUYRUĞU --------------------
+    async function loadOverview() {
+      const st = document.getElementById("stage");
+      st.innerHTML = '<div class="empty">Ofis özeti yükleniyor...</div>';
+      const resp = await fetch(`/api/office-overview?uid=${encodeURIComponent(uid)}`, { headers: apiHeaders() });
+      const data = await resp.json();
+      if (!data.ok) { st.innerHTML = '<div class="empty">Özet alınamadı.</div>'; return; }
+      const s = data.stats || {};
+      const p = data.publish || {};
+      const tasks = (data.photo_tasks || []).map(t => `<div class="meta">📸 ${t.property_code} — ${t.property_title}</div>`).join("") || '<div class="meta">Bekleyen fotoğraf görevi yok.</div>';
+      st.innerHTML = `<div class="list-scroll">
+        <div class="kpi-grid">
+          <div class="kpi"><div class="kpi-num">${s.active_properties || 0}</div><div class="meta">Aktif Portföy</div></div>
+          <div class="kpi"><div class="kpi-num">${s.active_requests || 0}</div><div class="meta">Açık Talep</div></div>
+          <div class="kpi"><div class="kpi-num">${s.fsbo_open || 0}</div><div class="meta">Açık FSBO</div></div>
+          <div class="kpi"><div class="kpi-num">${s.seller_leads || 0}</div><div class="meta">Satıcı Başvurusu</div></div>
+          <div class="kpi"><div class="kpi-num">${p.pending || 0} / ${p.sent_today || 0}</div><div class="meta">Kuyruk / Bugün Yayın</div></div>
+          <div class="kpi"><div class="kpi-num">${p.whatsapp_remaining ?? 50}/50</div><div class="meta">WA Kalan Kota</div></div>
+        </div>
+        <div class="prop-row" style="flex-direction:column;align-items:stretch;">
+          <div class="prop-code">📸 BEKLEYEN FOTOĞRAF GÖREVLERİ (${(data.photo_tasks || []).length})</div>
+          ${tasks}
+        </div>
+      </div>`;
     }
 
     document.getElementById("nb-select").addEventListener("change", loadCards);

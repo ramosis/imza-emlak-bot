@@ -4,12 +4,13 @@ import asyncio
 from datetime import datetime, timedelta
 import logging
 
+from telegram import MenuButtonWebApp, WebAppInfo
 from telegram.constants import ParseMode
 
 from config import DB_PATH, settings
 from customer_bot import build_customer_app
 from database import db
-from office_bot import build_office_app
+from office_bot import _get_mini_app_url, build_office_app
 from services.formatting import format_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS
 from services.ingest_server import start_ingest_server
@@ -136,6 +137,16 @@ async def main() -> None:
         await app.start()
         await app.updater.start_polling()
         logger.info("%s çalışıyor!", name)
+
+    if office_app:
+        try:
+            default_mini = _get_mini_app_url(settings.admin_ids[0] if settings.admin_ids else 0)
+            if default_mini:
+                await office_app.bot.set_chat_menu_button(
+                    menu_button=MenuButtonWebApp(text="📱 Mini App", web_app=WebAppInfo(url=default_mini))
+                )
+        except Exception as exc:
+            logger.debug("Menü butonu ayarlanamadı: %s", exc)
 
     reminder_task = asyncio.create_task(_fsbo_reminder_loop(office_app)) if office_app else None
     backup_task = asyncio.create_task(_daily_db_backup_loop(office_app)) if office_app else None

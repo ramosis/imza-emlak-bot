@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ReplyKeyboardMarkup, Update, WebAppInfo
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, KeyboardButton, MenuButtonWebApp, ReplyKeyboardMarkup, Update, WebAppInfo
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -309,40 +309,53 @@ def _get_mini_app_url(uid: int) -> str:
     return ""
 
 
-def _bottom_reply_kb() -> ReplyKeyboardMarkup:
-    return ReplyKeyboardMarkup(
+def _bottom_reply_kb(user_id: int = 0) -> ReplyKeyboardMarkup:
+    rows: List[List[Any]] = []
+    mini_url = _get_mini_app_url(user_id) if user_id else ""
+    if mini_url:
+        rows.append([KeyboardButton("🚀 Tek Ekran Ofis Paneli (Mini App)", web_app=WebAppInfo(url=mini_url))])
+    rows.extend(
         [
             ["➕ Portföy Ekle", "📋 Portföyler", "🏘 Mahalle FSBO"],
             ["🔍 İnceleme", "📸 Fotoğraf Görevleri", "🏠 Ana Menü"],
-        ],
+        ]
+    )
+    return ReplyKeyboardMarkup(
+        rows,
         resize_keyboard=True,
         is_persistent=True,
     )
 
 
 def _main_menu_keyboard(user_id: int = 0) -> InlineKeyboardMarkup:
-    rows = [
+    rows: List[List[InlineKeyboardButton]] = []
+    mini_url = _get_mini_app_url(user_id) if user_id else ""
+    if mini_url:
+        rows.append([InlineKeyboardButton("🚀 Tek Ekran Ofis Paneli (Mini App)", web_app=WebAppInfo(url=mini_url))])
+    rows.extend(
         [
-            InlineKeyboardButton("➕ Yeni Portföy Ekle", callback_data="menu:add_prop"),
-            InlineKeyboardButton("📋 Portföyler", callback_data="menu:list_props:aktif"),
-        ],
-        [
-            InlineKeyboardButton("🔍 Portföy Ara", callback_data="menu:search"),
-            InlineKeyboardButton("👤 Müşteri Talebi Ekle", callback_data="menu:add_req"),
-        ],
-        [
-            InlineKeyboardButton("🎯 Açık Talepler", callback_data="menu:list_reqs"),
-            InlineKeyboardButton("📞 FSBO & Takip CRM", callback_data="menu:fsbo"),
-        ],
-        [
-            InlineKeyboardButton("🔍 İncelenecek İlanlar", callback_data="menu:review"),
-            InlineKeyboardButton("🤝 Satıcı Başvuruları", callback_data="menu:seller_leads"),
-        ],
-        [
-            InlineKeyboardButton("📸 Fotoğraf Görevleri", callback_data="menu:photo_tasks"),
-            InlineKeyboardButton("📊 Ofis Özeti", callback_data="menu:stats"),
-        ],
-    ]
+            [
+                InlineKeyboardButton("➕ Yeni Portföy Ekle", callback_data="menu:add_prop"),
+                InlineKeyboardButton("📋 Portföyler", callback_data="menu:list_props:aktif"),
+            ],
+            [
+                InlineKeyboardButton("🔍 Portföy Ara", callback_data="menu:search"),
+                InlineKeyboardButton("👤 Müşteri Talebi Ekle", callback_data="menu:add_req"),
+            ],
+            [
+                InlineKeyboardButton("🎯 Açık Talepler", callback_data="menu:list_reqs"),
+                InlineKeyboardButton("📞 FSBO & Takip CRM", callback_data="menu:fsbo"),
+            ],
+            [
+                InlineKeyboardButton("🔍 İncelenecek İlanlar", callback_data="menu:review"),
+                InlineKeyboardButton("🤝 Satıcı Başvuruları", callback_data="menu:seller_leads"),
+            ],
+            [
+                InlineKeyboardButton("📸 Fotoğraf Görevleri", callback_data="menu:photo_tasks"),
+                InlineKeyboardButton("📊 Ofis Özeti", callback_data="menu:stats"),
+            ],
+        ]
+    )
     if user_id and db.is_admin(user_id):
         rows.append(
             [
@@ -615,16 +628,25 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await update.callback_query.edit_message_text(msg, reply_markup=kb, parse_mode=ParseMode.HTML)
         return
 
+    mini_url = _get_mini_app_url(user.id)
+    if mini_url and update.effective_chat:
+        try:
+            await context.bot.set_chat_menu_button(
+                chat_id=update.effective_chat.id,
+                menu_button=MenuButtonWebApp(text="📱 Mini App", web_app=WebAppInfo(url=mini_url)),
+            )
+        except Exception:
+            pass
+
     text = (
         f"🏢 <b>{settings.office_name} — Ofis Danışman Paneli</b>\n\n"
-        "• Anketli portföy ekleme ve <b>oda bazlı fotoğraf çekimi/eleme</b>,\n"
-        "• Story/Post görseli ve <b>seçmeli-sıralamalı Reels Stüdyosu</b>,\n"
-        "• Müşteri talebi, <b>FSBO / Eski Müşteri CRM</b> ve otomatik hatırlatmalar."
+        "• Tüm ofis işlemlerinizi (FSBO, Portföyler, Talepler, Satıcılar, Bölge Öneri, Özet) tek ekranda yönetmek için <b>🚀 Tek Ekran Ofis Paneli (Mini App)</b> veya sol alttaki <b>📱 Mini App</b> butonunu kullanabilirsiniz.\n"
+        "• Fotoğraf/Reels stüdyosu ve sohbet içi işlemler için aşağıdaki butonlar da aktiftir."
     )
     if update.message:
         await update.message.reply_text(
-            "📌 Alt menü sabitlendi.",
-            reply_markup=_bottom_reply_kb(),
+            "📌 Alt menü ve Mini App kısayolu sabitlendi.",
+            reply_markup=_bottom_reply_kb(user.id),
         )
         await update.message.reply_text(
             text, reply_markup=_main_menu_keyboard(user.id), parse_mode=ParseMode.HTML
