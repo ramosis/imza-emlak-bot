@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ReplyKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -288,6 +288,17 @@ async def _clear_chat_history(
                     await bot.delete_message(chat_id=chat_id, message_id=mid)
                 except Exception:
                     pass
+
+
+def _bottom_reply_kb() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        [
+            ["➕ Portföy Ekle", "📋 Portföyler", "🏘 Mahalle FSBO"],
+            ["🔍 İnceleme", "📸 Fotoğraf Görevleri", "🏠 Ana Menü"],
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+    )
 
 
 def _main_menu_keyboard(user_id: int = 0) -> InlineKeyboardMarkup:
@@ -589,6 +600,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• Müşteri talebi, <b>FSBO / Eski Müşteri CRM</b> ve otomatik hatırlatmalar."
     )
     if update.message:
+        await update.message.reply_text(
+            "📌 Alt menü sabitlendi.",
+            reply_markup=_bottom_reply_kb(),
+        )
         await update.message.reply_text(
             text, reply_markup=_main_menu_keyboard(user.id), parse_mode=ParseMode.HTML
         )
@@ -2409,11 +2424,14 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
         if action == "agency":
             db.upsert_review_listing({**it, "seller_type": "Emlak Ofisi / Firma"})
-            db.update_review_listing_status(rev_id, "uygun_degil", assigned_to=uid)
-            await _edit_channel_post(f"🏢 <b>Emlak Ofisi Olarak İşaretlendi</b> ({agent_name})")
+            db.update_review_listing_status(rev_id, "emlak_ofisi", assigned_to=uid)
+            await _edit_channel_post(f"🏢 <b>Emlak Ofisi Arşivine Alındı</b> ({agent_name} — FSBO'ya gitmez)")
             return
 
         if action == "fsbo":
+            if db.is_agency_item(it):
+                await _edit_channel_post(f"🏢 <b>Emlak Ofisi Arşivinde</b> — FSBO aramasına yönlendirilmez.")
+                return
             day_kb = InlineKeyboardMarkup(
                 [
                     [
@@ -2525,11 +2543,15 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             InlineKeyboardButton("🆕 Yeni", callback_data="rev:list:yeni"),
             InlineKeyboardButton("👀 İnceleniyor", callback_data="rev:list:inceleniyor"),
             InlineKeyboardButton("📞 Arandı", callback_data="rev:list:arandi"),
+        ]
+        filter_row2 = [
+            InlineKeyboardButton("🏢 Ofis Arşivi", callback_data="rev:list:emlak_ofisi"),
             InlineKeyboardButton("📋 Tümü", callback_data="rev:list:all"),
         ]
         buttons = [
             [InlineKeyboardButton("🏘 Mahalle Mahalle Tek Tek İncele (Fotoğraflı)", callback_data="rev:nb_list")],
             filter_row,
+            filter_row2,
         ]
         rev_icons = {"yeni": "🆕", "inceleniyor": "👀", "arandi": "📞", "fsbo_aktarildi": "⏰", "portfoy_oldu": "✅"}
         for it in items:
@@ -2640,6 +2662,15 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         it = db.get_review_listing(rev_id)
         if not it:
             return
+        if db.is_agency_item(it):
+            await _safe_edit_or_send(
+                query,
+                f"🏢 <b>{it['title']}</b>\n\nBu ilan <b>Emlak Ofisi</b> olarak işaretli olduğu için FSBO aramasına yönlendirilmez; ofis arşivinde saklanır.",
+                context=context,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ İlan Kartına Dön", callback_data=f"rev:view:{rev_id}")]]),
+                parse_mode=ParseMode.HTML,
+            )
+            return
         kb = InlineKeyboardMarkup(
             [
                 [
@@ -2706,6 +2737,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     if data == "rev:nb_list":
         raw_items = db.list_review_listings(status=None, limit=200)
+        raw_items = [it for it in raw_items if not db.is_agency_item(it)]
         allowed, _ = db.filter_items_for_agent(
             query.from_user.id,
             raw_items,
@@ -2847,7 +2879,11 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     if data == "fsbo:nb_list":
         raw_leads = db.list_fsbo_leads(only_due=False, limit=200)
-        open_leads = [l for l in raw_leads if l.get("status") not in ("portfoye_donustu", "olumsuz")]
+        open_leads = [
+            l for l in raw_leads
+            if l.get("status") not in ("portfoye_donustu", "olumsuz")
+            and "emlak ofisi" not in (l.get("notes") or "").lower()
+        ]
         allowed, reg_info = db.filter_items_for_agent(
             query.from_user.id,
             open_leads,
@@ -4422,6 +4458,74 @@ async def handle_quick_url(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if not _is_authorized(uid):
         return
     txt = update.message.text.strip()
+    if txt == "🏠 Ana Menü":
+        await cmd_start(update, context)
+        return
+    if txt == "➕ Portföy Ekle":
+        await add_prop_start(update, context)
+        return
+    if txt == "📋 Portföyler":
+        props = db.list_properties(status="aktif", limit=15)
+        btns = [
+            [
+                InlineKeyboardButton(
+                    f"{p['code']} | {p['district']} {p['rooms'] or p['property_type']} | {format_price(p['price'])}",
+                    callback_data=f"prop:view:{p['id']}",
+                )
+            ]
+            for p in props
+        ]
+        btns.append([InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")])
+        await update.message.reply_text(
+            f"📋 <b>🟢 Aktif Portföyler ({len(props)})</b>",
+            reply_markup=InlineKeyboardMarkup(btns),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    if txt == "🏘 Mahalle FSBO":
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🏘 Mahalle Mahalle Tek Tek Ara (Fotoğraflı)", callback_data="fsbo:nb_list")],
+                [InlineKeyboardButton("⏰ Bugün Aranacaklar", callback_data="fsbo:due")],
+                [InlineKeyboardButton("📋 Tüm FSBO Kayıtları", callback_data="fsbo:all")],
+            ]
+        )
+        if settings.ingest_api_key:
+            swipe_url = f"http://34.74.169.214:{settings.ingest_port}/app?key={settings.ingest_api_key}&uid={uid}"
+            await update.message.reply_text(
+                f"📞 <b>FSBO Arama & Tinder Kart Modu</b>\n\n"
+                f"📱 Tarayıcıda kaydırmalı Tinder kartları: {swipe_url}",
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await update.message.reply_text("📞 <b>FSBO Arama</b>", reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    if txt == "🔍 İnceleme":
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🏘 Mahalle Mahalle İncele (Fotoğraflı)", callback_data="rev:nb_list")],
+                [InlineKeyboardButton("🆕 Yeni İlanlar", callback_data="rev:list:yeni")],
+                [InlineKeyboardButton("🏢 Emlak Ofisi Arşivi", callback_data="rev:list:emlak_ofisi")],
+            ]
+        )
+        await update.message.reply_text("🔍 <b>İncelenecek İlanlar</b>", reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    if txt == "📸 Fotoğraf Görevleri":
+        tasks = db.list_photo_tasks(uid)
+        if not tasks:
+            await update.message.reply_text("✅ Bekleyen fotoğraf ekleme görevi yok!", reply_markup=_main_menu_keyboard(uid))
+            return
+        rows = [
+            [InlineKeyboardButton(f"📸 {t['property_code']} — {t['property_title'][:28]}", callback_data=f"prop:view:{t['property_id']}")]
+            for t in tasks[:20]
+        ]
+        await update.message.reply_text(
+            f"📸 <b>Fotoğraf Bekleyen Portföyler ({len(tasks)})</b>",
+            reply_markup=InlineKeyboardMarkup(rows),
+            parse_mode=ParseMode.HTML,
+        )
+        return
     low = txt.lower()
     if not ("sahibinden.com" in low or "hepsiemlak.com" in low):
         return
@@ -4471,6 +4575,7 @@ def build_office_app() -> Application:
         entry_points=[
             CallbackQueryHandler(add_prop_start, pattern="^menu:add_prop$"),
             CallbackQueryHandler(convert_lead_to_prop_start, pattern="^convert:(slead|fsbo|rev):"),
+            MessageHandler(filters.Regex("^➕ Portföy Ekle$"), add_prop_start),
             CommandHandler("ekle", add_prop_start),
         ],
         states={

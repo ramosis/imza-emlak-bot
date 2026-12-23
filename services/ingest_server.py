@@ -12,7 +12,7 @@ from urllib.parse import urlparse, urlunparse
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from telegram.constants import ParseMode
 
-from config import settings
+from config import BASE_DIR, settings
 from database import db
 from services.formatting import format_price
 
@@ -207,13 +207,87 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
             self._send_json(200, {"ok": True})
 
         def do_GET(self) -> None:
-            if self.path.rstrip("/") == "/health":
+            path_only = self.path.split("?")[0].rstrip("/")
+            if path_only == "/health":
                 self._send_json(200, {"ok": True, "service": "imza-ingest"})
+            elif path_only == "/app":
+                app_file = BASE_DIR / "webapp" / "index.html"
+                if not app_file.exists():
+                    self._send_json(404, {"ok": False, "error": "webapp_missing"})
+                    return
+                body = app_file.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif path_only == "/api/swipe-cards":
+                api_key = self.headers.get("X-Api-Key", "").strip()
+                if api_key != settings.ingest_api_key:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                from urllib.parse import parse_qs, urlparse as _up
+                qs = parse_qs(_up(self.path).query)
+                uid = int((qs.get("uid") or ["0"])[0] or 0)
+                nb_filter = ((qs.get("nb") or [""])[0] or "").strip()
+                raw_items = db.list_review_listings(status="yeni", limit=150)
+                non_agency = [x for x in raw_items if not db.is_agency_item(x)]
+                allowed, _ = db.filter_items_for_agent(uid, non_agency, "location_text", {"yeni", "inceleniyor"})
+                nbs = sorted({(x.get("location_text") or "").split("/")[-1].strip() for x in allowed if x.get("location_text")})
+                if nb_filter:
+                    allowed = [x for x in allowed if nb_filter.lower() in (x.get("location_text") or "").lower()]
+                self._send_json(200, {"ok": True, "items": allowed[:40], "neighborhoods": nbs})
             else:
                 self._send_json(404, {"ok": False, "error": "not_found"})
 
         def do_POST(self) -> None:
-            if self.path.rstrip("/") != "/api/review-listings":
+            path_only = self.path.rstrip("/")
+            if path_only == "/api/swipe-action":
+                api_key = self.headers.get("X-Api-Key", "").strip()
+                if api_key != settings.ingest_api_key:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    data = json.loads(self.rfile.read(min(length, 50_000)).decode("utf-8"))
+                    rev_id = int(data["id"])
+                    action = data["action"]
+                    uid = int(data.get("telegram_user_id") or 0)
+                except Exception:
+                    self._send_json(400, {"ok": False, "error": "bad_request"})
+                    return
+                it = db.get_review_listing(rev_id)
+                if not it:
+                    self._send_json(404, {"ok": False, "error": "not_found"})
+                    return
+                if action == "skip":
+                    db.update_review_listing_status(rev_id, "uygun_degil", assigned_to=uid)
+                elif action == "agency":
+                    db.upsert_review_listing({**it, "seller_type": "Emlak Ofisi / Firma"})
+                    db.update_review_listing_status(rev_id, "emlak_ofisi", assigned_to=uid)
+                elif action == "fsbo" and not db.is_agency_item(it):
+                    from services.fsbo_scripts import reminder_iso_from_days
+                    db.add_fsbo_lead(
+                        {
+                            "created_by": uid,
+                            "assigned_to": uid,
+                            "owner_name": it.get("advertiser_name") or it["title"][:45],
+                            "phone": it.get("advertiser_phone") or "",
+                            "district": it.get("location_text") or "Kütahya / Merkez",
+                            "property_type": "Daire",
+                            "price": int(it.get("price") or 0),
+                            "listing_url": it["url"],
+                            "photo_url": it.get("photo_url") or "",
+                            "next_call_at": reminder_iso_from_days(15),
+                            "status": "yeni",
+                            "notes": f"Swipe #{rev_id}",
+                        }
+                    )
+                    db.update_review_listing_status(rev_id, "fsbo_aktarildi", assigned_to=uid)
+                self._send_json(200, {"ok": True})
+                return
+
+            if path_only != "/api/review-listings":
                 self._send_json(404, {"ok": False, "error": "not_found"})
                 return
 

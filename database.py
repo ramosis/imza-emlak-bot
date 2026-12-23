@@ -1078,6 +1078,14 @@ class Database:
 
     # -------------------- İNCELENECEK İLANLAR (TARAYICI EKLENTİSİ) --------------------
 
+    @staticmethod
+    def is_agency_item(item: Dict[str, Any]) -> bool:
+        st = (item.get("status") or "").lower()
+        if st == "emlak_ofisi":
+            return True
+        stype = (item.get("seller_type") or "").lower()
+        return any(k in stype for k in ("emlak", "ofis", "firma", "mağaza", "magaza"))
+
     def upsert_review_listing(self, data: Dict[str, Any]) -> tuple[Dict[str, Any], bool]:
         import json as _json
         now = datetime.now().isoformat(timespec="seconds")
@@ -1132,9 +1140,9 @@ class Database:
                         f"UPDATE review_listings SET {set_sql} WHERE id = ?",
                         [*updates.values(), ex["id"]],
                     )
-                    updated_row = conn.execute("SELECT * FROM review_listings WHERE id = ?", (ex["id"],)).fetchone()
-                    return dict(updated_row), False
-                return ex, False
+                    row = conn.execute("SELECT * FROM review_listings WHERE id = ?", (ex["id"],)).fetchone()
+                    return dict(row), False
+            initial_status = "emlak_ofisi" if self.is_agency_item(data) else "yeni"
             cur = conn.execute(
                 """
                 INSERT INTO review_listings (
@@ -1142,7 +1150,7 @@ class Database:
                     listing_date, specs_text, photo_url, photo_urls_json,
                     advertiser_name, advertiser_phone, seller_type,
                     status, assigned_to, added_by, notes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'yeni', 0, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 """,
                 (
                     url,
@@ -1158,6 +1166,7 @@ class Database:
                     data.get("advertiser_name", ""),
                     data.get("advertiser_phone", ""),
                     data.get("seller_type", ""),
+                    initial_status,
                     int(data.get("added_by", 0) or 0),
                     data.get("notes", ""),
                     now,
@@ -1193,7 +1202,7 @@ class Database:
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM review_listings WHERE status != 'uygun_degil' ORDER BY id DESC LIMIT ?",
+                    "SELECT * FROM review_listings WHERE status NOT IN ('uygun_degil', 'emlak_ofisi') ORDER BY id DESC LIMIT ?",
                     (limit,),
                 ).fetchall()
             return [dict(r) for r in rows]
