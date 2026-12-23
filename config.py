@@ -79,6 +79,15 @@ class Settings:
     default_lang: str = os.getenv("DEFAULT_LANG", "tr").strip().lower()
     ingest_api_key: str = os.getenv("INGEST_API_KEY", "").strip()
     ingest_port: int = _parse_int(os.getenv("INGEST_PORT", "8787"), 8787)
+    media_public_base_url: str = os.getenv("MEDIA_PUBLIC_BASE_URL", "").strip()
+    ig_user_id: str = os.getenv("IG_USER_ID", "").strip()
+    ig_access_token: str = os.getenv("IG_ACCESS_TOKEN", "").strip()
+    fb_page_id: str = os.getenv("FB_PAGE_ID", "").strip()
+    fb_page_token: str = os.getenv("FB_PAGE_TOKEN", "").strip()
+    tiktok_access_token: str = os.getenv("TIKTOK_ACCESS_TOKEN", "").strip()
+    waha_url: str = os.getenv("WAHA_URL", "").strip()
+    waha_api_key: str = os.getenv("WAHA_API_KEY", "").strip()
+    whatsapp_channel_id: str = os.getenv("WHATSAPP_CHANNEL_ID", "").strip()
 
 
 settings = Settings()

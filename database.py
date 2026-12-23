@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json as _json
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -8,6 +9,17 @@ from pathlib import Path
 from typing import Any, Dict, Generator, List, Optional
 
 from config import DB_PATH, settings
+from services.normalizer import (
+    BUDGET_FLEXIBILITY,
+    budget_ok,
+    normalize_listing_type,
+    normalize_neighborhood,
+    normalize_property_type,
+    normalize_rooms,
+    parse_location_text,
+    rooms_match,
+    tr_norm,
+)
 
 
 class Database:
@@ -180,6 +192,17 @@ class Database:
                     created_at TEXT NOT NULL,
                     FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE CASCADE
                 );
+
+                CREATE TABLE IF NOT EXISTS publish_queue (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    property_id INTEGER NOT NULL,
+                    platform TEXT NOT NULL,            -- instagram | facebook | tiktok | whatsapp
+                    status TEXT DEFAULT 'pending',     -- pending | sent | failed
+                    external_post_id TEXT DEFAULT '',
+                    error_msg TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    sent_at TEXT DEFAULT ''
+                );
                 """
             )
             existing_cols = {
@@ -249,6 +272,24 @@ class Database:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN photo_url TEXT DEFAULT ''")
             if "assigned_to" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN assigned_to INTEGER DEFAULT 0")
+            if "neighborhood_std" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN neighborhood_std TEXT DEFAULT ''")
+            if "external_id" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN external_id TEXT DEFAULT ''")
+            if "photo_urls_json" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN photo_urls_json TEXT DEFAULT '[]'")
+            if "specs_text" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN specs_text TEXT DEFAULT ''")
+            if "advertiser_name" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN advertiser_name TEXT DEFAULT ''")
+            if "seller_type" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN seller_type TEXT DEFAULT ''")
+            try:
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_fsbo_external_id ON fsbo_leads(external_id)"
+                )
+            except Exception:
+                pass
 
             if "photo_url" not in rev_cols:
                 conn.execute("ALTER TABLE review_listings ADD COLUMN photo_url TEXT DEFAULT ''")
@@ -277,6 +318,9 @@ class Database:
 
     def add_property(self, data: Dict[str, Any]) -> Dict[str, Any]:
         now = datetime.now().isoformat(timespec="seconds")
+        norm_nb = normalize_neighborhood(data.get("neighborhood", ""))
+        norm_lt = normalize_listing_type(data.get("listing_type", "")) or data["listing_type"]
+        norm_rooms = normalize_rooms(data.get("rooms", ""))
         with self.connect() as conn:
             code = self._next_property_code(conn)
             cur = conn.execute(
@@ -290,13 +334,13 @@ class Database:
                 """,
                 (
                     code,
-                    data["listing_type"],
+                    norm_lt,
                     data.get("property_type", "Daire"),
                     data.get("city", ""),
                     data.get("district", ""),
-                    data.get("neighborhood", ""),
+                    norm_nb,
                     data["title"],
-                    data.get("rooms", ""),
+                    norm_rooms,
                     int(data.get("area_sqm", 0) or 0),
                     data.get("floor", ""),
                     int(data.get("price", 0) or 0),
@@ -461,10 +505,20 @@ class Database:
 
     def update_property_field(self, property_id: int, field: str, value: Any) -> None:
         allowed = {
+            "listing_type",
+            "property_type",
+            "city",
+            "district",
+            "neighborhood",
+            "rooms",
+            "area_sqm",
+            "floor",
             "price",
             "title",
             "description",
             "features",
+            "owner_name",
+            "owner_phone",
             "owner_notes",
             "status",
             "eids_code",
@@ -474,8 +528,17 @@ class Database:
         }
         if field not in allowed:
             raise ValueError(f"İzin verilmeyen alan: {field}")
+        if field == "neighborhood":
+            value = normalize_neighborhood(str(value or ""))
+        elif field == "rooms":
+            value = normalize_rooms(str(value or ""))
         with self.connect() as conn:
             conn.execute(f"UPDATE properties SET {field} = ? WHERE id = ?", (value, property_id))
+
+    def update_property_fields(self, property_id: int, patch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        for k, v in patch.items():
+            self.update_property_field(property_id, k, v)
+        return self.get_property(property_id)
 
     def update_property_location(self, property_id: int, lat: float, lng: float) -> None:
         with self.connect() as conn:
@@ -503,6 +566,11 @@ class Database:
                 (property_id,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def get_media_by_id(self, media_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM property_media WHERE id = ?", (int(media_id),)).fetchone()
+            return dict(row) if row else None
 
     def delete_property(self, property_id: int) -> Optional[Dict[str, Any]]:
         with self.connect() as conn:
@@ -678,39 +746,38 @@ class Database:
             conn.execute("UPDATE client_requests SET active = 0 WHERE id = ?", (req_id,))
 
     def _matches(self, prop: Dict[str, Any], req: Dict[str, Any]) -> bool:
-        if self._tr_norm(str(prop.get("listing_type") or "")) != self._tr_norm(str(req.get("listing_type") or "")):
+        if tr_norm(str(prop.get("listing_type") or "")) != tr_norm(str(req.get("listing_type") or "")):
             return False
 
-        req_ptype = (req.get("property_type") or "").lower().strip()
+        req_ptype = tr_norm(req.get("property_type") or "")
         if req_ptype and req_ptype != "farketmez":
-            if req_ptype != (prop.get("property_type") or "").lower().strip():
+            if req_ptype != tr_norm(prop.get("property_type") or ""):
                 return False
 
-        req_city = (req.get("city") or "").lower().strip()
+        req_city = tr_norm(req.get("city") or "")
         if req_city and req_city != "farketmez":
-            if req_city not in (prop.get("city") or "").lower():
+            if req_city not in tr_norm(prop.get("city") or ""):
                 return False
 
-        req_district = (req.get("district") or "").lower().strip()
+        req_district = tr_norm(req.get("district") or "")
         if req_district and req_district != "farketmez":
-            prop_dist = (prop.get("district") or "").lower()
-            prop_nb = (prop.get("neighborhood") or "").lower()
+            prop_dist = tr_norm(prop.get("district") or "")
+            prop_nb = tr_norm(normalize_neighborhood(prop.get("neighborhood") or ""))
             if req_district not in prop_dist and req_district not in prop_nb:
                 return False
 
-        req_nb = (req.get("neighborhood") or "").lower().strip()
+        req_nb = tr_norm(normalize_neighborhood(req.get("neighborhood") or ""))
         if req_nb and req_nb != "farketmez":
-            if req_nb not in (prop.get("neighborhood") or "").lower():
+            prop_nb = tr_norm(normalize_neighborhood(prop.get("neighborhood") or ""))
+            if req_nb not in prop_nb:
                 return False
 
-        req_rooms = (req.get("rooms") or "").lower().replace(" ", "").strip()
-        if req_rooms and req_rooms != "farketmez":
-            if req_rooms not in (prop.get("rooms") or "").lower().replace(" ", ""):
-                return False
+        if not rooms_match(prop.get("rooms") or "", req.get("rooms") or ""):
+            return False
 
         req_max_price = int(req.get("max_price") or 0)
         prop_price = int(prop.get("price") or 0)
-        if req_max_price > 0 and prop_price > int(req_max_price * 1.15):
+        if not budget_ok(prop_price, req_max_price, BUDGET_FLEXIBILITY):
             return False
 
         return True
@@ -967,13 +1034,38 @@ class Database:
 
     def add_fsbo_lead(self, data: Dict[str, Any]) -> Dict[str, Any]:
         now = datetime.now().isoformat(timespec="seconds")
+        loc_parsed = parse_location_text(str(data.get("district") or ""))
+        nb_std = normalize_neighborhood(data.get("neighborhood_std") or loc_parsed.get("neighborhood") or "")
+        raw_ptype = str(data.get("property_type") or "").strip()
+        inferred_ptype = (
+            raw_ptype
+            if raw_ptype and raw_ptype != "Daire"
+            else normalize_property_type(
+                f"{raw_ptype} {data.get('owner_name', '')} {data.get('listing_url', '')} {data.get('specs_text', '')} {data.get('notes', '')}"
+            )
+        )
+        raw_urls = data.get("photo_urls_json") or data.get("photo_urls") or []
+        if isinstance(raw_urls, str):
+            try:
+                raw_urls = _json.loads(raw_urls)
+            except Exception:
+                raw_urls = []
+        clean_urls = [str(u).strip() for u in raw_urls if str(u).strip().startswith("http")][:10]
+        cover = str(data.get("photo_url") or "").strip()
+        if not clean_urls and cover.startswith("http"):
+            clean_urls = [cover]
+        if not cover and clean_urls:
+            cover = clean_urls[0]
+
         with self.connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO fsbo_leads (
-                    created_by, assigned_to, owner_name, phone, district, property_type,
-                    price, listing_url, photo_url, next_call_at, status, notes, reminded, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                    created_by, assigned_to, owner_name, phone, district, neighborhood_std,
+                    property_type, price, listing_url, photo_url, photo_urls_json,
+                    external_id, specs_text, advertiser_name, seller_type,
+                    next_call_at, status, notes, reminded, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     int(data.get("created_by", 0) or 0),
@@ -981,10 +1073,16 @@ class Database:
                     data["owner_name"],
                     data.get("phone", ""),
                     data.get("district", ""),
-                    data.get("property_type", "Daire"),
+                    nb_std,
+                    inferred_ptype,
                     int(data.get("price", 0) or 0),
                     data.get("listing_url", ""),
-                    data.get("photo_url", ""),
+                    cover,
+                    _json.dumps(clean_urls, ensure_ascii=False),
+                    str(data.get("external_id") or "").strip(),
+                    str(data.get("specs_text") or "").strip(),
+                    str(data.get("advertiser_name") or "").strip(),
+                    str(data.get("seller_type") or "").strip(),
                     data.get("next_call_at", ""),
                     data.get("status", "yeni"),
                     data.get("notes", ""),
@@ -1067,33 +1165,38 @@ class Database:
                     (status, next_call_at, fsbo_id),
                 )
 
-    def match_fsbo_with_requests(self, item: Dict[str, Any], flex_ratio: float = 0.15) -> List[Dict[str, Any]]:
+    def match_fsbo_with_requests(self, item: Dict[str, Any], flex_ratio: float = BUDGET_FLEXIBILITY) -> List[Dict[str, Any]]:
         """FSBO ilanını açık müşteri talepleriyle (+%15 fiyat esnekliği ile) karşılaştırır."""
-        text_all = self._tr_norm(f"{item.get('title', '')} {item.get('url', '')} {item.get('specs_text', '')}")
+        blob = f"{item.get('title', '')} {item.get('url', '')} {item.get('listing_url', '')} {item.get('specs_text', '')}"
         item_price = int(item.get("price") or 0)
-        item_type = ""
-        if "kiralik" in text_all:
-            item_type = "kiralik"
-        elif "satilik" in text_all:
-            item_type = "satilik"
-        elif item_price > 0:
-            item_type = "kiralik" if item_price < 150000 else "satilik"
-        item_loc = self._tr_norm(str(item.get("location_text") or item.get("district") or ""))
+        item_type = normalize_listing_type(blob, item_price)
+        loc_text = str(item.get("location_text") or item.get("district") or "")
+        item_loc = tr_norm(loc_text)
+        item_nb = tr_norm(normalize_neighborhood(item.get("neighborhood_std") or parse_location_text(loc_text).get("neighborhood") or ""))
+        item_ptype = tr_norm(normalize_property_type(blob))
+        item_rooms = item.get("specs_text") or item.get("title") or ""
 
         matches: List[Dict[str, Any]] = []
         for req in self.list_client_requests(limit=80):
-            req_type = self._tr_norm(str(req.get("listing_type") or ""))
+            req_type = tr_norm(str(req.get("listing_type") or ""))
             if item_type and req_type and item_type != req_type:
                 continue
+            req_ptype = tr_norm(str(req.get("property_type") or ""))
+            if req_ptype and req_ptype != "farketmez" and item_ptype and req_ptype != item_ptype:
+                continue
             req_max = int(req.get("max_price") or 0)
-            if req_max > 0 and item_price > 0:
-                if item_price > int(req_max * (1.0 + flex_ratio)):
-                    continue
-            req_dist = self._tr_norm(str(req.get("district") or ""))
+            if not budget_ok(item_price, req_max, flex_ratio):
+                continue
+            req_nb = tr_norm(normalize_neighborhood(str(req.get("neighborhood") or "")))
+            if req_nb and req_nb != "farketmez" and item_nb and req_nb not in item_nb and req_nb not in item_loc:
+                continue
+            req_dist = tr_norm(str(req.get("district") or ""))
             if req_dist and item_loc:
                 tokens = [t.strip() for t in re.split(r"[/,\s]+", req_dist) if len(t.strip()) >= 3]
-                if tokens and not any(t in item_loc for t in tokens):
+                if tokens and not any(t in item_loc or (item_nb and t in item_nb) for t in tokens):
                     continue
+            if req.get("rooms") and not rooms_match(item_rooms, req.get("rooms") or ""):
+                continue
             matches.append(
                 {
                     "id": req["id"],
@@ -1104,6 +1207,66 @@ class Database:
                 }
             )
         return matches
+
+    # -------------------- YAYIN KUYRUĞU (SOSYAL MEDYA & WHATSAPP) --------------------
+
+    def enqueue_publish(self, property_id: int, platforms: List[str]) -> List[Dict[str, Any]]:
+        now = datetime.now().isoformat(timespec="seconds")
+        created: List[Dict[str, Any]] = []
+        with self.connect() as conn:
+            for plat in platforms:
+                plat_clean = tr_norm(plat)
+                if plat_clean not in ("instagram", "facebook", "tiktok", "whatsapp"):
+                    continue
+                cur = conn.execute(
+                    """
+                    INSERT INTO publish_queue (property_id, platform, status, created_at)
+                    VALUES (?, ?, 'pending', ?)
+                    """,
+                    (int(property_id), plat_clean, now),
+                )
+                row = conn.execute("SELECT * FROM publish_queue WHERE id = ?", (cur.lastrowid,)).fetchone()
+                created.append(dict(row))
+        return created
+
+    def list_pending_publishes(self, limit: int = 10) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM publish_queue WHERE status = 'pending' ORDER BY id ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def mark_publish_result(
+        self, queue_id: int, status: str, external_post_id: str = "", error_msg: str = ""
+    ) -> None:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE publish_queue
+                SET status = ?, external_post_id = ?, error_msg = ?, sent_at = ?
+                WHERE id = ?
+                """,
+                (status, external_post_id[:200], error_msg[:500], now if status == "sent" else "", int(queue_id)),
+            )
+
+    def count_whatsapp_sent_today(self) -> int:
+        today_prefix = datetime.now().strftime("%Y-%m-%d") + "%"
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM publish_queue WHERE platform = 'whatsapp' AND status = 'sent' AND sent_at LIKE ?",
+                (today_prefix,),
+            ).fetchone()
+            return int(row[0] if row else 0)
+
+    def list_property_publish_history(self, property_id: int) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM publish_queue WHERE property_id = ? ORDER BY id DESC LIMIT 20",
+                (int(property_id),),
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     def release_neglected_fsbo_leads(self, overdue_cutoff_iso: str) -> List[Dict[str, Any]]:
         """48 saatten fazla gecikmiş, işlem yapılmamış atanmış FSBO görevlerini ortak havuza düşürür."""

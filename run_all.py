@@ -13,6 +13,7 @@ from office_bot import build_office_app
 from services.formatting import format_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS
 from services.ingest_server import start_ingest_server
+from services.publish_worker import publish_worker_loop
 
 logging.basicConfig(
     format="%(asctime)s [RUNNER] %(levelname)s: %(message)s",
@@ -138,6 +139,7 @@ async def main() -> None:
 
     reminder_task = asyncio.create_task(_fsbo_reminder_loop(office_app)) if office_app else None
     backup_task = asyncio.create_task(_daily_db_backup_loop(office_app)) if office_app else None
+    publish_task = asyncio.create_task(publish_worker_loop()) if office_app else None
     ingest_srv = start_ingest_server(office_app, asyncio.get_running_loop()) if office_app else None
 
     try:
@@ -149,6 +151,8 @@ async def main() -> None:
             reminder_task.cancel()
         if backup_task:
             backup_task.cancel()
+        if publish_task:
+            publish_task.cancel()
         for name, app in apps:
             logger.info("%s durduruluyor...", name)
             await app.updater.stop()

@@ -495,7 +495,10 @@ def _property_actions_keyboard(prop_id: int, user_id: int = 0) -> InlineKeyboard
     )
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("📝 Sosyal Medya Metinleri", callback_data=f"prop:texts:{prop_id}")],
+            [
+                InlineKeyboardButton("📝 Sosyal Medya Metinleri", callback_data=f"prop:texts:{prop_id}"),
+                InlineKeyboardButton("📣 Yayın Kuyruğuna Al", callback_data=f"prop:pub_menu:{prop_id}"),
+            ],
             [
                 InlineKeyboardButton("🎨 Tasarım Stüdyosu (Story/Post/Karusel)", callback_data=f"prop:images:{prop_id}"),
                 InlineKeyboardButton("🎬 Reels Stüdyosu", callback_data=f"prop:reels:{prop_id}"),
@@ -2722,6 +2725,8 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if not it:
             return
         uid = query.from_user.id
+        from services.normalizer import normalize_property_type
+        inferred_pt = normalize_property_type(f"{it.get('title','')} {it.get('url','')} {it.get('specs_text','')}")
         lead = db.add_fsbo_lead(
             {
                 "created_by": uid,
@@ -2729,10 +2734,15 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 "owner_name": it.get("advertiser_name") or it["title"][:45],
                 "phone": it.get("advertiser_phone") or "",
                 "district": it.get("location_text") or "Kütahya / Merkez",
-                "property_type": "Daire",
+                "property_type": inferred_pt,
                 "price": int(it.get("price") or 0),
                 "listing_url": it["url"],
                 "photo_url": it.get("photo_url") or "",
+                "photo_urls_json": it.get("photo_urls_json") or "[]",
+                "external_id": it.get("external_id") or "",
+                "specs_text": it.get("specs_text") or "",
+                "advertiser_name": it.get("advertiser_name") or "",
+                "seller_type": it.get("seller_type") or "",
                 "next_call_at": reminder_iso_from_days(days),
                 "status": "yeni",
                 "notes": f"İnceleme #{rev_id} ({it.get('seller_type') or ''} {it.get('specs_text', '')})".strip(),
@@ -3675,6 +3685,65 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await context.bot.send_message(
             chat_id=chat_id,
             text=f"🌐 <b>İLAN SİTESİ (SAHİBİNDEN / HEPSİEMLAK) METNİ</b>\n\n<code>{pack['portal']}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data.startswith("prop:pub_menu:"):
+        prop_id = int(data.split(":")[2])
+        prop = db.get_property(prop_id)
+        if not prop:
+            return
+        hist = db.list_property_publish_history(prop_id)
+        hist_txt = "\n".join(
+            f"• {h['platform']}: <b>{h['status']}</b>" + (f" ({h['error_msg'][:45]})" if h.get("error_msg") else "")
+            for h in hist[:6]
+        ) or "<i>Henüz yayın kaydı yok.</i>"
+        wa_today = db.count_whatsapp_sent_today()
+        kb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🚀 Tümü (IG + FB + WA Kanal)", callback_data=f"prop:pub_do:{prop_id}:all")],
+                [
+                    InlineKeyboardButton("📸 Instagram", callback_data=f"prop:pub_do:{prop_id}:instagram"),
+                    InlineKeyboardButton("📘 Facebook", callback_data=f"prop:pub_do:{prop_id}:facebook"),
+                ],
+                [
+                    InlineKeyboardButton("💬 WhatsApp Kanal", callback_data=f"prop:pub_do:{prop_id}:whatsapp"),
+                    InlineKeyboardButton("🎵 TikTok", callback_data=f"prop:pub_do:{prop_id}:tiktok"),
+                ],
+                [InlineKeyboardButton("⬅️ Portföy Kartına Dön", callback_data=f"prop:view:{prop_id}")],
+            ]
+        )
+        await _safe_edit_or_send(
+            query,
+            f"📣 <b>Sosyal Medya & WhatsApp Yayın Kuyruğu ({prop['code']})</b>\n\n"
+            f"Bugünkü WhatsApp Kanal gönderimi: <b>{wa_today}/50</b>\n\n"
+            f"<b>Son Durumlar:</b>\n{hist_txt}",
+            context=context,
+            reply_markup=kb,
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    if data.startswith("prop:pub_do:"):
+        _, _, pid_s, plat = data.split(":")
+        prop_id = int(pid_s)
+        prop = db.get_property(prop_id)
+        if not prop:
+            return
+        plats = ["instagram", "facebook", "whatsapp"] if plat == "all" else [plat]
+        queued = db.enqueue_publish(prop_id, plats)
+        await _safe_edit_or_send(
+            query,
+            f"✅ <b>{prop['code']}</b> için <b>{', '.join(q['platform'] for q in queued)}</b> yayın kuyruğuna eklendi.\n"
+            "<i>Arka plan servisi 30 sn içinde işleyip sonucu kaydedecektir.</i>",
+            context=context,
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("🔄 Durumu Kontrol Et", callback_data=f"prop:pub_menu:{prop_id}")],
+                    [InlineKeyboardButton("⬅️ Portföy Kartına Dön", callback_data=f"prop:view:{prop_id}")],
+                ]
+            ),
             parse_mode=ParseMode.HTML,
         )
         return

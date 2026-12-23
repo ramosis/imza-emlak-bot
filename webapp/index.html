@@ -3,13 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>İmza GYO — FSBO Kartları</title>
+  <title>İmza GYO — Ofis Mini App</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    * { box-sizing: border-box; }
     body {
       margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
-      background: #0e1116; color: #f4f1ea; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
+      background: #0e1116; color: #f4f1ea; height: 100vh; height: 100dvh;
+      display: flex; flex-direction: column; overflow: hidden;
     }
     .top, .tabs, .focus-row, .nav-row, .note-wrap, .bar {
       flex-shrink: 0; position: relative; z-index: 5;
@@ -18,38 +19,68 @@
       padding: 10px 14px; background: #141923; border-bottom: 1px solid rgba(229,198,126,0.25);
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
     }
-    .brand { color: #e5c67e; font-weight: 700; letter-spacing: 1.5px; font-size: 14px; }
-    select {
+    .brand { color: #e5c67e; font-weight: 700; letter-spacing: 1.5px; font-size: 13px; }
+    select, input, textarea {
       background: #1c2433; color: #f4f1ea; border: 1px solid #313d54;
-      border-radius: 8px; padding: 6px 10px; font-size: 12px; max-width: 190px;
+      border-radius: 8px; padding: 6px 9px; font-size: 12px;
+    }
+    .tabs, .focus-row {
+      display: flex; gap: 6px; padding: 6px 12px; background: #141923;
+      border-bottom: 1px solid #222b3c; overflow-x: auto; scrollbar-width: none;
+    }
+    .tab-btn, .focus-btn {
+      white-space: nowrap; background: #1c2433; color: #b4bdcc; border: 1px solid #313d54;
+      border-radius: 14px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .tab-btn.active { background: #e5c67e; color: #12151c; border-color: #e5c67e; }
+    .focus-btn.active { background: #1e3a2f; color: #86efac; border-color: #4ade80; }
+    .nav-row {
+      display: flex; justify-content: space-between; align-items: center; padding: 6px 14px 0; font-size: 12px; color: #9ea7b5;
+    }
+    .nav-btn {
+      background: #1c2433; color: #f4f1ea; border: 1px solid #313d54; border-radius: 8px; padding: 4px 10px; font-size: 12px; cursor: pointer;
     }
     .stage {
-      flex: 1; min-height: 0; overflow: hidden; position: relative; padding: 10px 14px; display: flex; align-items: center; justify-content: center;
+      flex: 1; min-height: 0; overflow: hidden; position: relative; padding: 10px 14px;
+      display: flex; align-items: center; justify-content: center;
     }
     .card {
-      width: 100%; max-width: 420px; height: 100%; max-height: 100%;
+      width: 100%; max-width: 440px; height: 100%; max-height: 100%;
       background: #171e2b; border: 1px solid rgba(229,198,126,0.35); border-radius: 18px;
       overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 16px 40px rgba(0,0,0,0.45);
-      transition: transform 0.2s ease, opacity 0.2s ease; touch-action: none;
+      touch-action: pan-y;
     }
-    .card-img { width: 100%; height: 40%; max-height: 210px; flex-shrink: 0; object-fit: cover; background: #0b0e14; }
+    .img-wrap {
+      position: relative; width: 100%; height: 38%; max-height: 200px; flex-shrink: 0; background: #0b0e14;
+    }
+    .card-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .img-nav {
+      position: absolute; bottom: 8px; left: 8px; right: 8px;
+      display: flex; justify-content: space-between; align-items: center; pointer-events: none;
+    }
+    .img-nav button {
+      pointer-events: auto; background: rgba(14,17,22,0.78); color: #f4f1ea;
+      border: 1px solid rgba(229,198,126,0.45); border-radius: 999px; padding: 3px 9px; font-size: 11px; cursor: pointer;
+    }
+    .img-badge {
+      background: rgba(14,17,22,0.78); color: #e5c67e; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 600;
+    }
     .card-body { padding: 12px 14px; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 5px; overflow-y: auto; }
-    .price { color: #e5c67e; font-size: 20px; font-weight: 700; }
-    .title { font-size: 15px; font-weight: 600; line-height: 1.3; }
+    .price { color: #e5c67e; font-size: 19px; font-weight: 700; }
+    .title { font-size: 14px; font-weight: 600; line-height: 1.3; }
     .meta { font-size: 12px; color: #b4bdcc; }
+    .match-badge {
+      background: rgba(74, 222, 128, 0.14); border: 1px solid #4ade80; color: #86efac;
+      border-radius: 8px; padding: 6px 8px; font-size: 11px; margin-top: 2px; line-height: 1.35;
+    }
     .call-btn {
-      display: inline-block; margin-top: 6px; padding: 8px 12px; background: #1e3a2f; color: #86efac;
+      display: inline-block; margin-top: 4px; padding: 8px 12px; background: #1e3a2f; color: #86efac;
       border: 1px solid #4ade80; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 13px; text-align: center;
     }
+    .note-wrap { padding: 6px 12px 0; background: #141923; border-top: 1px solid #222b3c; }
+    .note-input { width: 100%; }
     .bar {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 8px 12px 12px; background: #141923; border-top: 1px solid #222b3c;
-    }
-    .note-wrap {
-      padding: 6px 12px 0; background: #141923; border-top: 1px solid #222b3c;
-    }
-    .note-input {
-      width: 100%; background: #1c2433; color: #f4f1ea; border: 1px solid #313d54;
-      border-radius: 8px; padding: 7px 10px; font-size: 12px; user-select: text; -webkit-user-select: text;
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 8px 12px 12px; background: #141923;
     }
     .act {
       border: none; border-radius: 10px; padding: 9px 4px; font-weight: 700; font-size: 11px; cursor: pointer;
@@ -58,39 +89,39 @@
     .act.unreachable { background: #3b2a1a; color: #fdba74; border: 1px solid #fb923c; }
     .act.recall { background: #e5c67e; color: #12151c; }
     .act.agency { background: #272d3d; color: #cbd5e1; }
-    .tabs, .focus-row {
-      display: flex; gap: 6px; padding: 6px 12px; background: #141923; border-bottom: 1px solid #222b3c; overflow-x: auto; scrollbar-width: none;
+    .list-scroll {
+      width: 100%; max-width: 520px; height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-bottom: 10px;
     }
-    .tab-btn, .focus-btn {
-      white-space: nowrap; background: #1c2433; color: #b4bdcc; border: 1px solid #313d54;
-      border-radius: 14px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+    .prop-row {
+      display: flex; gap: 10px; background: #171e2b; border: 1px solid #263144; border-radius: 12px; padding: 9px; cursor: pointer; align-items: center;
     }
-    .tab-btn.active { background: #e5c67e; color: #12151c; border-color: #e5c67e; }
-    .focus-btn.active { background: #1e3a2f; color: #86efac; border-color: #4ade80; }
-    .match-badge {
-      background: rgba(74, 222, 128, 0.14); border: 1px solid #4ade80; color: #86efac;
-      border-radius: 8px; padding: 6px 8px; font-size: 11px; margin-top: 4px; line-height: 1.35;
+    .prop-thumb { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; background: #0b0e14; flex-shrink: 0; }
+    .prop-info { flex: 1; min-width: 0; }
+    .prop-code { color: #e5c67e; font-size: 11px; font-weight: 700; }
+    .form-grid { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+    .form-row { display: flex; gap: 6px; }
+    .form-row > * { flex: 1; }
+    .chk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
+    .chk-pill {
+      display: flex; align-items: center; gap: 6px; background: #1c2433; border: 1px solid #313d54;
+      border-radius: 8px; padding: 6px 8px; font-size: 11px;
     }
-    .nav-row {
-      display: flex; justify-content: space-between; align-items: center; padding: 6px 14px 0; font-size: 12px; color: #9ea7b5;
-    }
-    .nav-btn {
-      background: #1c2433; color: #f4f1ea; border: 1px solid #313d54; border-radius: 8px; padding: 4px 10px; font-size: 12px; cursor: pointer;
-    }
+    .hidden { display: none !important; }
     .empty { text-align: center; color: #9ea7b5; padding: 30px; line-height: 1.6; }
   </style>
 </head>
 <body>
   <div class="top">
-    <div class="brand">İMZA GYO • FSBO</div>
-    <select id="nb-select"><option value="">Tüm Mahalleler</option></select>
+    <div class="brand">İMZA GYO • OFİS</div>
+    <select id="nb-select" style="max-width:170px;"><option value="">Tüm Mahalleler</option></select>
   </div>
   <div class="tabs">
-    <button class="tab-btn active" onclick="setTab('cards', this)">🃏 Kartlar</button>
+    <button class="tab-btn active" onclick="setTab('cards', this)">🃏 FSBO Kartlar</button>
     <button class="tab-btn" onclick="setTab('recall', this)">⏰ Yeniden Ara</button>
     <button class="tab-btn" onclick="setTab('agency', this)">🏢 Ofis Arşivi</button>
+    <button class="tab-btn" onclick="setTab('listings', this)">🏠 Portföyler</button>
   </div>
-  <div class="focus-row">
+  <div class="focus-row" id="focus-row">
     <button class="focus-btn active" onclick="setFocus('all', this)">Tümü</button>
     <button class="focus-btn" onclick="setFocus('talep_eslesen', this)">🎯 Talep Eşleşen</button>
     <button class="focus-btn" onclick="setFocus('takas', this)">🔄 Takas</button>
@@ -98,16 +129,28 @@
     <button class="focus-btn" onclick="setFocus('satilik', this)">🏷 Satılık</button>
     <button class="focus-btn" onclick="setFocus('kiralik', this)">🔑 Kiralık</button>
   </div>
-  <div class="nav-row">
+  <div class="focus-row hidden" id="listings-filter-row">
+    <input id="q-search" type="text" placeholder="🔎 Kod, başlık, mahalle..." style="flex:1;min-width:140px;" />
+    <select id="st-filter">
+      <option value="aktif">🟢 Aktif</option>
+      <option value="pasif">🟡 Pasif</option>
+      <option value="satildi">🔵 Satıldı/Kir.</option>
+      <option value="all">Tümü</option>
+    </select>
+    <button class="focus-btn active" onclick="openNewListing()">➕ Yeni İlan</button>
+  </div>
+  <div class="nav-row" id="nav-row">
     <button class="nav-btn" onclick="moveCard(-1)">◀️ Önceki</button>
     <span id="counter">0 / 0</span>
     <button class="nav-btn" onclick="moveCard(1)">Sonraki ▶️</button>
   </div>
-  <div class="stage" id="stage"><div class="empty">Kartlar yükleniyor...</div></div>
-  <div class="note-wrap">
+
+  <div class="stage" id="stage"><div class="empty">Yükleniyor...</div></div>
+
+  <div class="note-wrap" id="note-wrap">
     <input id="note-input" class="note-input" type="text" placeholder="📝 Görüşme notu ekle (isteğe bağlı)..." />
   </div>
-  <div class="bar">
+  <div class="bar" id="action-bar">
     <button class="act contacted" onclick="act('contacted', 15)">✅ Görüşüldü</button>
     <button class="act unreachable" onclick="act('unreachable', 1)">📵 Ulaşılamadı</button>
     <button class="act recall" onclick="act('recall_3d', 3)">🗓 3 Gün Sonra</button>
@@ -117,25 +160,46 @@
   </div>
 
   <script>
-    if (window.Telegram && window.Telegram.WebApp) {
-      window.Telegram.WebApp.ready();
-      window.Telegram.WebApp.expand();
-    }
+    const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    if (tgApp) { tgApp.ready(); tgApp.expand(); }
+
     const params = new URLSearchParams(location.search);
     const apiKey = params.get("key") || "";
     const uid = params.get("uid") || "0";
+
+    function apiHeaders(extra = {}) {
+      const h = { ...extra };
+      if (apiKey) h["X-Api-Key"] = apiKey;
+      if (tgApp && tgApp.initData) h["X-Telegram-Init-Data"] = tgApp.initData;
+      return h;
+    }
+
     let cards = [];
     let idx = 0;
+    let photoIdx = 0;
     let currentTab = "cards";
     let currentFocus = "all";
+    let activeListing = null;
 
     function setTab(t, btn) {
       currentTab = t;
+      activeListing = null;
       document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
-      document.getElementById("nb-select").value = "";
-      updateBarForTab();
-      loadCards();
+      const isList = t === "listings";
+      document.getElementById("focus-row").classList.toggle("hidden", isList);
+      document.getElementById("nav-row").classList.toggle("hidden", isList);
+      document.getElementById("note-wrap").classList.toggle("hidden", isList || t === "agency");
+      document.getElementById("action-bar").classList.toggle("hidden", isList);
+      document.getElementById("nb-select").classList.toggle("hidden", isList);
+      document.getElementById("listings-filter-row").classList.toggle("hidden", !isList);
+      if (isList) {
+        loadListings();
+      } else {
+        document.getElementById("nb-select").value = "";
+        updateBarForTab();
+        loadCards();
+      }
     }
 
     function setFocus(f, btn) {
@@ -146,7 +210,7 @@
     }
 
     function updateBarForTab() {
-      const bar = document.querySelector(".bar");
+      const bar = document.getElementById("action-bar");
       if (currentTab === "agency") {
         bar.innerHTML = `<button class="act contacted" style="grid-column: span 3;" onclick="act('restore_fsbo', 0)">↩️ Yanlışlıkla İşaretlendi — FSBO'ya Geri Al</button>`;
       } else {
@@ -163,11 +227,12 @@
     async function loadCards() {
       const nb = document.getElementById("nb-select").value;
       const resp = await fetch(`/api/swipe-cards?uid=${encodeURIComponent(uid)}&nb=${encodeURIComponent(nb)}&tab=${encodeURIComponent(currentTab)}&focus=${encodeURIComponent(currentFocus)}`, {
-        headers: { "X-Api-Key": apiKey }
+        headers: apiHeaders()
       });
       const data = await resp.json();
       cards = data.items || [];
       idx = 0;
+      photoIdx = 0;
       const sel = document.getElementById("nb-select");
       if (!nb && data.neighborhoods) {
         sel.innerHTML = '<option value="">Tüm Açık Mahalleler</option>';
@@ -176,27 +241,45 @@
           o.value = n; o.textContent = n; sel.appendChild(o);
         });
       }
-      render();
+      renderCard();
     }
 
     function moveCard(delta) {
       if (!cards.length) return;
       idx = (idx + delta + cards.length) % cards.length;
-      render();
+      photoIdx = 0;
+      renderCard();
     }
 
-    function render() {
+    function shiftPhoto(delta, ev) {
+      if (ev) ev.stopPropagation();
+      const c = cards[idx];
+      const photos = (c && c.photo_urls && c.photo_urls.length) ? c.photo_urls : (c && c.photo_url ? [c.photo_url] : []);
+      if (photos.length <= 1) return;
+      photoIdx = (photoIdx + delta + photos.length) % photos.length;
+      renderCard();
+    }
+
+    function renderCard() {
       const st = document.getElementById("stage");
       const ctr = document.getElementById("counter");
       if (!cards.length) {
         ctr.textContent = "0 / 0";
-        st.innerHTML = '<div class="empty">🎉 Bu listede bekleyen FSBO ilanı kalmadı!</div>';
+        st.innerHTML = '<div class="empty">🎉 Bu listede bekleyen kayıt kalmadı!</div>';
         return;
       }
       if (idx >= cards.length) idx = 0;
       ctr.textContent = `${idx + 1} / ${cards.length} • Sağa/Sola Kaydır = Geçiş`;
       const c = cards[idx];
-      const imgHtml = c.photo_url ? `<img class="card-img" src="${c.photo_url}" onerror="this.style.display='none'" />` : "";
+      const photos = (c.photo_urls && c.photo_urls.length) ? c.photo_urls : (c.photo_url ? [c.photo_url] : []);
+      if (photoIdx >= photos.length) photoIdx = 0;
+      const curPhoto = photos[photoIdx] || "";
+      const imgHtml = curPhoto
+        ? `<div class="img-wrap">
+             <img class="card-img" src="${curPhoto}" onerror="this.parentElement.style.display='none'" />
+             ${photos.length > 1 ? `<div class="img-nav"><button onclick="shiftPhoto(-1, event)">‹ Foto</button><span class="img-badge">📷 ${photoIdx + 1}/${photos.length}</span><button onclick="shiftPhoto(1, event)">Foto ›</button></div>` : ""}
+           </div>`
+        : "";
       const phoneHtml = c.advertiser_phone && !c.advertiser_phone.includes("Gizli")
         ? `<a class="call-btn" href="tel:${c.advertiser_phone.replace(/[^\d+]/g,'')}">📞 Hemen Ara: ${c.advertiser_phone}</a>`
         : `<div class="meta">📞 Telefon: ${c.advertiser_phone || "Belirtilmemiş"}</div>`;
@@ -213,20 +296,14 @@
             <div class="meta">👤 ${c.advertiser_name || "-"} • 🗓 ${c.listing_date || "-"}</div>
             ${matchHtml}
             ${phoneHtml}
-            <a class="meta" href="${c.url}" target="_blank" style="color:#93c5fd;margin-top:4px;">🔗 İlanı Tarayıcıda Aç</a>
+            <a class="meta" href="${c.url}" target="_blank" style="color:#93c5fd;margin-top:2px;">🔗 İlanı Tarayıcıda Aç</a>
           </div>
         </div>`;
-      bindSwipe();
-    }
-
-    function bindSwipe() {
       const el = document.getElementById("active-card");
-      if (!el) return;
       let sx = 0;
       el.addEventListener("touchstart", e => { sx = e.touches[0].clientX; });
       el.addEventListener("touchend", e => {
         const dx = e.changedTouches[0].clientX - sx;
-        // Sağa/sola kaydırmak yalnızca ilanlar arasında geçiş yapar; işlem yapılmadan listeden düşmez
         if (Math.abs(dx) > 60) moveCard(dx < 0 ? 1 : -1);
       });
     }
@@ -239,19 +316,211 @@
       if (noteEl) noteEl.value = "";
       cards.splice(idx, 1);
       if (idx >= cards.length) idx = 0;
-      render();
+      photoIdx = 0;
+      renderCard();
       await fetch("/api/swipe-action", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Api-Key": apiKey },
+        headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ id: c.id, source: c.source || "review", action, days, note, telegram_user_id: parseInt(uid, 10) || 0 })
       });
-      if (!cards.length) {
+      if (!cards.length && currentTab === "cards") {
         document.getElementById("nb-select").value = "";
         await loadCards();
       }
     }
 
+    // -------------------- PORTFÖY YÖNETİMİ (/api/listings) --------------------
+    async function loadListings() {
+      const q = document.getElementById("q-search").value.trim();
+      const status = document.getElementById("st-filter").value;
+      const st = document.getElementById("stage");
+      st.innerHTML = '<div class="empty">Portföyler yükleniyor...</div>';
+      const resp = await fetch(`/api/listings?uid=${encodeURIComponent(uid)}&status=${encodeURIComponent(status)}&q=${encodeURIComponent(q)}`, {
+        headers: apiHeaders()
+      });
+      const data = await resp.json();
+      const items = data.items || [];
+      if (!items.length) {
+        st.innerHTML = '<div class="empty">Eşleşen portföy bulunamadı. "➕ Yeni İlan" ile ekleyebilirsiniz.</div>';
+        return;
+      }
+      const listHtml = items.map(p => `
+        <div class="prop-row" onclick="openListingDetail(${p.id})">
+          <img class="prop-thumb" src="${p.cover_url || ''}" onerror="this.style.visibility='hidden'" />
+          <div class="prop-info">
+            <div class="prop-code">${p.code} • ${p.property_type} (${p.listing_type === 'kiralik' ? 'Kiralık' : 'Satılık'})</div>
+            <div class="title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.title}</div>
+            <div class="meta">💰 ${Number(p.price || 0).toLocaleString("tr-TR")} TL • 📍 ${p.neighborhood || p.district || '-'} • 📷 ${p.media_count || 0}</div>
+          </div>
+        </div>`).join("");
+      st.innerHTML = `<div class="list-scroll">${listHtml}</div>`;
+    }
+
+    async function openListingDetail(propId) {
+      const st = document.getElementById("stage");
+      st.innerHTML = '<div class="empty">Detay açılıyor...</div>';
+      const resp = await fetch(`/api/listings/${propId}?uid=${encodeURIComponent(uid)}`, { headers: apiHeaders() });
+      const data = await resp.json();
+      if (!data.ok) { st.innerHTML = '<div class="empty">İlan açılamadı.</div>'; return; }
+      const p = data.item;
+      activeListing = p;
+      const gallery = (p.media || []).filter(m => m.media_type === "photo").map(m =>
+        `<img src="${m.public_url}" style="height:70px;width:90px;object-fit:cover;border-radius:8px;flex-shrink:0;" />`
+      ).join("") || '<span class="meta">Henüz fotoğraf yok</span>';
+      const pubHist = (p.publish_history || []).slice(0, 4).map(h =>
+        `<div>• ${h.platform}: <b>${h.status}</b> ${h.error_msg ? '(' + h.error_msg.slice(0,40) + ')' : ''}</div>`
+      ).join("");
+      st.innerHTML = `
+        <div class="card">
+          <div class="card-body">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="prop-code">${p.code} • ${p.status.toUpperCase()}</span>
+              <button class="nav-btn" onclick="loadListings()">⬅️ Listeye Dön</button>
+            </div>
+            <div style="display:flex;gap:6px;overflow-x:auto;padding:4px 0;">${gallery}</div>
+            <div class="form-grid">
+              <input id="ed-title" value="${(p.title || '').replace(/"/g,'&quot;')}" placeholder="Başlık" />
+              <div class="form-row">
+                <input id="ed-price" type="number" value="${p.price || 0}" placeholder="Fiyat" />
+                <select id="ed-status">
+                  <option value="aktif" ${p.status==='aktif'?'selected':''}>🟢 Aktif</option>
+                  <option value="pasif" ${p.status==='pasif'?'selected':''}>🟡 Pasif</option>
+                  <option value="satildi" ${p.status==='satildi'?'selected':''}>🔵 Satıldı</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <input id="ed-nb" value="${(p.neighborhood || '').replace(/"/g,'&quot;')}" placeholder="Mahalle" />
+                <input id="ed-eids" value="${(p.eids_code || '').replace(/"/g,'&quot;')}" placeholder="EİDS Kodu" />
+              </div>
+              <button class="act contacted" onclick="saveListingEdit(${p.id})">💾 Bilgileri Güncelle</button>
+              <label class="act agency" style="text-align:center;cursor:pointer;">
+                📸 Fotoğraf Ekle (Telefondan Seç)
+                <input type="file" accept="image/*" style="display:none;" onchange="uploadListingPhoto(${p.id}, this)" />
+              </label>
+              <div class="meta" style="margin-top:4px;font-weight:700;color:#e5c67e;">📣 Sosyal Medyaya Kuyrukla:</div>
+              <div class="chk-grid">
+                <label class="chk-pill"><input type="checkbox" class="pub-chk" value="instagram" checked /> Instagram</label>
+                <label class="chk-pill"><input type="checkbox" class="pub-chk" value="facebook" checked /> Facebook</label>
+                <label class="chk-pill"><input type="checkbox" class="pub-chk" value="whatsapp" checked /> WA Kanal</label>
+                <label class="chk-pill"><input type="checkbox" class="pub-chk" value="tiktok" /> TikTok</label>
+              </div>
+              <button class="act recall" onclick="queuePublish(${p.id})">📤 Seçili Platformlara Gönder</button>
+              <div id="pub-status" class="meta">${pubHist}</div>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    async function saveListingEdit(propId) {
+      const payload = {
+        telegram_user_id: parseInt(uid, 10) || 0,
+        title: document.getElementById("ed-title").value.trim(),
+        price: parseInt(document.getElementById("ed-price").value || "0", 10),
+        status: document.getElementById("ed-status").value,
+        neighborhood: document.getElementById("ed-nb").value.trim(),
+        eids_code: document.getElementById("ed-eids").value.trim(),
+      };
+      const resp = await fetch(`/api/listings/${propId}`, {
+        method: "PATCH",
+        headers: apiHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload)
+      });
+      const data = await resp.json();
+      document.getElementById("pub-status").innerHTML = data.ok ? "✅ Portföy güncellendi!" : "❌ Güncelleme hatası";
+    }
+
+    function uploadListingPhoto(propId, input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        document.getElementById("pub-status").textContent = "⏳ Fotoğraf yükleniyor...";
+        const resp = await fetch(`/api/listings/${propId}/photos`, {
+          method: "POST",
+          headers: apiHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0, data_base64: reader.result })
+        });
+        const data = await resp.json();
+        if (data.ok) openListingDetail(propId);
+        else document.getElementById("pub-status").textContent = "❌ Yükleme başarısız";
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function queuePublish(propId) {
+      const plats = Array.from(document.querySelectorAll(".pub-chk:checked")).map(c => c.value);
+      if (!plats.length) return;
+      const resp = await fetch(`/api/listings/${propId}/publish`, {
+        method: "POST",
+        headers: apiHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0, platforms: plats })
+      });
+      const data = await resp.json();
+      document.getElementById("pub-status").innerHTML = data.ok
+        ? `✅ <b>${(data.queued || []).length} platform</b> yayın kuyruğuna eklendi (arka plan çalışanı 30 sn içinde işler).`
+        : "❌ Kuyruk hatası";
+    }
+
+    function openNewListing() {
+      const st = document.getElementById("stage");
+      st.innerHTML = `
+        <div class="card">
+          <div class="card-body">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="prop-code">➕ YENİ PORTFÖY</span>
+              <button class="nav-btn" onclick="loadListings()">İptal</button>
+            </div>
+            <div class="form-grid">
+              <div class="form-row">
+                <select id="nw-lt"><option value="satilik">Satılık</option><option value="kiralik">Kiralık</option></select>
+                <select id="nw-pt"><option value="Daire">Daire</option><option value="Villa">Villa</option><option value="Arsa">Arsa</option><option value="Tarla">Tarla</option><option value="İş Yeri">İş Yeri</option><option value="Müstakil Ev">Müstakil Ev</option></select>
+              </div>
+              <input id="nw-title" placeholder="İlan başlığı..." />
+              <div class="form-row">
+                <input id="nw-dist" value="Merkez" placeholder="İlçe" />
+                <input id="nw-nb" placeholder="Mahalle (ör. Alipaşa)" />
+              </div>
+              <div class="form-row">
+                <input id="nw-rooms" placeholder="Oda (ör. 3+1)" />
+                <input id="nw-sqm" type="number" placeholder="m²" />
+                <input id="nw-price" type="number" placeholder="Fiyat TL" />
+              </div>
+              <button class="act contacted" onclick="createListing()">✅ Portföyü Kaydet</button>
+              <div id="nw-msg" class="meta"></div>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    async function createListing() {
+      const payload = {
+        telegram_user_id: parseInt(uid, 10) || 0,
+        listing_type: document.getElementById("nw-lt").value,
+        property_type: document.getElementById("nw-pt").value,
+        title: document.getElementById("nw-title").value.trim(),
+        district: document.getElementById("nw-dist").value.trim(),
+        neighborhood: document.getElementById("nw-nb").value.trim(),
+        rooms: document.getElementById("nw-rooms").value.trim(),
+        area_sqm: parseInt(document.getElementById("nw-sqm").value || "0", 10),
+        price: parseInt(document.getElementById("nw-price").value || "0", 10),
+      };
+      if (!payload.title) {
+        document.getElementById("nw-msg").textContent = "⚠️ Başlık zorunludur.";
+        return;
+      }
+      const resp = await fetch("/api/listings", {
+        method: "POST",
+        headers: apiHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload)
+      });
+      const data = await resp.json();
+      if (data.ok && data.item) openListingDetail(data.item.id);
+      else document.getElementById("nw-msg").textContent = "❌ Kaydedilemedi.";
+    }
+
     document.getElementById("nb-select").addEventListener("change", loadCards);
+    document.getElementById("st-filter").addEventListener("change", loadListings);
+    document.getElementById("q-search").addEventListener("input", () => { clearTimeout(window._qt); window._qt = setTimeout(loadListings, 300); });
     loadCards();
   </script>
 </body>

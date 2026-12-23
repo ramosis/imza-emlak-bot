@@ -1,0 +1,184 @@
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Optional
+
+BUDGET_FLEXIBILITY = 0.15
+
+_TR_MAP = str.maketrans({
+    "İ": "I", "ı": "i", "Ş": "S", "ş": "s",
+    "Ğ": "G", "ğ": "g", "Ü": "U", "ü": "u",
+    "Ö": "O", "ö": "o", "Ç": "C", "ç": "c",
+})
+
+_SUFFIX_RE = re.compile(
+    r"\b(mahallesi|mah\.?|mh\.?|koyu|köyü|beldesi|bld\.?|bulvari|blv\.?)\b",
+    re.IGNORECASE,
+)
+
+NEIGHBORHOOD_ALIASES = {
+    "alipasa": "Alipaşa",
+    "ali pasa": "Alipaşa",
+    "inkoy": "İnköy",
+    "in koy": "İnköy",
+    "inkoyu": "İnköy",
+    "100 yil": "100. Yıl",
+    "yuzuncu yil": "100. Yıl",
+    "organize sanayi": "Organize Sanayi",
+    "organizesanayi": "Organize Sanayi",
+    "organize sanayi bolgesi": "Organize Sanayi",
+    "osb": "Organize Sanayi",
+    "dumlupinar": "Dumlupınar",
+    "bolucek": "Bölücek",
+    "yunusemre": "Yunusemre",
+    "yunus emre": "Yunusemre",
+    "gaybiefendi": "Gaybiefendi",
+    "gaybi efendi": "Gaybiefendi",
+    "zafertepe": "Zafertepe",
+    "akkent": "Akkent",
+    "meydan": "Meydan",
+    "yildirim beyazit": "Yıldırım Beyazıt",
+    "yildirim bayezid": "Yıldırım Beyazıt",
+    "cumhuriyet": "Cumhuriyet",
+    "fatih": "Fatih",
+    "yenidogan": "Yenidoğan",
+    "evliya celebi": "Evliya Çelebi",
+    "balikli": "Balıklı",
+    "servi": "Servi",
+    "ziraat": "Ziraat",
+    "parmakoren": "Parmakören",
+    "enne": "Enne",
+    "bozcahoyuk": "Bozcahöyük",
+    "bahcelievler": "Bahçelievler",
+    "fuatpasa": "Fuatpaşa",
+    "fuat pasa": "Fuatpaşa",
+    "laleli": "Laleli",
+    "mecidiye": "Mecidiye",
+    "pirler": "Pirler",
+    "saray": "Saray",
+    "sultaniye": "Sultaniye",
+    "cedit": "Cedit",
+    "okcu": "Okçu",
+    "agackoy": "Ağaçköy",
+    "seyitomer": "Seyitömer",
+    "yoncali": "Yoncalı",
+}
+
+_PROPERTY_TYPE_RULES = [
+    ("Çiftlik Evi", ("ciftlik evi", "ciftlik-evi", "ciftlik")),
+    ("Köşk & Konak", ("kosk", "konak")),
+    ("Yalı", ("yali dairesi", "yali")),
+    ("Prefabrik Ev", ("prefabrik",)),
+    ("Villa", ("villa",)),
+    ("Yazlık", ("yazlik",)),
+    ("Müstakil Ev", ("mustakil ev", "mustakil-ev", "mustakil", "koy evi")),
+    ("Rezidans", ("rezidans", "residence")),
+    ("Devre Mülk", ("devre mulk", "devremulk")),
+    ("Zeytinlik", ("zeytinlik",)),
+    ("Bağ & Bahçe", ("bag & bahce", "bag bahce", "bahce")),
+    ("Tarla", ("tarla",)),
+    ("Arsa", ("arsa", "imarli arsa")),
+    ("Dükkan & Mağaza", ("dukkan", "magaza")),
+    ("Depo", ("depo", "antrepo")),
+    ("İş Yeri", ("is yeri", "isyeri", "ofis", "buro", "bina")),
+    ("Daire", ("daire", "konut")),
+]
+
+_ROOMS_ALIASES = {
+    "studio": "1+0",
+    "studyo": "1+0",
+    "1+0": "1+0",
+    "0+1": "1+0",
+}
+
+
+def tr_norm(text: str) -> str:
+    """Türkçe karakterleri ASCII küçük harfe dönüştürür."""
+    t = (text or "").translate(_TR_MAP)
+    t = unicodedata.normalize("NFKD", t)
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return t.lower().strip()
+
+
+def normalize_neighborhood(raw: str) -> str:
+    """Ham mahalle adını standart iç formata çevirir."""
+    val = (raw or "").strip()
+    if not val:
+        return ""
+    norm = tr_norm(val).replace(".", " ")
+    norm = _SUFFIX_RE.sub(" ", norm)
+    norm = re.sub(r"\s+", " ", norm).strip()
+    if norm in NEIGHBORHOOD_ALIASES:
+        return NEIGHBORHOOD_ALIASES[norm]
+    # Temizlenmiş soneksiz başlık döndür (bilinmeyen mahallelerde veri kaybını önler)
+    cleaned = _SUFFIX_RE.sub(" ", val)
+    return re.sub(r"\s+", " ", cleaned).strip() or val
+
+
+def parse_location_text(location_text: str) -> dict[str, str]:
+    """'Kütahya / Merkez / Alipaşa Mah.' metnini ayrıştırır."""
+    parts = [p.strip() for p in (location_text or "").split("/") if p.strip()]
+    city = parts[0] if len(parts) > 0 else ""
+    district = parts[1] if len(parts) > 1 else ""
+    raw_nb = parts[-1] if len(parts) >= 3 else ""
+    return {
+        "city": city,
+        "district": district,
+        "neighborhood": normalize_neighborhood(raw_nb) if raw_nb else "",
+    }
+
+
+def normalize_listing_type(raw_or_blob: str, price: int = 0) -> str:
+    norm = tr_norm(raw_or_blob)
+    if "kiralik" in norm or "gunluk" in norm or "sezonluk" in norm:
+        return "kiralik"
+    if "satilik" in norm or "kat karsiligi" in norm:
+        return "satilik"
+    if price > 0:
+        return "kiralik" if price < 150_000 else "satilik"
+    return ""
+
+
+def normalize_property_type(raw_or_blob: str, default: str = "Daire") -> str:
+    norm = tr_norm(raw_or_blob)
+    if not norm:
+        return default
+    for canonical, keywords in _PROPERTY_TYPE_RULES:
+        if any(kw in norm for kw in keywords):
+            return canonical
+    return default
+
+
+def normalize_rooms(raw: str) -> str:
+    txt = (raw or "").strip()
+    if not txt:
+        return ""
+    norm = tr_norm(txt)
+    if norm in _ROOMS_ALIASES:
+        return _ROOMS_ALIASES[norm]
+    if "5 ve uzeri" in norm or "5+" in norm:
+        return "5+"
+    m = re.search(r"(\d+)\s*\+\s*(\d+)", norm)
+    if m:
+        return f"{m.group(1)}+{m.group(2)}"
+    return txt
+
+
+def budget_ok(listing_price: int, max_budget: int, flexibility: float = BUDGET_FLEXIBILITY) -> bool:
+    if max_budget <= 0 or listing_price <= 0:
+        return True
+    return listing_price <= int(max_budget * (1.0 + flexibility))
+
+
+def rooms_match(prop_rooms: str, req_rooms: str) -> bool:
+    r_req = normalize_rooms(req_rooms)
+    if not r_req or tr_norm(r_req) == "farketmez":
+        return True
+    r_prop = normalize_rooms(prop_rooms)
+    if not r_prop:
+        return False
+    if r_req == "5+":
+        m = re.match(r"(\d+)\+", r_prop)
+        return bool(m and int(m.group(1)) >= 5)
+    return r_req == r_prop

@@ -1,20 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import hmac
 import json
 import logging
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qs, parse_qsl, urlparse, urlunparse
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from telegram.constants import ParseMode
 
-from config import BASE_DIR, settings
+from config import BASE_DIR, DATA_DIR, MEDIA_DIR, settings
 from database import db
 from services.formatting import format_price
+from services.normalizer import normalize_neighborhood, normalize_property_type
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +92,44 @@ def _get_item_photo_urls(item: Dict[str, Any]) -> List[str]:
     if not urls and str(item.get("photo_url") or "").strip().startswith("http"):
         urls = [str(item["photo_url"]).strip()]
     return urls[:10]
+
+
+def verify_init_data(init_data: str, bot_token: str) -> Dict[str, Any]:
+    """Telegram Mini App initData HMAC-SHA256 imzasını doğrular."""
+    if not init_data or not bot_token:
+        raise ValueError("missing initData or token")
+    parsed = dict(parse_qsl(init_data, keep_blank_values=True))
+    received = parsed.pop("hash", "")
+    if not received:
+        raise ValueError("missing hash")
+    check = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
+    secret = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
+    calc = hmac.new(secret, check.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(calc, received):
+        raise ValueError("invalid initData")
+    return json.loads(parsed.get("user") or "{}")
+
+
+def get_public_base_url() -> str:
+    """Medya ve Mini App için herkese açık HTTPS kök adresini döndürür."""
+    if settings.media_public_base_url:
+        return settings.media_public_base_url.rstrip("/")
+    tunnel_file = DATA_DIR / "tunnel_url.txt"
+    if tunnel_file.exists():
+        u = tunnel_file.read_text(encoding="utf-8", errors="ignore").strip().rstrip("/")
+        if u.startswith("https://"):
+            return u
+    log_file = DATA_DIR / "tunnel.log"
+    if log_file.exists():
+        txt = log_file.read_text(encoding="utf-8", errors="ignore")
+        matches = re.findall(r"https://[a-z0-9-]+\.trycloudflare\.com", txt)
+        if matches:
+            return matches[-1]
+    return f"http://34.74.169.214:{settings.ingest_port}"
+
+
+def build_public_media_url(media_id: int) -> str:
+    return f"{get_public_base_url()}/media/prop/{int(media_id)}"
 
 
 async def post_review_item_to_channel(bot, item: Dict[str, Any]) -> None:
@@ -197,11 +240,44 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Api-Key")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Api-Key, X-Telegram-Init-Data")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def _authorize(self, fallback_uid: int = 0) -> Optional[int]:
+            """X-Telegram-Init-Data veya X-Api-Key ile doğrulanmış Telegram user_id döndürür."""
+            init_data = self.headers.get("X-Telegram-Init-Data", "").strip()
+            if init_data:
+                for tok in (settings.office_bot_token, settings.customer_bot_token):
+                    if not tok:
+                        continue
+                    try:
+                        user_obj = verify_init_data(init_data, tok)
+                        tg_uid = int(user_obj.get("id") or 0)
+                        if tg_uid and (db.is_admin(tg_uid) or tg_uid in db.get_approved_agent_ids()):
+                            return tg_uid
+                        if tg_uid:
+                            return -1  # authenticated Telegram user but not approved agent
+                    except Exception:
+                        continue
+            api_key = self.headers.get("X-Api-Key", "").strip()
+            if settings.ingest_api_key and api_key == settings.ingest_api_key:
+                if fallback_uid and not (db.is_admin(fallback_uid) or fallback_uid in db.get_approved_agent_ids()):
+                    return -1
+                return int(fallback_uid or (settings.admin_ids[0] if settings.admin_ids else 0))
+            return None
+
+        def _read_json_body(self, max_bytes: int = 1_000_000) -> Optional[Dict[str, Any]]:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > max_bytes:
+                    return None
+                raw = self.rfile.read(length)
+                return json.loads(raw.decode("utf-8"))
+            except Exception:
+                return None
 
         def do_OPTIONS(self) -> None:
             self._send_json(200, {"ok": True})
@@ -221,14 +297,96 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
-            elif path_only == "/api/swipe-cards":
-                api_key = self.headers.get("X-Api-Key", "").strip()
-                if api_key != settings.ingest_api_key:
+            elif path_only.startswith("/media/prop/"):
+                try:
+                    media_id = int(path_only.split("/")[-1])
+                except ValueError:
+                    self._send_json(400, {"ok": False, "error": "bad_media_id"})
+                    return
+                row = db.get_media_by_id(media_id)
+                if not row:
+                    self._send_json(404, {"ok": False, "error": "media_not_found"})
+                    return
+                img_bytes: Optional[bytes] = None
+                fp = row.get("file_path") or ""
+                if fp and Path(fp).exists():
+                    img_bytes = Path(fp).read_bytes()
+                elif row.get("telegram_file_id") and office_app:
+                    async def _dl() -> bytes:
+                        tg_file = await office_app.bot.get_file(row["telegram_file_id"])
+                        return bytes(await tg_file.download_as_bytearray())
+                    try:
+                        img_bytes = asyncio.run_coroutine_threadsafe(_dl(), loop).result(timeout=20)
+                    except Exception as exc:
+                        logger.warning("Medya proxy indirilemedi (id=%s): %s", media_id, exc)
+                if not img_bytes:
+                    self._send_json(404, {"ok": False, "error": "media_bytes_unavailable"})
+                    return
+                ctype = "video/mp4" if row.get("media_type") == "video" else "image/jpeg"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(img_bytes)))
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.end_headers()
+                self.wfile.write(img_bytes)
+            elif path_only == "/api/listings" or path_only.startswith("/api/listings/"):
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
                     self._send_json(401, {"ok": False, "error": "unauthorized"})
                     return
-                from urllib.parse import parse_qs, urlparse as _up
-                qs = parse_qs(_up(self.path).query)
-                uid = int((qs.get("uid") or ["0"])[0] or 0)
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                parts = [p for p in path_only.split("/") if p]
+                if len(parts) == 3:
+                    try:
+                        prop_id = int(parts[2])
+                    except ValueError:
+                        self._send_json(400, {"ok": False, "error": "bad_id"})
+                        return
+                    prop = db.get_property(prop_id)
+                    if not prop:
+                        self._send_json(404, {"ok": False, "error": "not_found"})
+                        return
+                    media = db.get_property_media(prop_id)
+                    for m in media:
+                        m["public_url"] = build_public_media_url(m["id"])
+                    pub_hist = db.list_property_publish_history(prop_id)
+                    self._send_json(200, {"ok": True, "item": {**prop, "media": media, "publish_history": pub_hist}})
+                    return
+                status_f = ((qs.get("status") or ["aktif"])[0] or "").strip() or None
+                if status_f == "all":
+                    status_f = None
+                lt_f = ((qs.get("listing_type") or [""])[0] or "").strip() or None
+                pt_f = ((qs.get("property_type") or [""])[0] or "").strip().lower()
+                q_f = ((qs.get("q") or [""])[0] or "").strip() or None
+                max_p = int((qs.get("max_price") or ["0"])[0] or 0) or None
+                props = db.list_properties(status=status_f, listing_type=lt_f, max_price=max_p, query=q_f, limit=80)
+                if pt_f:
+                    props = [p for p in props if pt_f in (p.get("property_type") or "").lower()]
+                enriched = []
+                for p in props:
+                    media = db.get_property_media(p["id"])
+                    photos = [m for m in media if m.get("media_type") == "photo"]
+                    p_copy = dict(p)
+                    p_copy["media_count"] = len(media)
+                    p_copy["cover_url"] = build_public_media_url(photos[0]["id"]) if photos else ""
+                    p_copy["photo_urls"] = [build_public_media_url(m["id"]) for m in photos[:8]]
+                    enriched.append(p_copy)
+                self._send_json(200, {"ok": True, "items": enriched})
+            elif path_only == "/api/swipe-cards":
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                uid = auth_uid
                 nb_filter = ((qs.get("nb") or [""])[0] or "").strip()
                 tab = ((qs.get("tab") or ["cards"])[0] or "cards").strip()
                 focus = ((qs.get("focus") or ["all"])[0] or "all").strip()
@@ -244,18 +402,20 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                             "title": x.get("owner_name") or "FSBO Kaydı",
                             "price": x.get("price") or 0,
                             "location_text": x.get("district") or "",
-                            "specs_text": f"Durum: {x.get('status')} | Not: {x.get('notes') or '-'}",
-                            "advertiser_name": x.get("owner_name") or "",
+                            "neighborhood_std": x.get("neighborhood_std") or "",
+                            "specs_text": x.get("specs_text") or f"Durum: {x.get('status')} | Not: {x.get('notes') or '-'}",
+                            "advertiser_name": x.get("advertiser_name") or x.get("owner_name") or "",
                             "advertiser_phone": x.get("phone") or "",
                             "listing_date": (x.get("next_call_at") or "")[:10],
                             "url": x.get("listing_url") or "",
                             "photo_url": x.get("photo_url") or "",
+                            "photo_urls": _get_item_photo_urls(x),
                         }
                         for x in allowed
                     ]
                 elif tab == "agency":
                     raw_agency = db.list_review_listings(status="emlak_ofisi", limit=100)
-                    items_out = [{**x, "source": "agency"} for x in raw_agency]
+                    items_out = [{**x, "source": "agency", "photo_urls": _get_item_photo_urls(x)} for x in raw_agency]
                     meta = {"restricted_to_own": False}
                 else:
                     raw_items = db.list_review_listings(status="yeni", limit=150) + db.list_review_listings(status="inceleniyor", limit=150)
@@ -267,7 +427,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                             dedup_items.append(x)
                     non_agency = [x for x in dedup_items if not db.is_agency_item(x)]
                     allowed, meta = db.filter_items_for_agent(uid, non_agency, "location_text", {"yeni", "inceleniyor"})
-                    items_out = [{**x, "source": "review"} for x in allowed]
+                    items_out = [{**x, "source": "review", "photo_urls": _get_item_photo_urls(x)} for x in allowed]
 
                 for it in items_out:
                     it["matched_requests"] = db.match_fsbo_with_requests(it, flex_ratio=0.15)
@@ -288,7 +448,14 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         return bool(it.get("matched_requests"))
                     return True
 
-                nbs = sorted({(x.get("location_text") or "").split("/")[-1].strip() for x in items_out if x.get("location_text")})
+                nbs = sorted(
+                    {
+                        normalize_neighborhood((x.get("location_text") or "").split("/")[-1].strip())
+                        for x in items_out
+                        if x.get("location_text")
+                    }
+                )
+                nbs = [n for n in nbs if n]
                 items_out = [x for x in items_out if _matches_focus(x)]
                 if nb_filter:
                     items_out = [x for x in items_out if nb_filter.lower() in (x.get("location_text") or "").lower()]
@@ -296,25 +463,186 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
             else:
                 self._send_json(404, {"ok": False, "error": "not_found"})
 
+        def do_PATCH(self) -> None:
+            path_only = self.path.split("?")[0].rstrip("/")
+            parts = [p for p in path_only.split("/") if p]
+            if len(parts) != 3 or parts[0] != "api" or parts[1] != "listings":
+                self._send_json(404, {"ok": False, "error": "not_found"})
+                return
+            try:
+                prop_id = int(parts[2])
+            except ValueError:
+                self._send_json(400, {"ok": False, "error": "bad_id"})
+                return
+            data = self._read_json_body()
+            if data is None:
+                self._send_json(400, {"ok": False, "error": "invalid_json"})
+                return
+            auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+            if auth_uid is None:
+                self._send_json(401, {"ok": False, "error": "unauthorized"})
+                return
+            if auth_uid < 0:
+                self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                return
+            prop = db.get_property(prop_id)
+            if not prop:
+                self._send_json(404, {"ok": False, "error": "not_found"})
+                return
+            allowed_patch = {}
+            for k in ("title", "price", "status", "description", "features", "rooms", "area_sqm", "floor", "neighborhood", "district", "eids_code", "portal_url", "listing_type", "property_type"):
+                if k in data and data[k] is not None:
+                    allowed_patch[k] = data[k]
+            if not allowed_patch:
+                self._send_json(400, {"ok": False, "error": "no_fields"})
+                return
+            updated = db.update_property_fields(prop_id, allowed_patch)
+            self._send_json(200, {"ok": True, "item": updated})
+
         def do_POST(self) -> None:
-            path_only = self.path.rstrip("/")
-            if path_only == "/api/swipe-action":
-                api_key = self.headers.get("X-Api-Key", "").strip()
-                if api_key != settings.ingest_api_key:
+            path_only = self.path.split("?")[0].rstrip("/")
+            if path_only == "/api/listings":
+                data = self._read_json_body()
+                if data is None:
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
                     self._send_json(401, {"ok": False, "error": "unauthorized"})
                     return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                if not str(data.get("title") or "").strip():
+                    self._send_json(400, {"ok": False, "error": "title_required"})
+                    return
+                prop = db.add_property(
+                    {
+                        "listing_type": data.get("listing_type") or "satilik",
+                        "property_type": data.get("property_type") or "Daire",
+                        "city": data.get("city") or settings.office_city,
+                        "district": data.get("district") or "Merkez",
+                        "neighborhood": data.get("neighborhood") or "",
+                        "title": str(data["title"]).strip()[:140],
+                        "rooms": str(data.get("rooms") or ""),
+                        "area_sqm": int(data.get("area_sqm") or 0),
+                        "floor": str(data.get("floor") or ""),
+                        "price": int(data.get("price") or 0),
+                        "features": str(data.get("features") or ""),
+                        "description": str(data.get("description") or ""),
+                        "owner_name": str(data.get("owner_name") or ""),
+                        "owner_phone": str(data.get("owner_phone") or ""),
+                        "created_by": auth_uid,
+                    }
+                )
+                self._send_json(200, {"ok": True, "item": prop})
+                return
+
+            if path_only.startswith("/api/listings/") and path_only.endswith("/publish"):
+                parts = [p for p in path_only.split("/") if p]
                 try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    data = json.loads(self.rfile.read(min(length, 50_000)).decode("utf-8"))
+                    prop_id = int(parts[2])
+                except (ValueError, IndexError):
+                    self._send_json(400, {"ok": False, "error": "bad_id"})
+                    return
+                data = self._read_json_body()
+                if data is None:
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                prop = db.get_property(prop_id)
+                if not prop:
+                    self._send_json(404, {"ok": False, "error": "not_found"})
+                    return
+                platforms = data.get("platforms") or ["instagram", "facebook", "whatsapp"]
+                queued = db.enqueue_publish(prop_id, [str(p) for p in platforms])
+                self._send_json(200, {"ok": True, "queued": queued})
+                return
+
+            if path_only.startswith("/api/listings/") and path_only.endswith("/photos"):
+                parts = [p for p in path_only.split("/") if p]
+                try:
+                    prop_id = int(parts[2])
+                except (ValueError, IndexError):
+                    self._send_json(400, {"ok": False, "error": "bad_id"})
+                    return
+                data = self._read_json_body(max_bytes=8_000_000)
+                if data is None:
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                prop = db.get_property(prop_id)
+                if not prop:
+                    self._send_json(404, {"ok": False, "error": "not_found"})
+                    return
+                b64 = str(data.get("data_base64") or "").split(",")[-1].strip()
+                if not b64:
+                    self._send_json(400, {"ok": False, "error": "missing_image"})
+                    return
+                try:
+                    img_bytes = base64.b64decode(b64)
+                except Exception:
+                    self._send_json(400, {"ok": False, "error": "bad_base64"})
+                    return
+                prop_dir = MEDIA_DIR / prop["code"]
+                prop_dir.mkdir(parents=True, exist_ok=True)
+                fname = f"mini_{len(db.get_property_media(prop_id)) + 1}.jpg"
+                fpath = prop_dir / fname
+                fpath.write_bytes(img_bytes)
+                existing_media = db.get_property_media(prop_id)
+                mid = db.add_media(
+                    prop_id,
+                    "photo",
+                    "",
+                    str(fpath),
+                    room_label=str(data.get("room_label") or "")[:30],
+                    is_cover=(len(existing_media) == 0),
+                )
+                db.delete_photo_task_for_property(prop_id)
+                if office_app:
+                    from services.archive import archive_raw_media
+                    asyncio.run_coroutine_threadsafe(
+                        archive_raw_media(office_app.bot, prop, mid, "photo", str(fpath)),
+                        loop,
+                    )
+                self._send_json(200, {"ok": True, "media_id": mid, "public_url": build_public_media_url(mid)})
+                return
+
+            if path_only == "/api/swipe-action":
+                data = self._read_json_body(max_bytes=50_000)
+                if data is None:
+                    self._send_json(400, {"ok": False, "error": "bad_request"})
+                    return
+                try:
                     rev_id = int(data["id"])
                     action = data["action"]
                     source = (data.get("source") or "review").strip()
                     days_param = int(data.get("days") or 0)
                     note_param = (data.get("note") or "").strip()
-                    uid = int(data.get("telegram_user_id") or 0)
+                    req_uid = int(data.get("telegram_user_id") or 0)
                 except Exception:
                     self._send_json(400, {"ok": False, "error": "bad_request"})
                     return
+                auth_uid = self._authorize(req_uid)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                uid = auth_uid
                 if source == "recall":
                     from services.fsbo_scripts import reminder_iso_from_days
                     if action == "contacted":
@@ -358,6 +686,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         rev_status = "fsbo_aktarildi"
                         days = days_param or 15
                     note_text = f"Mini App ({action}) #{rev_id}" + (f" — {note_param}" if note_param else "")
+                    inferred_pt = normalize_property_type(f"{it.get('title','')} {it.get('url','')} {it.get('specs_text','')}")
                     db.add_fsbo_lead(
                         {
                             "created_by": uid,
@@ -365,10 +694,15 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                             "owner_name": it.get("advertiser_name") or it["title"][:45],
                             "phone": it.get("advertiser_phone") or "",
                             "district": it.get("location_text") or "Kütahya / Merkez",
-                            "property_type": "Daire",
+                            "property_type": inferred_pt,
                             "price": int(it.get("price") or 0),
                             "listing_url": it["url"],
                             "photo_url": it.get("photo_url") or "",
+                            "photo_urls_json": it.get("photo_urls_json") or "[]",
+                            "external_id": it.get("external_id") or "",
+                            "specs_text": it.get("specs_text") or "",
+                            "advertiser_name": it.get("advertiser_name") or "",
+                            "seller_type": it.get("seller_type") or "",
                             "next_call_at": reminder_iso_from_days(days),
                             "status": fsbo_status,
                             "notes": note_text,
