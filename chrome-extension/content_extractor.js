@@ -69,7 +69,49 @@
   const items = [];
   const seen = new Set();
 
+  // Sadece herkese açık coğrafi konum ID'lerini okur; cookie / oturum bilgilerine kesinlikle dokunmaz.
+  const extractLocationFromPage = () => {
+    const out = { city_id: 0, town_id: 0, neighborhood_id: 0, geo_region_id: 0, town_name: "" };
+    const parseIntSafe = (v) => {
+      const m = String(v || "").match(/\d+/);
+      return m ? parseInt(m[0], 10) : 0;
+    };
+    document.querySelectorAll("[data-name][data-value], .facetedSearch [data-id], .search-result-bc a").forEach((el) => {
+      const dn = (el.getAttribute("data-name") || "").toLowerCase();
+      const dv = el.getAttribute("data-value") || el.getAttribute("data-id") || "";
+      if (dn === "city" && dv) out.city_id = parseIntSafe(dv);
+      if (dn === "town" && dv) out.town_id = parseIntSafe(dv);
+      if ((dn === "quarter" || dn === "neighborhood") && dv) out.neighborhood_id = parseIntSafe(dv);
+      if (dn === "geo_region" && dv) out.geo_region_id = parseIntSafe(dv);
+    });
+    const bcLinks = Array.from(document.querySelectorAll(".search-result-bc li.bc-item > a span"));
+    if (bcLinks.length >= 6) out.town_name = cleanText(bcLinks[5]);
+    if (!out.city_id) {
+      const mCity = (document.body ? document.body.innerHTML.slice(0, 40000) : "").match(/data-name=["']city["'][^>]*data-value=["'](\d+)["']/i);
+      if (mCity) out.city_id = parseInt(mCity[1], 10);
+    }
+    return out;
+  };
+
+  const extractSearchConfig = () => {
+    const cfg = { searchBaseUrl: "", cityListUrl: "", citySearchUrl: "" };
+    for (const sc of document.querySelectorAll("script:not([src])")) {
+      const txt = sc.textContent || "";
+      if (!txt.includes("SahibindenCfg")) continue;
+      const b = txt.match(/searchBaseUrl\s*=\s*['"]([^'"]+)['"]/);
+      const cl = txt.match(/cityListUrl\s*=\s*['"]([^'"]+)['"]/);
+      const cs = txt.match(/citySearchUrl\s*=\s*['"]([^'"]+)['"]/);
+      if (b) cfg.searchBaseUrl = b[1];
+      if (cl) cfg.cityListUrl = cl[1];
+      if (cs) cfg.citySearchUrl = cs[1];
+      break;
+    }
+    return cfg;
+  };
+
   if (host.includes("sahibinden.com")) {
+    const pageLocMeta = extractLocationFromPage();
+    extractSearchConfig();
     const rows = document.querySelectorAll("table#searchResultsTable tr.searchResultsItem[data-id]");
     if (rows.length > 0) {
       rows.forEach((tr) => {
@@ -105,6 +147,9 @@
           title,
           price,
           location_text: locTxt,
+          sahibinden_city_id: pageLocMeta.city_id || 0,
+          sahibinden_town_id: pageLocMeta.town_id || 0,
+          sahibinden_neighborhood_id: pageLocMeta.neighborhood_id || 0,
           listing_date: dateTxt,
           specs_text: attrs,
           photo_url: photoUrl.startsWith("http") ? photoUrl : "",
@@ -230,6 +275,9 @@
         title,
         price,
         location_text: loc,
+        sahibinden_city_id: pageLocMeta.city_id || 0,
+        sahibinden_town_id: pageLocMeta.town_id || 0,
+        sahibinden_neighborhood_id: pageLocMeta.neighborhood_id || 0,
         listing_date: listingDate,
         specs_text: specs.join(" | "),
         photo_url: photoUrls[0] || "",

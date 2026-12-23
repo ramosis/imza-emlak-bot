@@ -19,7 +19,8 @@ from telegram.constants import ParseMode
 from config import BASE_DIR, DATA_DIR, MEDIA_DIR, settings
 from database import db
 from services.formatting import format_price
-from services.normalizer import normalize_neighborhood, normalize_property_type
+from services.neighborhood_graph import default_graph
+from services.normalizer import normalize_neighborhood, normalize_property_type, parse_location_text
 
 logger = logging.getLogger(__name__)
 
@@ -433,6 +434,18 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 for it in items_out:
                     it["matched_requests"] = db.match_fsbo_with_requests(it, flex_ratio=0.15)
 
+                own_regs = db.get_agent_regions(uid)
+                claimed_regs = db.get_other_agents_regions(uid) if not db.is_admin(uid) else []
+                rec_targets = default_graph.recommend_fsbo_targets(own_regs, claimed_regs) if own_regs else []
+                opp_map = {r["target"]: r for r in rec_targets}
+                for it in items_out:
+                    parsed_loc = parse_location_text(str(it.get("location_text") or ""))
+                    nb_std = normalize_neighborhood(it.get("neighborhood_std") or parsed_loc.get("neighborhood") or "")
+                    opp = opp_map.get(nb_std)
+                    if opp:
+                        it["opportunity_score"] = opp["score"]
+                        it["opportunity_reasons"] = opp.get("reasons") or []
+
                 def _matches_focus(it: Dict[str, Any]) -> bool:
                     if focus == "all":
                         return True
@@ -460,7 +473,33 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 items_out = [x for x in items_out if _matches_focus(x)]
                 if nb_filter:
                     items_out = [x for x in items_out if nb_filter.lower() in (x.get("location_text") or "").lower()]
-                self._send_json(200, {"ok": True, "items": items_out[:50], "neighborhoods": nbs, "restricted_to_own": bool(meta.get("restricted_to_own"))})
+                if rec_targets and not nb_filter:
+                    items_out.sort(key=lambda x: float(x.get("opportunity_score") or 0.0), reverse=True)
+                self._send_json(200, {
+                    "ok": True,
+                    "items": items_out[:50],
+                    "neighborhoods": nbs,
+                    "restricted_to_own": bool(meta.get("restricted_to_own")),
+                    "recommended_targets": rec_targets[:5],
+                })
+            elif path_only == "/api/fsbo-recommendations":
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                src = ((qs.get("source") or [""])[0] or "").strip()
+                srcs = [src] if src else db.get_agent_regions(auth_uid)
+                if not srcs:
+                    srcs = ["Zafertepe"]
+                claimed = db.get_other_agents_regions(auth_uid) if not db.is_admin(auth_uid) else []
+                recs = default_graph.recommend_fsbo_targets(srcs, claimed)
+                spill = default_graph.demand_spillover(srcs[0], threshold=0.65)
+                self._send_json(200, {"ok": True, "sources": srcs, "recommendations": recs, "spillover": spill})
             elif path_only == "/api/publish-stats":
                 qs = parse_qs(urlparse(self.path).query)
                 uid_q = int((qs.get("uid") or ["0"])[0] or 0)
@@ -757,6 +796,14 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 if not norm_url:
                     continue
                 portal, ext_id = extract_portal_and_id(norm_url)
+                c_id = int(raw_item.get("sahibinden_city_id") or 0)
+                t_id = int(raw_item.get("sahibinden_town_id") or 0)
+                n_id = int(raw_item.get("sahibinden_neighborhood_id") or 0)
+                raw_loc = str(raw_item.get("location_text") or "")[:120]
+                loc_resolved = db.resolve_location_two_layer(raw_loc, c_id, t_id, n_id)
+                clean_loc = " / ".join(
+                    p for p in (loc_resolved.get("city"), loc_resolved.get("district"), loc_resolved.get("neighborhood")) if p
+                ) or raw_loc
                 prepared.append(
                     {
                         "url": norm_url,
@@ -764,7 +811,10 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "external_id": str(raw_item.get("external_id") or ext_id),
                         "title": str(raw_item.get("title") or guess_title_from_url(norm_url))[:160],
                         "price": int(raw_item.get("price") or 0),
-                        "location_text": str(raw_item.get("location_text") or "")[:120],
+                        "location_text": clean_loc[:120],
+                        "sahibinden_city_id": c_id,
+                        "sahibinden_town_id": t_id,
+                        "sahibinden_neighborhood_id": n_id,
                         "listing_date": str(raw_item.get("listing_date") or "")[:40],
                         "specs_text": str(raw_item.get("specs_text") or "")[:120],
                         "photo_url": str(raw_item.get("photo_url") or "")[:400],

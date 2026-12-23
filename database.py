@@ -205,6 +205,20 @@ class Database:
                     created_at TEXT NOT NULL,
                     sent_at TEXT DEFAULT ''
                 );
+
+                CREATE TABLE IF NOT EXISTS location_id_map (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    city TEXT NOT NULL,
+                    district TEXT DEFAULT '',
+                    neighborhood TEXT DEFAULT '',
+                    sahibinden_city_id INTEGER DEFAULT 0,
+                    sahibinden_town_id INTEGER DEFAULT 0,
+                    sahibinden_neighborhood_id INTEGER DEFAULT 0,
+                    hepsiemlak_id TEXT DEFAULT '',
+                    emlakjet_id TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    UNIQUE(city, district, neighborhood)
+                );
                 """
             )
             existing_cols = {
@@ -276,6 +290,8 @@ class Database:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN assigned_to INTEGER DEFAULT 0")
             if "neighborhood_std" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN neighborhood_std TEXT DEFAULT ''")
+            if "neighborhood" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN neighborhood TEXT DEFAULT ''")
             if "external_id" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN external_id TEXT DEFAULT ''")
             if "photo_urls_json" not in fsbo_cols:
@@ -306,6 +322,21 @@ class Database:
                 conn.execute("ALTER TABLE review_listings ADD COLUMN photo_url TEXT DEFAULT ''")
             if "photo_urls_json" not in rev_cols:
                 conn.execute("ALTER TABLE review_listings ADD COLUMN photo_urls_json TEXT DEFAULT '[]'")
+            if "sahibinden_city_id" not in rev_cols:
+                conn.execute("ALTER TABLE review_listings ADD COLUMN sahibinden_city_id INTEGER DEFAULT 0")
+            if "sahibinden_town_id" not in rev_cols:
+                conn.execute("ALTER TABLE review_listings ADD COLUMN sahibinden_town_id INTEGER DEFAULT 0")
+            if "sahibinden_neighborhood_id" not in rev_cols:
+                conn.execute("ALTER TABLE review_listings ADD COLUMN sahibinden_neighborhood_id INTEGER DEFAULT 0")
+
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO location_id_map (
+                    city, district, neighborhood, sahibinden_city_id, created_at
+                ) VALUES ('Kütahya', '', '', 43, ?)
+                """,
+                (datetime.now().isoformat(timespec="seconds"),),
+            )
 
             # Admin ID'lerini otomatik onaylı admin olarak kaydet
             now = datetime.now().isoformat(timespec="seconds")
@@ -1072,11 +1103,11 @@ class Database:
             cur = conn.execute(
                 """
                 INSERT INTO fsbo_leads (
-                    created_by, assigned_to, owner_name, phone, district, neighborhood_std,
+                    created_by, assigned_to, owner_name, phone, district, neighborhood, neighborhood_std,
                     property_type, price, listing_url, photo_url, photo_urls_json,
                     external_id, specs_text, advertiser_name, seller_type,
                     next_call_at, status, notes, reminded, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     int(data.get("created_by", 0) or 0),
@@ -1084,6 +1115,7 @@ class Database:
                     data["owner_name"],
                     data.get("phone", ""),
                     data.get("district", ""),
+                    nb_std,
                     nb_std,
                     inferred_ptype,
                     int(data.get("price", 0) or 0),
@@ -1394,6 +1426,40 @@ class Database:
         stype = (item.get("seller_type") or "").lower()
         return any(k in stype for k in ("emlak", "ofis", "firma", "mağaza", "magaza"))
 
+    def resolve_location_two_layer(
+        self,
+        location_text: str = "",
+        city_id: int = 0,
+        town_id: int = 0,
+        neighborhood_id: int = 0,
+    ) -> Dict[str, str]:
+        """İki katmanlı konum çözümleme: önce Sahibinden ID'leri, sonra alias/metin fallback."""
+        with self.connect() as conn:
+            if neighborhood_id:
+                row = conn.execute(
+                    "SELECT city, district, neighborhood FROM location_id_map WHERE sahibinden_neighborhood_id = ? LIMIT 1",
+                    (int(neighborhood_id),),
+                ).fetchone()
+                if row and row["neighborhood"]:
+                    return {"city": row["city"], "district": row["district"], "neighborhood": row["neighborhood"]}
+            if town_id:
+                row = conn.execute(
+                    "SELECT city, district FROM location_id_map WHERE sahibinden_town_id = ? LIMIT 1",
+                    (int(town_id),),
+                ).fetchone()
+                if row and row["district"]:
+                    parsed = parse_location_text(location_text)
+                    return {"city": row["city"], "district": row["district"], "neighborhood": parsed.get("neighborhood") or ""}
+            if city_id:
+                row = conn.execute(
+                    "SELECT city FROM location_id_map WHERE sahibinden_city_id = ? LIMIT 1",
+                    (int(city_id),),
+                ).fetchone()
+                if row and row["city"]:
+                    parsed = parse_location_text(location_text)
+                    return {"city": row["city"], "district": parsed.get("district") or "", "neighborhood": parsed.get("neighborhood") or ""}
+        return parse_location_text(location_text)
+
     def upsert_review_listing(self, data: Dict[str, Any]) -> tuple[Dict[str, Any], bool]:
         import json as _json
         now = datetime.now().isoformat(timespec="seconds")
@@ -1442,6 +1508,10 @@ class Database:
                     updates["photo_urls_json"] = urls_json
                 if data.get("price") and int(data["price"]) > 0 and int(data["price"]) != int(ex.get("price") or 0):
                     updates["price"] = int(data["price"])
+                for id_field in ("sahibinden_city_id", "sahibinden_town_id", "sahibinden_neighborhood_id"):
+                    id_val = int(data.get(id_field) or 0)
+                    if id_val > 0 and id_val != int(ex.get(id_field) or 0):
+                        updates[id_field] = id_val
                 merged_preview = {**ex, **updates}
                 if ex.get("status") in ("yeni", "inceleniyor") and self.is_agency_item(merged_preview):
                     updates["status"] = "emlak_ofisi"
@@ -1459,10 +1529,11 @@ class Database:
                 """
                 INSERT INTO review_listings (
                     url, portal, external_id, title, price, location_text,
+                    sahibinden_city_id, sahibinden_town_id, sahibinden_neighborhood_id,
                     listing_date, specs_text, photo_url, photo_urls_json,
                     advertiser_name, advertiser_phone, seller_type,
                     status, assigned_to, added_by, notes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 """,
                 (
                     url,
@@ -1471,6 +1542,9 @@ class Database:
                     data.get("title", "İncelenecek İlan"),
                     int(data.get("price", 0) or 0),
                     data.get("location_text", ""),
+                    int(data.get("sahibinden_city_id") or 0),
+                    int(data.get("sahibinden_town_id") or 0),
+                    int(data.get("sahibinden_neighborhood_id") or 0),
                     data.get("listing_date", ""),
                     data.get("specs_text", ""),
                     cover_url,

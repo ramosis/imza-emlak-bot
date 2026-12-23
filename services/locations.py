@@ -2,6 +2,13 @@ from __future__ import annotations
 
 from typing import Dict, List
 
+from services.normalizer import (
+    NEIGHBORHOOD_ALIASES,
+    normalize_neighborhood,
+    parse_location_text,
+    tr_norm as _tr_norm,
+)
+
 DEFAULT_CITY = "Kütahya"
 DEFAULT_DISTRICT = "Merkez"
 
@@ -86,6 +93,7 @@ DISTRICTS_BY_CITY: Dict[str, List[str]] = {
 }
 
 KUTAHYA_MERKEZ_NEIGHBORHOODS: List[str] = [
+    "100. Yıl",
     "30 Ağustos",
     "75. Yıl",
     "Ağaçköy",
@@ -96,7 +104,8 @@ KUTAHYA_MERKEZ_NEIGHBORHOODS: List[str] = [
     "Aydoğdu",
     "Bahçelievler",
     "Balıklı",
-    "Bölcek",
+    "Bölücek",
+    "Bozcahöyük",
     "Börekçiler",
     "Cemalettin",
     "Cumhuriyet",
@@ -114,6 +123,7 @@ KUTAHYA_MERKEZ_NEIGHBORHOODS: List[str] = [
     "Hacıazizler",
     "Hamidiye",
     "Hilalkent",
+    "İkizüyük",
     "İnköy",
     "İstiklal",
     "Kelemyenice",
@@ -127,6 +137,7 @@ KUTAHYA_MERKEZ_NEIGHBORHOODS: List[str] = [
     "Meydan",
     "Okçu",
     "Okmeydanı",
+    "Organize Sanayi",
     "Osmangazi",
     "Parmakören",
     "Perli",
@@ -137,12 +148,13 @@ KUTAHYA_MERKEZ_NEIGHBORHOODS: List[str] = [
     "Seyitömer",
     "Siner",
     "Sofu",
+    "Sporkent",
     "Sultanbağı",
     "Vefa",
     "Yenidoğan",
     "Yıldırım Beyazıt",
     "Yoncalı",
-    "Yunus Emre",
+    "Yunusemre",
     "Zafertepe",
     "Ziraat",
 ]

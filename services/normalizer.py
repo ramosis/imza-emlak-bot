@@ -25,12 +25,15 @@ NEIGHBORHOOD_ALIASES = {
     "inkoyu": "İnköy",
     "100 yil": "100. Yıl",
     "yuzuncu yil": "100. Yıl",
+    "75 yil": "75. Yıl",
+    "yetmisbesinci yil": "75. Yıl",
     "organize sanayi": "Organize Sanayi",
     "organizesanayi": "Organize Sanayi",
     "organize sanayi bolgesi": "Organize Sanayi",
     "osb": "Organize Sanayi",
     "dumlupinar": "Dumlupınar",
     "bolucek": "Bölücek",
+    "bolcek": "Bölücek",
     "yunusemre": "Yunusemre",
     "yunus emre": "Yunusemre",
     "gaybiefendi": "Gaybiefendi",
@@ -63,6 +66,18 @@ NEIGHBORHOOD_ALIASES = {
     "agackoy": "Ağaçköy",
     "seyitomer": "Seyitömer",
     "yoncali": "Yoncalı",
+    "calca": "Çalca",
+    "alayunt": "Alayunt",
+    "vefa": "Vefa",
+    "hamidiye": "Hamidiye",
+    "maltepe": "Maltepe",
+    "osmangazi": "Osmangazi",
+    "sultanbagi": "Sultanbağı",
+    "ikizuyuk": "İkizüyük",
+    "ok meydani": "Okmeydanı",
+    "okmeydani": "Okmeydanı",
+    "hilalkent": "Hilalkent",
+    "sporkent": "Sporkent",
 }
 
 _PROPERTY_TYPE_RULES = [
@@ -101,8 +116,25 @@ def tr_norm(text: str) -> str:
     return t.lower().strip()
 
 
+def _token_fuzzy_match(norm_candidate: str, canonical_set: set[str]) -> Optional[str]:
+    cand_tokens = set(norm_candidate.split())
+    if not cand_tokens:
+        return None
+    scored = []
+    for canonical in canonical_set:
+        canon_tokens = set(tr_norm(canonical).replace(".", " ").split())
+        if not canon_tokens:
+            continue
+        overlap = len(cand_tokens & canon_tokens)
+        score = overlap / max(len(cand_tokens), len(canon_tokens))
+        if score >= 0.8:
+            scored.append((score, canonical))
+    scored.sort(reverse=True)
+    return scored[0][1] if len(scored) == 1 else None
+
+
 def normalize_neighborhood(raw: str) -> str:
-    """Ham mahalle adını standart iç formata çevirir."""
+    """Ham mahalle adını 4 katmanlı (norm -> sonek -> alias -> fuzzy) standart iç formata çevirir."""
     val = (raw or "").strip()
     if not val:
         return ""
@@ -111,7 +143,9 @@ def normalize_neighborhood(raw: str) -> str:
     norm = re.sub(r"\s+", " ", norm).strip()
     if norm in NEIGHBORHOOD_ALIASES:
         return NEIGHBORHOOD_ALIASES[norm]
-    # Temizlenmiş soneksiz başlık döndür (bilinmeyen mahallelerde veri kaybını önler)
+    fuzzy = _token_fuzzy_match(norm, set(NEIGHBORHOOD_ALIASES.values()))
+    if fuzzy:
+        return fuzzy
     cleaned = _SUFFIX_RE.sub(" ", val)
     return re.sub(r"\s+", " ", cleaned).strip() or val
 

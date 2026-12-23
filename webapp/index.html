@@ -286,6 +286,9 @@
       const matchHtml = (c.matched_requests && c.matched_requests.length)
         ? `<div class="match-badge">🎯 <b>${c.matched_requests.length} Müşteri Talebiyle Uyuşuyor</b> (+%15 esneklik): ${c.matched_requests.slice(0,2).map(m => `${m.client_name} (${m.max_price ? Number(m.max_price).toLocaleString('tr-TR') + ' TL' : '-'})`).join(', ')}</div>`
         : "";
+      const oppHtml = c.opportunity_score
+        ? `<div class="meta" style="color:#e5c67e;font-weight:600;">🧭 Önerilen Komşu Bölge (FSBO Skoru: ${Math.round(c.opportunity_score * 100)}/100${c.opportunity_reasons && c.opportunity_reasons.length ? ' • ' + c.opportunity_reasons.join(', ') : ''})</div>`
+        : "";
       st.innerHTML = `
         <div class="card" id="active-card">
           ${imgHtml}
@@ -294,6 +297,7 @@
             <div class="title">${c.title}</div>
             <div class="meta">📍 ${c.location_text || "-"} • ${c.specs_text || "-"}</div>
             <div class="meta">👤 ${c.advertiser_name || "-"} • 🗓 ${c.listing_date || "-"}</div>
+            ${oppHtml}
             ${matchHtml}
             ${phoneHtml}
             <a class="meta" href="${c.url}" target="_blank" style="color:#93c5fd;margin-top:2px;">🔗 İlanı Tarayıcıda Aç</a>
