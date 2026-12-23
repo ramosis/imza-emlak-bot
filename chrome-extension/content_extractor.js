@@ -1,13 +1,49 @@
 (() => {
   const host = location.hostname.toLowerCase();
   const cleanText = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
-  const firstText = (selectors) => {
-    for (const sel of selectors) {
-      const txt = cleanText(document.querySelector(sel));
-      if (txt) return txt;
+
+  // Sahibinden isim/telefon gibi alanları CSS ::before { content: '...' } içinde saklayabiliyor
+  const readWithPseudo = (el) => {
+    if (!el) return "";
+    const direct = cleanText(el);
+    if (direct) return direct;
+    try {
+      const before = window.getComputedStyle(el, "::before").getPropertyValue("content");
+      if (before && before !== "none" && before !== "normal") {
+        const stripped = before.replace(/^["']|["']$/g, "").trim();
+        if (stripped) return stripped;
+      }
+      const after = window.getComputedStyle(el, "::after").getPropertyValue("content");
+      if (after && after !== "none" && after !== "normal") {
+        const stripped = after.replace(/^["']|["']$/g, "").trim();
+        if (stripped) return stripped;
+      }
+    } catch {
+      // ignore
+    }
+    const styleEl = el.querySelector && el.querySelector("style");
+    if (styleEl && styleEl.textContent) {
+      const m = styleEl.textContent.match(/content\s*:\s*['"]([^'"]+)['"]/i);
+      if (m && m[1]) return m[1].trim();
     }
     return "";
   };
+
+  const firstPseudoText = (selectors) => {
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const txt = readWithPseudo(el);
+      if (txt) return txt;
+      const innerSpan = el.querySelector("span[class]");
+      if (innerSpan) {
+        const stxt = readWithPseudo(innerSpan);
+        if (stxt) return stxt;
+      }
+    }
+    return "";
+  };
+
   const parseDigits = (txt) => {
     const d = (txt || "").replace(/[^\d]/g, "");
     return d ? parseInt(d, 10) : 0;
@@ -24,7 +60,9 @@
     }
   };
   const upgradeSahibindenImg = (src) => {
-    if (!src || !src.startsWith("http") || src.includes("spacer") || src.includes("logo")) return "";
+    if (!src || !src.startsWith("http") || src.includes("blank:") || src.includes("spacer") || src.includes("logo")) {
+      return "";
+    }
     return src.replace(/\/s_thmb_|\/thmb_/g, "/x5_").replace(/_thmb\./g, ".");
   };
 
@@ -78,81 +116,81 @@
       });
     } else if (location.pathname.includes("/ilan/")) {
       const title = cleanText(document.querySelector(".classifiedDetailTitle h1, h1")) || document.title;
-      const price = parseDigits(cleanText(document.querySelector(".classifiedInfo h3")));
-      const loc = Array.from(document.querySelectorAll(".classifiedInfo h2 a"))
+      const price = parseDigits(cleanText(document.querySelector(".classifiedPriceValue, .classifiedInfo h3")));
+      const loc = Array.from(document.querySelectorAll(".classifiedLocation a, .classifiedInfo h2 a"))
         .map((a) => cleanText(a))
+        .filter(Boolean)
         .join(" / ");
+
       let listingDate = "";
       let kimden = "";
       let externalId = cleanText(document.querySelector("#classifiedId, .classifiedId"));
+      if (!externalId) {
+        const hid = document.querySelector("#classifiedIdValue, #attrClassifiedId");
+        if (hid) externalId = (hid.value || "").trim();
+      }
       const specs = [];
-      document.querySelectorAll(".classifiedInfoList li").forEach((li) => {
-        const k = cleanText(li.querySelector("strong")).toLowerCase();
-        const v = cleanText(li.querySelector("span"));
+      document.querySelectorAll(".classifiedInfoList .classifiedInfoItem, .classifiedInfoList li").forEach((row) => {
+        const k = cleanText(row.querySelector("dt, strong")).toLowerCase();
+        const v = cleanText(row.querySelector("dd, span"));
         if (!k || !v) return;
         if (k.includes("ilan no") && !externalId) externalId = v.replace(/[^\d]/g, "");
         if (k.includes("ilan tarihi")) listingDate = v;
         if (k.includes("kimden")) kimden = v;
-        if (k.includes("oda") || k.includes("m²")) specs.push(v);
+        if (k.includes("oda") || k.includes("m² (brüt)") || k === "m²") specs.push(v);
       });
       if (!externalId) {
         const mId = location.pathname.match(/-(\d{7,12})(?:\/|$)/);
         if (mId) externalId = mId[1];
       }
 
-      // Yayınlayan kişi / mağaza adı — geniş seçici taraması
-      const storeName = firstText([
+      // Yayınlayan kişi / mağaza adı (CSS ::before pseudo-element desteğiyle!)
+      const storeName = firstPseudoText([
         ".user-info-store-name",
         ".storeInfo h3",
         ".store-name",
         ".classifiedUserContent .storeName",
         ".classifiedUserBox .storeName",
-        "[class*='store-name']",
-        "[class*='storeName']",
       ]);
-      const personName = firstText([
+      const personName = firstPseudoText([
+        ".username-info-area h5 span",
         ".username-info-area h5",
         ".username-info-area",
+        ".sticky-header-indivudial-name span",
+        ".sticky-header-indivudial-name",
         ".user-info-agent h3",
-        ".user-info-agent",
+        ".classifiedUserBox h5 span",
         ".classifiedUserBox h5",
-        ".classifiedUserBox h3",
-        ".classifiedUserContent h5",
-        ".classifiedUserContent h3",
-        ".user-info-module h5",
-        ".user-info-module h3",
-        "[class*='user-info'] h5",
-        "[class*='user-info'] h3",
-        "[class*='UserInfo'] h5",
       ]);
       const advertiserName = [storeName, personName]
         .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
         .join(" — ");
 
-      // Telefon numarası — tüm iletişim/kullanıcı kutularında regex taraması
+      // Telefon numarası — normal metin + CSS ::before pseudo-element + gizli tel kontrolü
       let advertiserPhone = "";
-      const phoneContainers = document.querySelectorAll(
-        ".user-info-phones, dl.user-info-phones, #phoneInfoPart, .classifiedUserBox, .classifiedUserContent, .user-info-module, [class*='phone'], a[href^='tel:']"
+      const phoneNodes = document.querySelectorAll(
+        ".user-info-phones dd, .user-info-phones span, dl.user-info-phones dd, #phoneInfoPart dd, .classifiedUserBox dd, .classifiedUserBox span[class], .classifiedUserContent a[href^='tel:'], [class*='phone']"
       );
-      for (const node of phoneContainers) {
-        const txt = (node.getAttribute && node.getAttribute("href")) || cleanText(node);
-        const candidate = cleanPhone(txt);
+      for (const node of phoneNodes) {
+        const raw = (node.getAttribute && node.getAttribute("href")) || readWithPseudo(node);
+        const candidate = cleanPhone(raw);
         if (candidate) {
           advertiserPhone = candidate;
           break;
         }
+      }
+      if (!advertiserPhone && document.querySelector(".classifiedNoPhone")) {
+        advertiserPhone = "Gizli (Sadece Mesaj)";
       }
 
       const sellerType = storeName || (kimden && !kimden.toLowerCase().includes("sahibinden"))
         ? (kimden || "Emlak Ofisi / Firma")
         : (kimden || "Sahibinden");
 
-      // Tüm galeri fotoğrafları (en fazla 10)
+      // Tüm galeri fotoğrafları (en fazla 10; data-src öncelikli)
       const gallerySet = new Set();
-      document.querySelectorAll(
-        ".classifiedDetailPhotos img, .classifiedDetailMainPhoto img, #classifiedDetailPhoto img, .thmbImg, label[for^='photo'] img, .swiper-slide img"
-      ).forEach((im) => {
-        const raw = im.getAttribute("data-big-img") || im.getAttribute("data-src") || im.getAttribute("src") || "";
+      document.querySelectorAll(".classifiedDetailMainPhoto img.s-image, .classifiedDetailThumbList img.thmbImg").forEach((im) => {
+        const raw = im.getAttribute("data-src") || im.getAttribute("src") || "";
         const up = upgradeSahibindenImg(raw);
         if (up) gallerySet.add(up);
       });
@@ -220,12 +258,12 @@
       const h1 = document.querySelector("h1");
       if (h1) {
         const mId = location.pathname.match(/-(\d{6,12})(?:\/|$)/);
-        const firmName = firstText([".firm-name", ".detail-company-name", ".owner-firm"]);
-        const ownerName = firstText([".consultant-name", ".owner-name", ".detail-info-user-name", ".user-name"]);
+        const firmName = firstPseudoText([".firm-name", ".detail-company-name", ".owner-firm"]);
+        const ownerName = firstPseudoText([".consultant-name", ".owner-name", ".detail-info-user-name", ".user-name"]);
         const advertiserName = [firmName, ownerName].filter(Boolean).join(" — ");
         let advertiserPhone = "";
         for (const pn of document.querySelectorAll(".phone-number, .detail-phone-number, a[href^='tel:']")) {
-          const candidate = cleanPhone(cleanText(pn) || pn.getAttribute("href") || "");
+          const candidate = cleanPhone(readWithPseudo(pn) || pn.getAttribute("href") || "");
           if (candidate) {
             advertiserPhone = candidate;
             break;
