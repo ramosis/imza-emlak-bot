@@ -461,6 +461,17 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 if nb_filter:
                     items_out = [x for x in items_out if nb_filter.lower() in (x.get("location_text") or "").lower()]
                 self._send_json(200, {"ok": True, "items": items_out[:50], "neighborhoods": nbs, "restricted_to_own": bool(meta.get("restricted_to_own"))})
+            elif path_only == "/api/publish-stats":
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                self._send_json(200, {"ok": True, **db.get_publish_stats()})
             else:
                 self._send_json(404, {"ok": False, "error": "not_found"})
 

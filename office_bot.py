@@ -648,6 +648,29 @@ async def cmd_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
 
 
+async def cmd_publish_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    if not user or not update.message:
+        return
+    if not _is_authorized(user.id):
+        await update.message.reply_text("Bu komutu kullanma yetkiniz yok.")
+        return
+    st = db.get_publish_stats()
+    plat_lines = "\n".join(
+        f"• <b>{p.capitalize()}:</b> bekleyen {vals['pending']} | bugün {vals['sent_today']} | 24s hata {vals['failed_24h']}"
+        for p, vals in st["by_platform"].items()
+    )
+    await update.message.reply_text(
+        "📊 <b>Yayın Kuyruğu Özeti</b>\n\n"
+        f"⏳ Bekleyen iş: <b>{st['pending']}</b>\n"
+        f"✅ Bugün gönderilen: <b>{st['sent_today']}</b>\n"
+        f"❌ Son 24s başarısız: <b>{st['failed_last_24h']}</b>\n"
+        f"💬 WhatsApp bugün / kalan kota: <b>{st['whatsapp_today']}</b> / <b>{st['whatsapp_remaining']}</b> (günlük 50)\n\n"
+        f"{plat_lines}",
+        parse_mode=ParseMode.HTML,
+    )
+
+
 # -------------------- PORTFÖY EKLEME (ANKET + ODA BAZLI ÇEKİM) --------------------
 
 async def add_prop_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -4845,6 +4868,7 @@ def build_office_app() -> Application:
     app.add_handler(MessageHandler(filters.UpdateType.CHANNEL_POST & filters.TEXT, handle_channel_bind))
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("id", cmd_id))
+    app.add_handler(CommandHandler("publish_stats", cmd_publish_stats))
     app.add_handler(reg_conv)
     app.add_handler(fsbo_conv)
     app.add_handler(add_prop_conv)

@@ -4,7 +4,7 @@ import json as _json
 import re
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Generator, List, Optional
 
@@ -198,6 +198,8 @@ class Database:
                     property_id INTEGER NOT NULL,
                     platform TEXT NOT NULL,            -- instagram | facebook | tiktok | whatsapp
                     status TEXT DEFAULT 'pending',     -- pending | sent | failed
+                    attempts INTEGER DEFAULT 0,
+                    next_attempt_at TEXT DEFAULT '',
                     external_post_id TEXT DEFAULT '',
                     error_msg TEXT DEFAULT '',
                     created_at TEXT NOT NULL,
@@ -290,6 +292,15 @@ class Database:
                 )
             except Exception:
                 pass
+
+            pub_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(publish_queue)").fetchall()
+            }
+            if "attempts" not in pub_cols:
+                conn.execute("ALTER TABLE publish_queue ADD COLUMN attempts INTEGER DEFAULT 0")
+            if "next_attempt_at" not in pub_cols:
+                conn.execute("ALTER TABLE publish_queue ADD COLUMN next_attempt_at TEXT DEFAULT ''")
 
             if "photo_url" not in rev_cols:
                 conn.execute("ALTER TABLE review_listings ADD COLUMN photo_url TEXT DEFAULT ''")
@@ -1230,26 +1241,108 @@ class Database:
         return created
 
     def list_pending_publishes(self, limit: int = 10) -> List[Dict[str, Any]]:
+        now = datetime.now().isoformat(timespec="seconds")
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM publish_queue WHERE status = 'pending' ORDER BY id ASC LIMIT ?",
-                (limit,),
+                """
+                SELECT * FROM publish_queue
+                WHERE status = 'pending'
+                  AND (next_attempt_at IS NULL OR next_attempt_at = '' OR next_attempt_at <= ?)
+                ORDER BY id ASC LIMIT ?
+                """,
+                (now, limit),
             ).fetchall()
             return [dict(r) for r in rows]
 
     def mark_publish_result(
         self, queue_id: int, status: str, external_post_id: str = "", error_msg: str = ""
     ) -> None:
-        now = datetime.now().isoformat(timespec="seconds")
+        now_dt = datetime.now()
+        now = now_dt.isoformat(timespec="seconds")
         with self.connect() as conn:
+            if status == "failed":
+                row = conn.execute(
+                    "SELECT attempts FROM publish_queue WHERE id = ?", (int(queue_id),)
+                ).fetchone()
+                next_attempts = int((row["attempts"] if row else 0) or 0) + 1
+                if next_attempts < 3:
+                    next_at = (now_dt + timedelta(minutes=5 * next_attempts)).isoformat(timespec="seconds")
+                    conn.execute(
+                        """
+                        UPDATE publish_queue
+                        SET status = 'pending', attempts = ?, next_attempt_at = ?, error_msg = ?
+                        WHERE id = ?
+                        """,
+                        (next_attempts, next_at, error_msg[:500], int(queue_id)),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE publish_queue
+                        SET status = 'failed', attempts = ?, next_attempt_at = '', error_msg = ?
+                        WHERE id = ?
+                        """,
+                        (next_attempts, error_msg[:500], int(queue_id)),
+                    )
+                return
             conn.execute(
                 """
                 UPDATE publish_queue
-                SET status = ?, external_post_id = ?, error_msg = ?, sent_at = ?
+                SET status = ?, external_post_id = ?, error_msg = '', next_attempt_at = '', sent_at = ?
                 WHERE id = ?
                 """,
-                (status, external_post_id[:200], error_msg[:500], now if status == "sent" else "", int(queue_id)),
+                (status, external_post_id[:200], now if status == "sent" else "", int(queue_id)),
             )
+
+    def get_publish_stats(self) -> Dict[str, Any]:
+        today_prefix = datetime.now().strftime("%Y-%m-%d") + "%"
+        cutoff_24h = (datetime.now() - timedelta(hours=24)).isoformat(timespec="seconds")
+        platforms = ("instagram", "facebook", "tiktok", "whatsapp")
+        by_platform: Dict[str, Dict[str, int]] = {
+            p: {"pending": 0, "sent_today": 0, "failed_24h": 0} for p in platforms
+        }
+        with self.connect() as conn:
+            pending = conn.execute(
+                "SELECT COUNT(*) FROM publish_queue WHERE status = 'pending'"
+            ).fetchone()[0]
+            sent_today = conn.execute(
+                "SELECT COUNT(*) FROM publish_queue WHERE status = 'sent' AND sent_at LIKE ?",
+                (today_prefix,),
+            ).fetchone()[0]
+            failed_24h = conn.execute(
+                "SELECT COUNT(*) FROM publish_queue WHERE status = 'failed' AND created_at >= ?",
+                (cutoff_24h,),
+            ).fetchone()[0]
+            wa_today = conn.execute(
+                "SELECT COUNT(*) FROM publish_queue WHERE platform = 'whatsapp' AND status = 'sent' AND sent_at LIKE ?",
+                (today_prefix,),
+            ).fetchone()[0]
+            for plat in platforms:
+                p_pend = conn.execute(
+                    "SELECT COUNT(*) FROM publish_queue WHERE platform = ? AND status = 'pending'",
+                    (plat,),
+                ).fetchone()[0]
+                p_sent = conn.execute(
+                    "SELECT COUNT(*) FROM publish_queue WHERE platform = ? AND status = 'sent' AND sent_at LIKE ?",
+                    (plat, today_prefix),
+                ).fetchone()[0]
+                p_fail = conn.execute(
+                    "SELECT COUNT(*) FROM publish_queue WHERE platform = ? AND status = 'failed' AND created_at >= ?",
+                    (plat, cutoff_24h),
+                ).fetchone()[0]
+                by_platform[plat] = {
+                    "pending": int(p_pend),
+                    "sent_today": int(p_sent),
+                    "failed_24h": int(p_fail),
+                }
+        return {
+            "pending": int(pending),
+            "sent_today": int(sent_today),
+            "failed_last_24h": int(failed_24h),
+            "whatsapp_today": int(wa_today),
+            "whatsapp_remaining": max(0, 50 - int(wa_today)),
+            "by_platform": by_platform,
+        }
 
     def count_whatsapp_sent_today(self) -> int:
         today_prefix = datetime.now().strftime("%Y-%m-%d") + "%"
