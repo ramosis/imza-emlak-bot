@@ -44,25 +44,40 @@
     .act {
       flex: 1; border: none; border-radius: 12px; padding: 12px 6px; font-weight: 700; font-size: 12px; cursor: pointer;
     }
-    .act.skip { background: #3b1d22; color: #fca5a5; }
+    .act.contacted { background: #1e3a2f; color: #86efac; border: 1px solid #4ade80; }
+    .act.recall { background: #e5c67e; color: #12151c; }
     .act.agency { background: #272d3d; color: #cbd5e1; }
-    .act.fsbo { background: #e5c67e; color: #12151c; }
+    .nav-row {
+      display: flex; justify-content: space-between; align-items: center; padding: 6px 14px 0; font-size: 12px; color: #9ea7b5;
+    }
+    .nav-btn {
+      background: #1c2433; color: #f4f1ea; border: 1px solid #313d54; border-radius: 8px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+    }
     .empty { text-align: center; color: #9ea7b5; padding: 30px; line-height: 1.6; }
   </style>
 </head>
 <body>
   <div class="top">
-    <div class="brand">İMZA GYO • SWIPE</div>
+    <div class="brand">İMZA GYO • FSBO</div>
     <select id="nb-select"><option value="">Tüm Mahalleler</option></select>
+  </div>
+  <div class="nav-row">
+    <button class="nav-btn" onclick="moveCard(-1)">◀️ Önceki</button>
+    <span id="counter">0 / 0</span>
+    <button class="nav-btn" onclick="moveCard(1)">Sonraki ▶️</button>
   </div>
   <div class="stage" id="stage"><div class="empty">Kartlar yükleniyor...</div></div>
   <div class="bar">
-    <button class="act skip" onclick="act('skip')">⬅️ Pas Geç</button>
+    <button class="act contacted" onclick="act('contacted')">✅ İletişime Geçildi</button>
+    <button class="act recall" onclick="act('recall')">🔁 Yeniden Ara</button>
     <button class="act agency" onclick="act('agency')">🏢 Emlak Ofisi</button>
-    <button class="act fsbo" onclick="act('fsbo')">📞 Ara / FSBO ➡️</button>
   </div>
 
   <script>
+    if (window.Telegram && window.Telegram.WebApp) {
+      window.Telegram.WebApp.ready();
+      window.Telegram.WebApp.expand();
+    }
     const params = new URLSearchParams(location.search);
     const apiKey = params.get("key") || "";
     const uid = params.get("uid") || "0";
@@ -87,12 +102,22 @@
       render();
     }
 
+    function moveCard(delta) {
+      if (!cards.length) return;
+      idx = (idx + delta + cards.length) % cards.length;
+      render();
+    }
+
     function render() {
       const st = document.getElementById("stage");
-      if (idx >= cards.length) {
-        st.innerHTML = '<div class="empty">🎉 Bu listedeki tüm kartlar tamamlandı!</div>';
+      const ctr = document.getElementById("counter");
+      if (!cards.length) {
+        ctr.textContent = "0 / 0";
+        st.innerHTML = '<div class="empty">🎉 Bu listede bekleyen FSBO ilanı kalmadı!</div>';
         return;
       }
+      if (idx >= cards.length) idx = 0;
+      ctr.textContent = `${idx + 1} / ${cards.length} • Sağa/Sola Kaydır = Geçiş`;
       const c = cards[idx];
       const imgHtml = c.photo_url ? `<img class="card-img" src="${c.photo_url}" onerror="this.style.display='none'" />` : "";
       const phoneHtml = c.advertiser_phone && !c.advertiser_phone.includes("Gizli")
@@ -116,20 +141,20 @@
     function bindSwipe() {
       const el = document.getElementById("active-card");
       if (!el) return;
-      let sx = 0, sy = 0;
-      el.addEventListener("touchstart", e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; });
+      let sx = 0;
+      el.addEventListener("touchstart", e => { sx = e.touches[0].clientX; });
       el.addEventListener("touchend", e => {
         const dx = e.changedTouches[0].clientX - sx;
-        const dy = e.changedTouches[0].clientY - sy;
-        if (Math.abs(dx) > 75) act(dx > 0 ? "fsbo" : "skip");
-        else if (dy < -80) act("agency");
+        // Sağa/sola kaydırmak yalnızca ilanlar arasında geçiş yapar; işlem yapılmadan listeden düşmez
+        if (Math.abs(dx) > 60) moveCard(dx < 0 ? 1 : -1);
       });
     }
 
     async function act(action) {
-      if (idx >= cards.length) return;
+      if (!cards.length) return;
       const c = cards[idx];
-      idx++;
+      cards.splice(idx, 1);
+      if (idx >= cards.length) idx = 0;
       render();
       await fetch("/api/swipe-action", {
         method: "POST",

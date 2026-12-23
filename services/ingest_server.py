@@ -230,8 +230,14 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 qs = parse_qs(_up(self.path).query)
                 uid = int((qs.get("uid") or ["0"])[0] or 0)
                 nb_filter = ((qs.get("nb") or [""])[0] or "").strip()
-                raw_items = db.list_review_listings(status="yeni", limit=150)
-                non_agency = [x for x in raw_items if not db.is_agency_item(x)]
+                raw_items = db.list_review_listings(status="yeni", limit=150) + db.list_review_listings(status="inceleniyor", limit=150)
+                seen_ids = set()
+                dedup_items = []
+                for x in raw_items:
+                    if x["id"] not in seen_ids:
+                        seen_ids.add(x["id"])
+                        dedup_items.append(x)
+                non_agency = [x for x in dedup_items if not db.is_agency_item(x)]
                 allowed, _ = db.filter_items_for_agent(uid, non_agency, "location_text", {"yeni", "inceleniyor"})
                 nbs = sorted({(x.get("location_text") or "").split("/")[-1].strip() for x in allowed if x.get("location_text")})
                 if nb_filter:
@@ -265,8 +271,20 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 elif action == "agency":
                     db.upsert_review_listing({**it, "seller_type": "Emlak Ofisi / Firma"})
                     db.update_review_listing_status(rev_id, "emlak_ofisi", assigned_to=uid)
-                elif action == "fsbo" and not db.is_agency_item(it):
+                elif action in ("contacted", "recall", "fsbo") and not db.is_agency_item(it):
                     from services.fsbo_scripts import reminder_iso_from_days
+                    if action == "contacted":
+                        fsbo_status = "gorusuldu"
+                        rev_status = "iletisime_gecildi"
+                        days = 15
+                    elif action == "recall":
+                        fsbo_status = "tekrar_ara"
+                        rev_status = "yeniden_arama"
+                        days = 1
+                    else:
+                        fsbo_status = "yeni"
+                        rev_status = "fsbo_aktarildi"
+                        days = 15
                     db.add_fsbo_lead(
                         {
                             "created_by": uid,
@@ -278,12 +296,12 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                             "price": int(it.get("price") or 0),
                             "listing_url": it["url"],
                             "photo_url": it.get("photo_url") or "",
-                            "next_call_at": reminder_iso_from_days(15),
-                            "status": "yeni",
-                            "notes": f"Swipe #{rev_id}",
+                            "next_call_at": reminder_iso_from_days(days),
+                            "status": fsbo_status,
+                            "notes": f"Mini App ({action}) #{rev_id}",
                         }
                     )
-                    db.update_review_listing_status(rev_id, "fsbo_aktarildi", assigned_to=uid)
+                    db.update_review_listing_status(rev_id, rev_status, assigned_to=uid)
                 self._send_json(200, {"ok": True})
                 return
 
