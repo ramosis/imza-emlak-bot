@@ -258,6 +258,8 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     data = json.loads(self.rfile.read(min(length, 50_000)).decode("utf-8"))
                     rev_id = int(data["id"])
                     action = data["action"]
+                    days_param = int(data.get("days") or 0)
+                    note_param = (data.get("note") or "").strip()
                     uid = int(data.get("telegram_user_id") or 0)
                 except Exception:
                     self._send_json(400, {"ok": False, "error": "bad_request"})
@@ -271,20 +273,25 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 elif action == "agency":
                     db.upsert_review_listing({**it, "seller_type": "Emlak Ofisi / Firma"})
                     db.update_review_listing_status(rev_id, "emlak_ofisi", assigned_to=uid)
-                elif action in ("contacted", "recall", "fsbo") and not db.is_agency_item(it):
+                elif action in ("contacted", "unreachable", "recall", "recall_3d", "recall_7d", "recall_expire", "fsbo") and not db.is_agency_item(it):
                     from services.fsbo_scripts import reminder_iso_from_days
                     if action == "contacted":
                         fsbo_status = "gorusuldu"
                         rev_status = "iletisime_gecildi"
-                        days = 15
-                    elif action == "recall":
+                        days = days_param or 15
+                    elif action == "unreachable":
+                        fsbo_status = "ulasilamadi"
+                        rev_status = "ulasilamadi"
+                        days = days_param or 1
+                    elif action in ("recall", "recall_3d", "recall_7d", "recall_expire"):
                         fsbo_status = "tekrar_ara"
                         rev_status = "yeniden_arama"
-                        days = 1
+                        days = days_param or (3 if action == "recall_3d" else 7 if action == "recall_7d" else 25 if action == "recall_expire" else 1)
                     else:
                         fsbo_status = "yeni"
                         rev_status = "fsbo_aktarildi"
-                        days = 15
+                        days = days_param or 15
+                    note_text = f"Mini App ({action}) #{rev_id}" + (f" — {note_param}" if note_param else "")
                     db.add_fsbo_lead(
                         {
                             "created_by": uid,
@@ -298,7 +305,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                             "photo_url": it.get("photo_url") or "",
                             "next_call_at": reminder_iso_from_days(days),
                             "status": fsbo_status,
-                            "notes": f"Mini App ({action}) #{rev_id}",
+                            "notes": note_text,
                         }
                     )
                     db.update_review_listing_status(rev_id, rev_status, assigned_to=uid)

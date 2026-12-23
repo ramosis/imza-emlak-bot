@@ -39,12 +39,20 @@
       border: 1px solid #4ade80; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 13px; text-align: center;
     }
     .bar {
-      display: flex; gap: 8px; padding: 10px 14px 16px; background: #141923; border-top: 1px solid #222b3c;
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 8px 12px 12px; background: #141923; border-top: 1px solid #222b3c;
+    }
+    .note-wrap {
+      padding: 6px 12px 0; background: #141923; border-top: 1px solid #222b3c;
+    }
+    .note-input {
+      width: 100%; background: #1c2433; color: #f4f1ea; border: 1px solid #313d54;
+      border-radius: 8px; padding: 7px 10px; font-size: 12px; user-select: text; -webkit-user-select: text;
     }
     .act {
-      flex: 1; border: none; border-radius: 12px; padding: 12px 6px; font-weight: 700; font-size: 12px; cursor: pointer;
+      border: none; border-radius: 10px; padding: 9px 4px; font-weight: 700; font-size: 11px; cursor: pointer;
     }
     .act.contacted { background: #1e3a2f; color: #86efac; border: 1px solid #4ade80; }
+    .act.unreachable { background: #3b2a1a; color: #fdba74; border: 1px solid #fb923c; }
     .act.recall { background: #e5c67e; color: #12151c; }
     .act.agency { background: #272d3d; color: #cbd5e1; }
     .nav-row {
@@ -67,10 +75,16 @@
     <button class="nav-btn" onclick="moveCard(1)">Sonraki ▶️</button>
   </div>
   <div class="stage" id="stage"><div class="empty">Kartlar yükleniyor...</div></div>
+  <div class="note-wrap">
+    <input id="note-input" class="note-input" type="text" placeholder="📝 Görüşme notu ekle (isteğe bağlı)..." />
+  </div>
   <div class="bar">
-    <button class="act contacted" onclick="act('contacted')">✅ İletişime Geçildi</button>
-    <button class="act recall" onclick="act('recall')">🔁 Yeniden Ara</button>
-    <button class="act agency" onclick="act('agency')">🏢 Emlak Ofisi</button>
+    <button class="act contacted" onclick="act('contacted', 15)">✅ Görüşüldü</button>
+    <button class="act unreachable" onclick="act('unreachable', 1)">📵 Ulaşılamadı</button>
+    <button class="act recall" onclick="act('recall_3d', 3)">🗓 3 Gün Sonra</button>
+    <button class="act recall" onclick="act('recall_7d', 7)">📅 1 Hafta Sonra</button>
+    <button class="act recall" onclick="act('recall_expire', 25)">⏳ Yayından Kalkınca</button>
+    <button class="act agency" onclick="act('agency', 0)">🏢 Emlak Ofisi</button>
   </div>
 
   <script>
@@ -150,16 +164,19 @@
       });
     }
 
-    async function act(action) {
+    async function act(action, days = 1) {
       if (!cards.length) return;
       const c = cards[idx];
+      const noteEl = document.getElementById("note-input");
+      const note = noteEl ? noteEl.value.trim() : "";
+      if (noteEl) noteEl.value = "";
       cards.splice(idx, 1);
       if (idx >= cards.length) idx = 0;
       render();
       await fetch("/api/swipe-action", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Api-Key": apiKey },
-        body: JSON.stringify({ id: c.id, action, telegram_user_id: parseInt(uid, 10) || 0 })
+        body: JSON.stringify({ id: c.id, action, days, note, telegram_user_id: parseInt(uid, 10) || 0 })
       });
     }
 

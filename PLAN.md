@@ -44,3 +44,5 @@
 - **Çoklu Dil Desteği:** Almanca ve İngilizce sosyal medya metinleri ile Müşteri Botu dil seçimi.
 - **Kurumsal Marka İnce Ayarları:** Reels arka plan müziği (`assets/music.mp3`) ve `.env` üzerinde gerçek `OFFICE_AUTH_NO` tanımlaması.
 - **Haftalık Ofis Performans Raporu:** Danışman bazlı arama, randevu, portföy kazanım ve satış özetleri.
+- **FSBO ↔ Müşteri Talebi Eşleştirme:** FSBO aramalarındaki ilanlar ile açık müşteri taleplerinin uyuşma ihtimalini karşılaştırma ve eşleşen talebi danışmana gösterme.
+- **Müşteri Talebi Fiyat Esneklik Payı:** Müşteri bütçesine +%10–%15 esneklik payı (ör. 4.000.000 TL arayan müşteri için 4.500.000 TL'ye kadar) tanımlayarak yakın fiyatlı portföy ve FSBO ilanlarını da eşleştirme.
