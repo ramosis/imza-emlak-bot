@@ -1,5 +1,5 @@
 const DEFAULT_URL = "http://34.74.169.214:8787";
-const MAX_BATCH = 5;
+const CHUNK_SIZE = 5;
 const DELAY_MIN_MS = 4500;
 const DELAY_MAX_MS = 6500;
 
@@ -63,8 +63,8 @@ async function checkAntiBotGate(tabId) {
 
 async function runBatchCollect(items) {
   stopRequested = false;
-  const batch = (items || []).slice(0, MAX_BATCH);
-  if (!batch.length) {
+  const allItems = items || [];
+  if (!allItems.length) {
     await setRunState({ running: false, message: "Seçili ilan yok.", isError: true });
     return;
   }
@@ -76,128 +76,156 @@ async function runBatchCollect(items) {
     return;
   }
 
+  const chunks = [];
+  for (let s = 0; s < allItems.length; s += CHUNK_SIZE) {
+    chunks.push(allItems.slice(s, s + CHUNK_SIZE));
+  }
+
+  let totalAdded = 0;
+  let totalUpdated = 0;
+  let totalSkipped = 0;
+  let totalDone = 0;
+
   await setRunState({
     running: true,
-    total: batch.length,
+    total: allItems.length,
     current: 0,
-    collected: [],
-    message: `Başlatılıyor (${batch.length} ilan, yavaş/insan hızında)...`,
+    message: `Başlatılıyor (${allItems.length} ilan, ${chunks.length} paket)...`,
     isError: false,
   });
 
-  let workerTabId = null;
-  const enriched = [];
-
   try {
-    const tab = await chrome.tabs.create({ url: batch[0].url, active: true });
-    workerTabId = tab.id;
+    for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+      if (stopRequested) break;
+      const batch = chunks[cIdx];
+      let workerTabId = null;
+      const enriched = [];
 
-    for (let i = 0; i < batch.length; i++) {
-      if (stopRequested) {
+      const tab = await chrome.tabs.create({ url: batch[0].url, active: true });
+      workerTabId = tab.id;
+
+      for (let i = 0; i < batch.length; i++) {
+        if (stopRequested) break;
+
+        const target = batch[i];
+        totalDone++;
         await setRunState({
-          running: false,
-          message: `⏹ Kullanıcı tarafından durduruldu (${enriched.length} ilan toplandı).`,
+          running: true,
+          current: totalDone,
+          message: `⏳ Paket ${cIdx + 1}/${chunks.length} (${totalDone}/${allItems.length}): ${target.title.slice(0, 30)}...`,
           isError: false,
         });
-        break;
+
+        if (i > 0) {
+          await chrome.tabs.update(workerTabId, { url: target.url });
+        }
+        await waitForTabComplete(workerTabId);
+        await sleep(1800);
+
+        const isBlocked = await checkAntiBotGate(workerTabId);
+        if (isBlocked) {
+          await setRunState({
+            running: false,
+            message: "⚠️ Doğrulama / CAPTCHA algılandı, tarama durduruldu. Lütfen sayfayı kendiniz kontrol edin.",
+            isError: true,
+          });
+          return; // Leave tab open for user to inspect
+        }
+
+        // Telefonu gizleyen buton varsa tıklayıp görünür yap
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId: workerTabId },
+            func: () => {
+              const btns = document.querySelectorAll(".show-phone, .showPhone, [class*='show-phone'], #phoneInfoPart button, .user-info-phones button");
+              btns.forEach((b) => { try { b.click(); } catch {} });
+            },
+          });
+          await sleep(500);
+        } catch {
+          // ignore
+        }
+
+        const extRes = await chrome.scripting.executeScript({
+          target: { tabId: workerTabId },
+          files: ["content_extractor.js"],
+        });
+        const payload = extRes && extRes[0] ? extRes[0].result : null;
+        const detail = payload && payload.items && payload.items[0] ? payload.items[0] : null;
+        if (detail) {
+          enriched.push({
+            ...target,
+            ...detail,
+            url: target.url,
+            listing_date: detail.listing_date || target.listing_date || "",
+            location_text: detail.location_text || target.location_text || "",
+          });
+        } else {
+          enriched.push(target);
+        }
+
+        if (i < batch.length - 1 && !stopRequested) {
+          await sleep(randDelay());
+        }
       }
 
-      const target = batch[i];
+      if (workerTabId !== null) {
+        try {
+          await chrome.tabs.remove(workerTabId);
+        } catch {
+          // ignore if user already closed it
+        }
+      }
+
+      if (enriched.length) {
+        const resp = await fetch(`${serverUrl}/api/review-listings`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Api-Key": cfg.apiKey,
+          },
+          body: JSON.stringify({
+            telegram_user_id: parseInt(cfg.telegramUserId || "0", 10) || 0,
+            items: enriched,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          await setRunState({ running: false, message: `❌ Gönderim hatası: ${data.error || resp.status}`, isError: true });
+          return;
+        }
+        totalAdded += data.added || 0;
+        totalUpdated += data.updated || 0;
+        totalSkipped += data.skipped || 0;
+      }
+
+      if (cIdx < chunks.length - 1 && !stopRequested) {
+        await setRunState({
+          running: true,
+          current: totalDone,
+          message: `✅ Paket ${cIdx + 1}/${chunks.length} bitti (${totalAdded} yeni). Sonraki 5'li başlıyor...`,
+          isError: false,
+        });
+        await sleep(randDelay() + 1500);
+      }
+    }
+
+    if (stopRequested) {
       await setRunState({
-        running: true,
-        current: i + 1,
-        message: `⏳ (${i + 1}/${batch.length}) Açılıyor: ${target.title.slice(0, 35)}...`,
+        running: false,
+        message: `⏹ Durduruldu (${totalAdded} yeni, ${totalUpdated} güncellendi).`,
         isError: false,
       });
-
-      if (i > 0) {
-        await chrome.tabs.update(workerTabId, { url: target.url });
-      }
-      await waitForTabComplete(workerTabId);
-      await sleep(1800);
-
-      const isBlocked = await checkAntiBotGate(workerTabId);
-      if (isBlocked) {
-        await setRunState({
-          running: false,
-          message: "⚠️ Doğrulama / CAPTCHA algılandı, tarama durduruldu. Lütfen sayfayı kendiniz kontrol edin.",
-          isError: true,
-        });
-        return; // Leave tab open for user to inspect
-      }
-
-      // Telefonu gizleyen buton varsa tıklayıp görünür yap
-      try {
-        await chrome.scripting.executeScript({
-          target: { tabId: workerTabId },
-          func: () => {
-            const btns = document.querySelectorAll(".show-phone, .showPhone, [class*='show-phone'], #phoneInfoPart button, .user-info-phones button");
-            btns.forEach((b) => { try { b.click(); } catch {} });
-          },
-        });
-        await sleep(500);
-      } catch {
-        // ignore
-      }
-
-      const extRes = await chrome.scripting.executeScript({
-        target: { tabId: workerTabId },
-        files: ["content_extractor.js"],
-      });
-      const payload = extRes && extRes[0] ? extRes[0].result : null;
-      const detail = payload && payload.items && payload.items[0] ? payload.items[0] : null;
-      if (detail) {
-        enriched.push({
-          ...target,
-          ...detail,
-          url: target.url,
-          listing_date: detail.listing_date || target.listing_date || "",
-          location_text: detail.location_text || target.location_text || "",
-        });
-      } else {
-        enriched.push(target);
-      }
-
-      if (i < batch.length - 1 && !stopRequested) {
-        await sleep(randDelay());
-      }
-    }
-
-    if (workerTabId !== null) {
-      try {
-        await chrome.tabs.remove(workerTabId);
-      } catch {
-        // ignore if user already closed it
-      }
-    }
-
-    if (!enriched.length) {
       return;
     }
 
-    const resp = await fetch(`${serverUrl}/api/review-listings`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Api-Key": cfg.apiKey,
-      },
-      body: JSON.stringify({
-        telegram_user_id: parseInt(cfg.telegramUserId || "0", 10) || 0,
-        items: enriched,
-      }),
-    });
-    const data = await resp.json();
-    if (!resp.ok || !data.ok) {
-      await setRunState({ running: false, message: `❌ Gönderim hatası: ${data.error || resp.status}`, isError: true });
-      return;
-    }
     const parts = [];
-    if (data.added) parts.push(`${data.added} yeni`);
-    if (data.updated) parts.push(`${data.updated} güncellendi`);
-    if (data.skipped) parts.push(`${data.skipped} mükerrer`);
+    if (totalAdded) parts.push(`${totalAdded} yeni`);
+    if (totalUpdated) parts.push(`${totalUpdated} güncellendi`);
+    if (totalSkipped) parts.push(`${totalSkipped} mükerrer`);
     await setRunState({
       running: false,
-      message: `✅ ${enriched.length} ilan detaylandı (${parts.join(", ")}). Telegram'a bak!`,
+      message: `✅ Tümü tamamlandı (${totalDone} ilan: ${parts.join(", ")}). Telegram'a bak!`,
       isError: false,
     });
   } catch (err) {

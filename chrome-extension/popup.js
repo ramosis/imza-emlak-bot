@@ -162,7 +162,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.getElementById("btn-batch-5").addEventListener("click", async () => {
-    const selected = getSelectedItems().slice(0, 5);
+    const selected = getSelectedItems();
     if (!selected.length) return setStatus("Detay çekmek için en az 1 ilan seçin.", true);
     const cfg = await chrome.storage.local.get(["apiKey"]);
     if (!cfg.apiKey) {
@@ -170,7 +170,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       return setStatus("⚠️ Önce ⚙️ Ayarlar'dan API Anahtarını girin.", true);
     }
     chrome.runtime.sendMessage({ type: "START_BATCH_COLLECT", items: selected });
-    setStatus(`⏳ İlk 5 ilan sırayla açılıyor (sekme kapanınca da devam eder)...`);
+    setStatus(`⏳ ${selected.length} ilan 5'erli paketler halinde taranıyor (popup kapansa da devam eder)...`);
   });
 
   document.getElementById("btn-stop").addEventListener("click", async () => {
