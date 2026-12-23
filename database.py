@@ -1134,6 +1134,9 @@ class Database:
                     updates["photo_urls_json"] = urls_json
                 if data.get("price") and int(data["price"]) > 0 and int(data["price"]) != int(ex.get("price") or 0):
                     updates["price"] = int(data["price"])
+                merged_preview = {**ex, **updates}
+                if ex.get("status") in ("yeni", "inceleniyor") and self.is_agency_item(merged_preview):
+                    updates["status"] = "emlak_ofisi"
                 if updates:
                     set_sql = ", ".join(f"{k} = ?" for k in updates)
                     conn.execute(
@@ -1142,6 +1145,7 @@ class Database:
                     )
                     row = conn.execute("SELECT * FROM review_listings WHERE id = ?", (ex["id"],)).fetchone()
                     return dict(row), False
+                return ex, False
             initial_status = "emlak_ofisi" if self.is_agency_item(data) else "yeni"
             cur = conn.execute(
                 """
