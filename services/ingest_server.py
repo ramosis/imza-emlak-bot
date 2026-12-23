@@ -238,11 +238,11 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         seen_ids.add(x["id"])
                         dedup_items.append(x)
                 non_agency = [x for x in dedup_items if not db.is_agency_item(x)]
-                allowed, _ = db.filter_items_for_agent(uid, non_agency, "location_text", {"yeni", "inceleniyor"})
+                allowed, meta = db.filter_items_for_agent(uid, non_agency, "location_text", {"yeni", "inceleniyor"})
                 nbs = sorted({(x.get("location_text") or "").split("/")[-1].strip() for x in allowed if x.get("location_text")})
                 if nb_filter:
                     allowed = [x for x in allowed if nb_filter.lower() in (x.get("location_text") or "").lower()]
-                self._send_json(200, {"ok": True, "items": allowed[:40], "neighborhoods": nbs})
+                self._send_json(200, {"ok": True, "items": allowed[:40], "neighborhoods": nbs, "restricted_to_own": bool(meta.get("restricted_to_own"))})
             else:
                 self._send_json(404, {"ok": False, "error": "not_found"})
 

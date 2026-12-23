@@ -107,7 +107,8 @@
       cards = data.items || [];
       idx = 0;
       const sel = document.getElementById("nb-select");
-      if (sel.options.length <= 1 && data.neighborhoods) {
+      if (!nb && data.neighborhoods) {
+        sel.innerHTML = '<option value="">Tüm Açık Mahalleler</option>';
         data.neighborhoods.forEach(n => {
           const o = document.createElement("option");
           o.value = n; o.textContent = n; sel.appendChild(o);
@@ -178,6 +179,10 @@
         headers: { "Content-Type": "application/json", "X-Api-Key": apiKey },
         body: JSON.stringify({ id: c.id, action, days, note, telegram_user_id: parseInt(uid, 10) || 0 })
       });
+      if (!cards.length) {
+        document.getElementById("nb-select").value = "";
+        await loadCards();
+      }
     }
 
     document.getElementById("nb-select").addEventListener("change", loadCards);
