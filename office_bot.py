@@ -308,7 +308,10 @@ def _main_menu_keyboard(user_id: int = 0) -> InlineKeyboardMarkup:
             InlineKeyboardButton("🔍 İncelenecek İlanlar", callback_data="menu:review"),
             InlineKeyboardButton("🤝 Satıcı Başvuruları", callback_data="menu:seller_leads"),
         ],
-        [InlineKeyboardButton("📊 Ofis Özeti", callback_data="menu:stats")],
+        [
+            InlineKeyboardButton("📸 Fotoğraf Görevleri", callback_data="menu:photo_tasks"),
+            InlineKeyboardButton("📊 Ofis Özeti", callback_data="menu:stats"),
+        ],
     ]
     if user_id and db.is_admin(user_id):
         rows.append(
@@ -1330,6 +1333,11 @@ async def add_prop_finish(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         ):
             archived_raw_count += 1
 
+    has_photos = any(m["type"] == "photo" for m in kept_media)
+    if not has_photos and prop.get("status", "aktif") not in ("pasif", "satildi"):
+        owner_uid = int(prop.get("created_by") or query.from_user.id)
+        db.ensure_photo_task(prop["id"], prop["code"], prop["title"], owner_uid)
+
     matches = db.find_matching_requests(prop)
     notified_customers = await notify_matching_customers(prop, matches)
 
@@ -1339,6 +1347,8 @@ async def add_prop_finish(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         f"📸 Kaydedilen medya: <b>{len(kept_media)}</b> (Elenen: {len(raw_media) - len(kept_media)})\n"
         f"🎯 Eşleşen müşteri talebi: <b>{len(matches)}</b>"
     )
+    if not has_photos:
+        summary += "\n📌 <b>Görev Oluşturuldu:</b> Bu portföyün fotoğrafı eklenecek."
     if archived_raw_count:
         summary += f"\n📥 Ham Arşiv Kanalına yedeklenen: <b>{archived_raw_count}</b>"
     if notified_customers:
@@ -3608,11 +3618,70 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
         return
 
+    if data == "menu:photo_tasks":
+        tasks = db.list_photo_tasks(query.from_user.id)
+        if not tasks:
+            await _safe_edit_or_send(
+                query,
+                "✅ Bekleyen fotoğraf ekleme görevi yok!",
+                context=context,
+                reply_markup=_main_menu_keyboard(query.from_user.id),
+            )
+            return
+        rows = []
+        for t in tasks[:20]:
+            ag = db.get_agent(int(t["assigned_to"]))
+            who = ag["full_name"] if ag else str(t["assigned_to"])
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        f"📸 {t['property_code']} — {t['property_title'][:26]} ({who})",
+                        callback_data=f"prop:view:{t['property_id']}",
+                    )
+                ]
+            )
+        rows.append([InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")])
+        await _safe_edit_or_send(
+            query,
+            f"📸 <b>Fotoğraf Bekleyen Portföyler ({len(tasks)})</b>\n"
+            "<i>Fotoğraf yüklendiğinde veya portföy pasife/silinmeye alındığında görev otomatik kapanır.</i>",
+            context=context,
+            reply_markup=InlineKeyboardMarkup(rows),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
     # -------------------- TASARIM STÜDYOSU (STORY / POST / KARUSEL / SATILDI) --------------------
     if data.startswith("prop:images:"):
         prop_id = int(data.split(":")[2])
         prop = db.get_property(prop_id)
         if not prop:
+            return
+        media = db.get_property_media(prop_id)
+        photos = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
+        if not photos:
+            if prop.get("status") not in ("pasif", "satildi"):
+                db.ensure_photo_task(
+                    prop["id"],
+                    prop["code"],
+                    prop["title"],
+                    int(prop.get("created_by") or query.from_user.id),
+                )
+            kb = InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("📸 Şimdi Fotoğraf Ekle", callback_data=f"mm:add:{prop_id}")],
+                    [InlineKeyboardButton("⬅️ Portföye Dön", callback_data=f"prop:view:{prop_id}")],
+                ]
+            )
+            await _safe_edit_or_send(
+                query,
+                f"⚠️ <b>{prop['code']}</b> portföyünde fotoğraf yok!\n\n"
+                "Tasarım Stüdyosu için önce en az 1 fotoğraf eklemelisiniz. "
+                "Portföy sahibine <b>\"Fotoğraf Eklenecek\"</b> görevi kaydedildi.",
+                context=context,
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
             return
         kb = InlineKeyboardMarkup(
             [
@@ -4021,6 +4090,33 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         prop_id = int(data.split(":")[2])
         prop = db.get_property(prop_id)
         if not prop:
+            return
+        media = db.get_property_media(prop_id)
+        has_any_media = any(has_media_source(m) for m in media)
+        if not has_any_media:
+            if prop.get("status") not in ("pasif", "satildi"):
+                db.ensure_photo_task(
+                    prop["id"],
+                    prop["code"],
+                    prop["title"],
+                    int(prop.get("created_by") or query.from_user.id),
+                )
+            kb = InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("📸 Portföye Fotoğraf Ekle", callback_data=f"mm:add:{prop_id}")],
+                    [InlineKeyboardButton("📹 Özel Fotoğraf / Ham Video At", callback_data=f"creels:start:{prop_id}")],
+                    [InlineKeyboardButton("⬅️ Portföye Dön", callback_data=f"prop:view:{prop_id}")],
+                ]
+            )
+            await _safe_edit_or_send(
+                query,
+                f"⚠️ <b>{prop['code']}</b> portföyünde kayıtlı fotoğraf/video yok!\n\n"
+                "Reels üretebilmek için önce fotoğraf ekleyin (veya tek seferlik özel medya yükleyin). "
+                "Portföy sahibine <b>\"Fotoğraf Eklenecek\"</b> görevi kaydedildi.",
+                context=context,
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
             return
         active_theme = context.user_data.get("reels_theme", DEFAULT_THEME)
         theme_row = [

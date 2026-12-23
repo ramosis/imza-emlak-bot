@@ -169,6 +169,16 @@ class Database:
                     notes TEXT DEFAULT '',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS photo_tasks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    property_id INTEGER UNIQUE NOT NULL,
+                    property_code TEXT NOT NULL,
+                    property_title TEXT NOT NULL,
+                    assigned_to INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE CASCADE
+                );
                 """
             )
             existing_cols = {
@@ -344,6 +354,8 @@ class Database:
                     now,
                 ),
             )
+            if media_type == "photo":
+                conn.execute("DELETE FROM photo_tasks WHERE property_id = ?", (property_id,))
             return int(cur.lastrowid)
 
     def get_media_by_ids(self, media_ids: List[int]) -> List[Dict[str, Any]]:
@@ -579,6 +591,48 @@ class Database:
     def update_property_status(self, property_id: int, status: str) -> None:
         with self.connect() as conn:
             conn.execute("UPDATE properties SET status = ? WHERE id = ?", (status, property_id))
+            if status in ("pasif", "satildi"):
+                conn.execute("DELETE FROM photo_tasks WHERE property_id = ?", (property_id,))
+
+    def ensure_photo_task(
+        self, property_id: int, property_code: str, property_title: str, assigned_to: int
+    ) -> None:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO photo_tasks (property_id, property_code, property_title, assigned_to, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (property_id, property_code, property_title, int(assigned_to), now),
+            )
+
+    def delete_photo_task_for_property(self, property_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM photo_tasks WHERE property_id = ?", (property_id,))
+
+    def list_photo_tasks(self, user_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            if user_id and not self.is_admin(user_id):
+                rows = conn.execute(
+                    """
+                    SELECT pt.* FROM photo_tasks pt
+                    JOIN properties p ON p.id = pt.property_id
+                    WHERE p.status NOT IN ('pasif', 'satildi') AND pt.assigned_to = ?
+                    ORDER BY pt.id DESC
+                    """,
+                    (int(user_id),),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT pt.* FROM photo_tasks pt
+                    JOIN properties p ON p.id = pt.property_id
+                    WHERE p.status NOT IN ('pasif', 'satildi')
+                    ORDER BY pt.id DESC
+                    """
+                ).fetchall()
+            return [dict(r) for r in rows]
 
     def add_client_request(self, data: Dict[str, Any]) -> Dict[str, Any]:
         now = datetime.now().isoformat(timespec="seconds")
