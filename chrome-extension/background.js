@@ -1,13 +1,16 @@
 const DEFAULT_URL = "http://34.74.169.214:8787";
 const CHUNK_SIZE = 5;
-const DELAY_MIN_MS = 10000;
-const DELAY_MAX_MS = 16000;
-const CHUNK_PAUSE_MS = 25000;
+const READ_MIN_MS = 3500;
+const READ_MAX_MS = 6500;
+const GAP_MIN_MS = 6000;
+const GAP_MAX_MS = 11000;
+const CHUNK_PAUSE_MS = 22000;
 
 let stopRequested = false;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const randDelay = () => DELAY_MIN_MS + Math.floor(Math.random() * (DELAY_MAX_MS - DELAY_MIN_MS));
+const randBetween = (minMs, maxMs) => minMs + Math.floor(Math.random() * (maxMs - minMs));
+const randDelay = () => randBetween(GAP_MIN_MS, GAP_MAX_MS);
 
 async function setRunState(patch) {
   const cur = await chrome.storage.local.get(["batchState"]);
@@ -15,9 +18,10 @@ async function setRunState(patch) {
   await chrome.storage.local.set({ batchState: next });
 }
 
-function waitForTabComplete(tabId, timeoutMs = 20000) {
+async function navigateAndWait(tabId, url, timeoutMs = 20000) {
+  let sawLoading = false;
+  let done = false;
   return new Promise((resolve) => {
-    let done = false;
     const timer = setTimeout(() => {
       if (!done) {
         done = true;
@@ -27,16 +31,17 @@ function waitForTabComplete(tabId, timeoutMs = 20000) {
     }, timeoutMs);
 
     function listener(updatedId, info) {
-      if (updatedId === tabId && info.status === "complete") {
-        if (!done) {
-          done = true;
-          clearTimeout(timer);
-          chrome.tabs.onUpdated.removeListener(listener);
-          resolve(true);
-        }
+      if (updatedId !== tabId) return;
+      if (info.status === "loading") sawLoading = true;
+      if (info.status === "complete" && sawLoading && !done) {
+        done = true;
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(listener);
+        resolve(true);
       }
     }
     chrome.tabs.onUpdated.addListener(listener);
+    chrome.tabs.update(tabId, { url }).catch(() => {});
   });
 }
 
@@ -117,11 +122,13 @@ async function runBatchCollect(items) {
           isError: false,
         });
 
-        if (i > 0) {
-          await chrome.tabs.update(workerTabId, { url: target.url });
+        if (i === 0) {
+          await waitForTabComplete(workerTabId);
+        } else {
+          await navigateAndWait(workerTabId, target.url);
         }
-        await waitForTabComplete(workerTabId);
-        await sleep(1800);
+        // İnsan gibi sayfayı inceleme: bekle -> kaydır -> bekle
+        await sleep(randBetween(2000, 3500));
 
         const isBlocked = await checkAntiBotGate(workerTabId);
         if (isBlocked) {
@@ -133,16 +140,17 @@ async function runBatchCollect(items) {
           return; // Leave tab open for user to inspect
         }
 
-        // Telefonu gizleyen buton varsa tıklayıp görünür yap
+        // Doğal kaydırma + telefonu gizleyen buton varsa tıklama
         try {
           await chrome.scripting.executeScript({
             target: { tabId: workerTabId },
             func: () => {
+              window.scrollBy({ top: 280 + Math.floor(Math.random() * 260), behavior: "smooth" });
               const btns = document.querySelectorAll(".show-phone, .showPhone, [class*='show-phone'], #phoneInfoPart button, .user-info-phones button");
               btns.forEach((b) => { try { b.click(); } catch {} });
             },
           });
-          await sleep(500);
+          await sleep(randBetween(READ_MIN_MS, READ_MAX_MS));
         } catch {
           // ignore
         }
