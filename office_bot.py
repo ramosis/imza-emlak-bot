@@ -334,6 +334,10 @@ def _extract_nb_label(location_text: str) -> str:
     tail_compact = db._tr_norm(tail).replace(" ", "")
     full_compact = db._tr_norm(txt).replace(" ", "")
 
+    # Sahibinden kısaltmaları (örn: G. Kemal Mah. -> Gazi Kemal)
+    if "g.kemal" in tail_compact or "gkemal" in tail_compact or "g.kemal" in full_compact or "gkemal" in full_compact:
+        return "Gazi Kemal"
+
     # Önce son parçada (mahalle kısmında) ara; Alipaşa semt ön ekini ezmek için Alipaşa dışı eşleşmelere öncelik ver
     non_alipasa = [nb for nb in KUTAHYA_MERKEZ_NEIGHBORHOODS if db._tr_norm(nb) != "alipasa"]
     for nb in non_alipasa:
