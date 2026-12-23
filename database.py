@@ -678,7 +678,7 @@ class Database:
             conn.execute("UPDATE client_requests SET active = 0 WHERE id = ?", (req_id,))
 
     def _matches(self, prop: Dict[str, Any], req: Dict[str, Any]) -> bool:
-        if prop.get("listing_type") != req.get("listing_type"):
+        if self._tr_norm(str(prop.get("listing_type") or "")) != self._tr_norm(str(req.get("listing_type") or "")):
             return False
 
         req_ptype = (req.get("property_type") or "").lower().strip()
@@ -710,7 +710,7 @@ class Database:
 
         req_max_price = int(req.get("max_price") or 0)
         prop_price = int(prop.get("price") or 0)
-        if req_max_price > 0 and prop_price > req_max_price:
+        if req_max_price > 0 and prop_price > int(req_max_price * 1.15):
             return False
 
         return True
@@ -1069,18 +1069,20 @@ class Database:
 
     def match_fsbo_with_requests(self, item: Dict[str, Any], flex_ratio: float = 0.15) -> List[Dict[str, Any]]:
         """FSBO ilanını açık müşteri talepleriyle (+%15 fiyat esnekliği ile) karşılaştırır."""
-        text_all = f"{item.get('title', '')} {item.get('url', '')} {item.get('specs_text', '')}".lower()
-        item_type = ""
-        if "kiralik" in text_all or "kiralık" in text_all:
-            item_type = "kiralik"
-        elif "satilik" in text_all or "satılık" in text_all:
-            item_type = "satilik"
+        text_all = self._tr_norm(f"{item.get('title', '')} {item.get('url', '')} {item.get('specs_text', '')}")
         item_price = int(item.get("price") or 0)
+        item_type = ""
+        if "kiralik" in text_all:
+            item_type = "kiralik"
+        elif "satilik" in text_all:
+            item_type = "satilik"
+        elif item_price > 0:
+            item_type = "kiralik" if item_price < 150000 else "satilik"
         item_loc = self._tr_norm(str(item.get("location_text") or item.get("district") or ""))
 
         matches: List[Dict[str, Any]] = []
         for req in self.list_client_requests(limit=80):
-            req_type = (req.get("listing_type") or "").lower()
+            req_type = self._tr_norm(str(req.get("listing_type") or ""))
             if item_type and req_type and item_type != req_type:
                 continue
             req_max = int(req.get("max_price") or 0)
