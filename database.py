@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
@@ -1075,7 +1076,7 @@ class Database:
         elif "satilik" in text_all or "satılık" in text_all:
             item_type = "satilik"
         item_price = int(item.get("price") or 0)
-        item_loc = self._norm_tr(str(item.get("location_text") or item.get("district") or ""))
+        item_loc = self._tr_norm(str(item.get("location_text") or item.get("district") or ""))
 
         matches: List[Dict[str, Any]] = []
         for req in self.list_client_requests(limit=80):
@@ -1086,7 +1087,7 @@ class Database:
             if req_max > 0 and item_price > 0:
                 if item_price > int(req_max * (1.0 + flex_ratio)):
                     continue
-            req_dist = self._norm_tr(str(req.get("district") or ""))
+            req_dist = self._tr_norm(str(req.get("district") or ""))
             if req_dist and item_loc:
                 tokens = [t.strip() for t in re.split(r"[/,\s]+", req_dist) if len(t.strip()) >= 3]
                 if tokens and not any(t in item_loc for t in tokens):
