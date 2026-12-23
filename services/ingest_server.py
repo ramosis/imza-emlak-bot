@@ -262,6 +262,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                             return -1  # authenticated Telegram user but not approved agent
                     except Exception:
                         continue
+                return None
             api_key = self.headers.get("X-Api-Key", "").strip()
             if settings.ingest_api_key and api_key == settings.ingest_api_key:
                 if fallback_uid and not (db.is_admin(fallback_uid) or fallback_uid in db.get_approved_agent_ids()):

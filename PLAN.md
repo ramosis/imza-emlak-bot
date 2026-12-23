@@ -36,13 +36,20 @@
   - Aylık bütçe uyarısı (`imza-free-guard`, `₺1,00` TRY — %50/%90/%100 e-posta bildirimi) aktif.
 - **Resmi İmza GYO Logosu (Çift Tema):**
   - Şeffaf `assets/logo.png` (koyu tema / fotoğraf üstü) ve `assets/logo_dark.png` (krem/açık tema) oluşturuldu; Story, Post, Karusel, Outro ve `SATILDI / KİRALANDI` kartlarına otomatik eklenir.
+- **Telegram Mini App & Tam CRUD + FSBO Odaklanma:**
+  - `X-Telegram-Init-Data` HMAC-SHA256 doğrulaması ve Cloudflare HTTPS tüneli.
+  - FSBO kartları (çoklu fotoğraf galerisi, mahalle/odaklanma filtreleri, `Görüşüldü / Ulaşılamadı / 3 Gün / 1 Hafta / Yayından Kalkınca` notlu takip, `Ofis Arşivi`).
+  - Tam portföy yönetimi (`GET/POST/PATCH /api/listings`, fotoğraf yükleme ve `GET /media/prop/{id}` public HTTPS medya proxy).
+- **Veri Normalizasyonu & Akıllı Eşleştirme (+%15 Bütçe Esnekliği):**
+  - `services/normalizer.py`: Kütahya mahalle alias sözlüğü, mülk tipi çıkarımı (`Villa`, `Arsa`, `Tarla`, `İş Yeri`, vb.), `1+0/Stüdyo`–`5+` oda standardizasyonu.
+  - FSBO ↔ Açık Müşteri Talebi eşleştirmesi ve portföy/FSBO eşleştirmelerinde ortak **+%15 fiyat esnekliği**.
+- **Otomatik Sosyal Medya & WhatsApp Kanal Yayın Kuyruğu:**
+  - `services/social_publisher.py` (Instagram, Facebook, TikTok), `services/whatsapp_publisher.py` (yalnızca `@newsletter` kanalı, DB tabanlı günlük 50 limit), `publish_queue` + `services/publish_worker.py`.
 
 ---
 
 ## 📋 Gelecek İyileştirmeler (Opsiyonel)
-- **Otomatik Sosyal Medya Yayınlama (Make.com / n8n):** Telegram hazır içerik kanalından Instagram / Facebook / TikTok paylaşım otomasyonu (API izinleri/Meta işletme hesabı bağlantısı sonrası).
+- **Harici API Anahtarları & Kalıcı Alan Adı:** `.env` içine `IG_*`, `FB_*`, `TIKTOK_*`, `WAHA_*` bilgilerinin girilmesi ve opsiyonel kalıcı S3/R2 bucket veya sabit alan adı bağlantısı.
 - **Çoklu Dil Desteği:** Almanca ve İngilizce sosyal medya metinleri ile Müşteri Botu dil seçimi.
 - **Kurumsal Marka İnce Ayarları:** Reels arka plan müziği (`assets/music.mp3`) ve `.env` üzerinde gerçek `OFFICE_AUTH_NO` tanımlaması.
 - **Haftalık Ofis Performans Raporu:** Danışman bazlı arama, randevu, portföy kazanım ve satış özetleri.
-- **FSBO ↔ Müşteri Talebi Eşleştirme:** FSBO aramalarındaki ilanlar ile açık müşteri taleplerinin uyuşma ihtimalini karşılaştırma ve eşleşen talebi danışmana gösterme.
-- **Müşteri Talebi Fiyat Esneklik Payı:** Müşteri bütçesine +%10–%15 esneklik payı (ör. 4.000.000 TL arayan müşteri için 4.500.000 TL'ye kadar) tanımlayarak yakın fiyatlı portföy ve FSBO ilanlarını da eşleştirme.
