@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ReplyKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, ReplyKeyboardMarkup, Update, WebAppInfo
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -288,6 +288,25 @@ async def _clear_chat_history(
                     await bot.delete_message(chat_id=chat_id, message_id=mid)
                 except Exception:
                     pass
+
+
+def _get_mini_app_url(uid: int) -> str:
+    if not settings.ingest_api_key:
+        return ""
+    import re
+
+    tunnel_file = Path("data") / "tunnel_url.txt"
+    if tunnel_file.exists():
+        base = tunnel_file.read_text(encoding="utf-8", errors="ignore").strip().rstrip("/")
+        if base.startswith("https://"):
+            return f"{base}/app?key={settings.ingest_api_key}&uid={uid}"
+    log_file = Path("data") / "tunnel.log"
+    if log_file.exists():
+        txt = log_file.read_text(encoding="utf-8", errors="ignore")
+        matches = re.findall(r"https://[a-z0-9-]+\.trycloudflare\.com", txt)
+        if matches:
+            return f"{matches[-1]}/app?key={settings.ingest_api_key}&uid={uid}"
+    return ""
 
 
 def _bottom_reply_kb() -> ReplyKeyboardMarkup:
@@ -2856,16 +2875,18 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             loc_field="district",
             unfinished_statuses={"yeni", "ulasilamadi", "tekrar_ara", "randevu"},
         )
-        kb = InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton("🏘 Mahalle Mahalle Tek Tek Ara (Fotoğraflı)", callback_data="fsbo:nb_list")],
-                [InlineKeyboardButton("➕ Yeni FSBO / İlan Linki Ekle", callback_data="fsbo:add")],
-                [InlineKeyboardButton(f"⏰ Bugün Aranacaklar ({len(due)})", callback_data="fsbo:due")],
-                [InlineKeyboardButton("📋 Tüm FSBO & Eski Kayıtlar", callback_data="fsbo:all")],
-                [InlineKeyboardButton("💬 FSBO İtiraz Karşılama Kartları", callback_data="fsbo:scripts")],
-                [InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")],
-            ]
-        )
+        rows = [
+            [InlineKeyboardButton("🏘 Mahalle Mahalle Tek Tek Ara (Fotoğraflı)", callback_data="fsbo:nb_list")],
+            [InlineKeyboardButton("➕ Yeni FSBO / İlan Linki Ekle", callback_data="fsbo:add")],
+            [InlineKeyboardButton(f"⏰ Bugün Aranacaklar ({len(due)})", callback_data="fsbo:due")],
+            [InlineKeyboardButton("📋 Tüm FSBO & Eski Kayıtlar", callback_data="fsbo:all")],
+            [InlineKeyboardButton("💬 FSBO İtiraz Karşılama Kartları", callback_data="fsbo:scripts")],
+            [InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")],
+        ]
+        mini_url = _get_mini_app_url(query.from_user.id)
+        if mini_url:
+            rows.insert(0, [InlineKeyboardButton("🃏 Mini App: Kaydırmalı FSBO", web_app=WebAppInfo(url=mini_url))])
+        kb = InlineKeyboardMarkup(rows)
         await _safe_edit_or_send(
             query,
             "📞 <b>FSBO & Eski Müşteri Takip (CRM)</b>\n\n"
@@ -4483,14 +4504,23 @@ async def handle_quick_url(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         )
         return
     if txt == "🏘 Mahalle FSBO":
-        kb = InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton("🏘 Mahalle Mahalle Tek Tek Ara (Fotoğraflı)", callback_data="fsbo:nb_list")],
-                [InlineKeyboardButton("⏰ Bugün Aranacaklar", callback_data="fsbo:due")],
-                [InlineKeyboardButton("📋 Tüm FSBO Kayıtları", callback_data="fsbo:all")],
-            ]
-        )
-        if settings.ingest_api_key:
+        rows = [
+            [InlineKeyboardButton("🏘 Mahalle Mahalle Tek Tek Ara (Fotoğraflı)", callback_data="fsbo:nb_list")],
+            [InlineKeyboardButton("⏰ Bugün Aranacaklar", callback_data="fsbo:due")],
+            [InlineKeyboardButton("📋 Tüm FSBO Kayıtları", callback_data="fsbo:all")],
+        ]
+        mini_url = _get_mini_app_url(uid)
+        if mini_url:
+            rows.insert(0, [InlineKeyboardButton("🃏 Mini App: Kaydırmalı FSBO", web_app=WebAppInfo(url=mini_url))])
+        kb = InlineKeyboardMarkup(rows)
+        if mini_url:
+            await update.message.reply_text(
+                "📞 <b>FSBO Arama & Mini App</b>\n\n"
+                "Aşağıdaki <b>🃏 Mini App: Kaydırmalı FSBO</b> butonuna basarak Telegram içinden Tinder tarzı kartlarla hızlıca arama yapabilirsiniz.",
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
+        elif settings.ingest_api_key:
             swipe_url = f"http://34.74.169.214:{settings.ingest_port}/app?key={settings.ingest_api_key}&uid={uid}"
             await update.message.reply_text(
                 f"📞 <b>FSBO Arama & Tinder Kart Modu</b>\n\n"

@@ -166,17 +166,40 @@
         .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
         .join(" — ");
 
-      // Telefon numarası — normal metin + CSS ::before pseudo-element + gizli tel kontrolü
+      // Telefon numarası — normal metin + data-* + CSS ::before/::after pseudo-element + gizli tel kontrolü
       let advertiserPhone = "";
       const phoneNodes = document.querySelectorAll(
-        ".user-info-phones dd, .user-info-phones span, dl.user-info-phones dd, #phoneInfoPart dd, .classifiedUserBox dd, .classifiedUserBox span[class], .classifiedUserContent a[href^='tel:'], [class*='phone']"
+        ".user-info-phones dd, .user-info-phones span, .user-info-phones a, dl.user-info-phones dd, #phoneInfoPart dd, #phoneInfoPart span, .classifiedUserBox dd, .classifiedUserBox span, .classifiedUserBox a, .classifiedUserContent a[href^='tel:'], .classifiedUserContent span, [class*='phone'], [data-phone], [data-content]"
       );
       for (const node of phoneNodes) {
-        const raw = (node.getAttribute && node.getAttribute("href")) || readWithPseudo(node);
-        const candidate = cleanPhone(raw);
-        if (candidate) {
-          advertiserPhone = candidate;
-          break;
+        const candidates = [
+          node.getAttribute && node.getAttribute("href"),
+          node.getAttribute && node.getAttribute("data-phone"),
+          node.getAttribute && node.getAttribute("data-tel"),
+          node.getAttribute && node.getAttribute("data-content"),
+          readWithPseudo(node),
+          cleanText(node),
+        ];
+        try {
+          const b = window.getComputedStyle(node, "::before").getPropertyValue("content");
+          if (b && b !== "none" && b !== "normal") candidates.push(b.replace(/^["']|["']$/g, ""));
+          const a = window.getComputedStyle(node, "::after").getPropertyValue("content");
+          if (a && a !== "none" && a !== "normal") candidates.push(a.replace(/^["']|["']$/g, ""));
+        } catch {}
+        for (const raw of candidates) {
+          const candidate = cleanPhone(raw);
+          if (candidate) {
+            advertiserPhone = candidate;
+            break;
+          }
+        }
+        if (advertiserPhone) break;
+      }
+      if (!advertiserPhone) {
+        const userBox = document.querySelector(".classifiedUserBox, .classifiedUserContent, .user-info-area");
+        if (userBox) {
+          const candidate = cleanPhone(userBox.innerText || "");
+          if (candidate) advertiserPhone = candidate;
         }
       }
       if (!advertiserPhone && document.querySelector(".classifiedNoPhone")) {

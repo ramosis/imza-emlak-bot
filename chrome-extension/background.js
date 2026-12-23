@@ -126,6 +126,20 @@ async function runBatchCollect(items) {
         return; // Leave tab open for user to inspect
       }
 
+      // Telefonu gizleyen buton varsa tıklayıp görünür yap
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: workerTabId },
+          func: () => {
+            const btns = document.querySelectorAll(".show-phone, .showPhone, [class*='show-phone'], #phoneInfoPart button, .user-info-phones button");
+            btns.forEach((b) => { try { b.click(); } catch {} });
+          },
+        });
+        await sleep(500);
+      } catch {
+        // ignore
+      }
+
       const extRes = await chrome.scripting.executeScript({
         target: { tabId: workerTabId },
         files: ["content_extractor.js"],
