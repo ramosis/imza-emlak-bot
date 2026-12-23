@@ -133,14 +133,18 @@ async function syncBatchUI() {
   const stopBtn = document.getElementById("btn-stop");
   const batchBtn = document.getElementById("btn-batch-5");
   if (!batchState) return;
-  if (batchState.running) {
+  const ageMs = Date.now() - (batchState.updatedAt || 0);
+  if (batchState.running && ageMs < 120000) {
     stopBtn.classList.remove("hidden");
     batchBtn.disabled = true;
     setStatus(batchState.message || "⏳ İşleniyor...", false);
   } else {
+    if (batchState.running) {
+      await chrome.storage.local.set({ batchState: { ...batchState, running: false, updatedAt: Date.now() } });
+    }
     stopBtn.classList.add("hidden");
     batchBtn.disabled = false;
-    if (batchState.message && Date.now() - (batchState.updatedAt || 0) < 120000) {
+    if (batchState.message && ageMs < 120000) {
       setStatus(batchState.message, Boolean(batchState.isError));
     }
   }
@@ -169,9 +173,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     setStatus(`⏳ İlk 5 ilan sırayla açılıyor (sekme kapanınca da devam eder)...`);
   });
 
-  document.getElementById("btn-stop").addEventListener("click", () => {
+  document.getElementById("btn-stop").addEventListener("click", async () => {
     chrome.runtime.sendMessage({ type: "STOP_BATCH_COLLECT" });
-    setStatus("⏹ Durduruluyor...");
+    await chrome.storage.local.set({
+      batchState: { running: false, message: "⏹ Durduruldu.", isError: false, updatedAt: Date.now() },
+    });
+    setStatus("⏹ Durduruldu.");
   });
 
   document.getElementById("btn-settings-toggle").addEventListener("click", () => {
