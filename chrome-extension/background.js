@@ -1,7 +1,8 @@
 const DEFAULT_URL = "http://34.74.169.214:8787";
 const CHUNK_SIZE = 5;
-const DELAY_MIN_MS = 4500;
-const DELAY_MAX_MS = 6500;
+const DELAY_MIN_MS = 10000;
+const DELAY_MAX_MS = 16000;
+const CHUNK_PAUSE_MS = 25000;
 
 let stopRequested = false;
 
@@ -203,10 +204,10 @@ async function runBatchCollect(items) {
         await setRunState({
           running: true,
           current: totalDone,
-          message: `✅ Paket ${cIdx + 1}/${chunks.length} bitti (${totalAdded} yeni). Sonraki 5'li başlıyor...`,
+          message: `✅ Paket ${cIdx + 1}/${chunks.length} bitti (${totalAdded} yeni). Rate-limit koruması için ~30 sn bekleniyor...`,
           isError: false,
         });
-        await sleep(randDelay() + 1500);
+        await sleep(CHUNK_PAUSE_MS + Math.floor(Math.random() * 10000));
       }
     }
 
