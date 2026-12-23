@@ -1053,6 +1053,55 @@ class Database:
         with self.connect() as conn:
             conn.execute("UPDATE fsbo_leads SET assigned_to = ? WHERE id = ?", (int(agent_id), fsbo_id))
 
+    def update_fsbo_lead_action(self, fsbo_id: int, status: str, next_call_at: str, note: str = "") -> None:
+        with self.connect() as conn:
+            if note:
+                conn.execute(
+                    "UPDATE fsbo_leads SET status = ?, next_call_at = ?, reminded = 0, notes = TRIM(COALESCE(notes,'') || '\n' || ?) WHERE id = ?",
+                    (status, next_call_at, note, fsbo_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE fsbo_leads SET status = ?, next_call_at = ?, reminded = 0 WHERE id = ?",
+                    (status, next_call_at, fsbo_id),
+                )
+
+    def match_fsbo_with_requests(self, item: Dict[str, Any], flex_ratio: float = 0.15) -> List[Dict[str, Any]]:
+        """FSBO ilanını açık müşteri talepleriyle (+%15 fiyat esnekliği ile) karşılaştırır."""
+        text_all = f"{item.get('title', '')} {item.get('url', '')} {item.get('specs_text', '')}".lower()
+        item_type = ""
+        if "kiralik" in text_all or "kiralık" in text_all:
+            item_type = "kiralik"
+        elif "satilik" in text_all or "satılık" in text_all:
+            item_type = "satilik"
+        item_price = int(item.get("price") or 0)
+        item_loc = self._norm_tr(str(item.get("location_text") or item.get("district") or ""))
+
+        matches: List[Dict[str, Any]] = []
+        for req in self.list_client_requests(limit=80):
+            req_type = (req.get("listing_type") or "").lower()
+            if item_type and req_type and item_type != req_type:
+                continue
+            req_max = int(req.get("max_price") or 0)
+            if req_max > 0 and item_price > 0:
+                if item_price > int(req_max * (1.0 + flex_ratio)):
+                    continue
+            req_dist = self._norm_tr(str(req.get("district") or ""))
+            if req_dist and item_loc:
+                tokens = [t.strip() for t in re.split(r"[/,\s]+", req_dist) if len(t.strip()) >= 3]
+                if tokens and not any(t in item_loc for t in tokens):
+                    continue
+            matches.append(
+                {
+                    "id": req["id"],
+                    "client_name": req.get("client_name") or "Müşteri",
+                    "max_price": req_max,
+                    "district": req.get("district") or "",
+                    "rooms": req.get("rooms") or "",
+                }
+            )
+        return matches
+
     def release_neglected_fsbo_leads(self, overdue_cutoff_iso: str) -> List[Dict[str, Any]]:
         """48 saatten fazla gecikmiş, işlem yapılmamış atanmış FSBO görevlerini ortak havuza düşürür."""
         with self.connect() as conn:

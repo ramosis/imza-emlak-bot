@@ -55,6 +55,19 @@
     .act.unreachable { background: #3b2a1a; color: #fdba74; border: 1px solid #fb923c; }
     .act.recall { background: #e5c67e; color: #12151c; }
     .act.agency { background: #272d3d; color: #cbd5e1; }
+    .tabs, .focus-row {
+      display: flex; gap: 6px; padding: 6px 12px; background: #141923; border-bottom: 1px solid #222b3c; overflow-x: auto; scrollbar-width: none;
+    }
+    .tab-btn, .focus-btn {
+      white-space: nowrap; background: #1c2433; color: #b4bdcc; border: 1px solid #313d54;
+      border-radius: 14px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .tab-btn.active { background: #e5c67e; color: #12151c; border-color: #e5c67e; }
+    .focus-btn.active { background: #1e3a2f; color: #86efac; border-color: #4ade80; }
+    .match-badge {
+      background: rgba(74, 222, 128, 0.14); border: 1px solid #4ade80; color: #86efac;
+      border-radius: 8px; padding: 6px 8px; font-size: 11px; margin-top: 4px; line-height: 1.35;
+    }
     .nav-row {
       display: flex; justify-content: space-between; align-items: center; padding: 6px 14px 0; font-size: 12px; color: #9ea7b5;
     }
@@ -68,6 +81,19 @@
   <div class="top">
     <div class="brand">İMZA GYO • FSBO</div>
     <select id="nb-select"><option value="">Tüm Mahalleler</option></select>
+  </div>
+  <div class="tabs">
+    <button class="tab-btn active" onclick="setTab('cards', this)">🃏 Kartlar</button>
+    <button class="tab-btn" onclick="setTab('recall', this)">⏰ Yeniden Ara</button>
+    <button class="tab-btn" onclick="setTab('agency', this)">🏢 Ofis Arşivi</button>
+  </div>
+  <div class="focus-row">
+    <button class="focus-btn active" onclick="setFocus('all', this)">Tümü</button>
+    <button class="focus-btn" onclick="setFocus('talep_eslesen', this)">🎯 Talep Eşleşen</button>
+    <button class="focus-btn" onclick="setFocus('takas', this)">🔄 Takas</button>
+    <button class="focus-btn" onclick="setFocus('acil', this)">⚡ Acil/Fırsat</button>
+    <button class="focus-btn" onclick="setFocus('satilik', this)">🏷 Satılık</button>
+    <button class="focus-btn" onclick="setFocus('kiralik', this)">🔑 Kiralık</button>
   </div>
   <div class="nav-row">
     <button class="nav-btn" onclick="moveCard(-1)">◀️ Önceki</button>
@@ -97,10 +123,43 @@
     const uid = params.get("uid") || "0";
     let cards = [];
     let idx = 0;
+    let currentTab = "cards";
+    let currentFocus = "all";
+
+    function setTab(t, btn) {
+      currentTab = t;
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      document.getElementById("nb-select").value = "";
+      updateBarForTab();
+      loadCards();
+    }
+
+    function setFocus(f, btn) {
+      currentFocus = f;
+      document.querySelectorAll(".focus-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      loadCards();
+    }
+
+    function updateBarForTab() {
+      const bar = document.querySelector(".bar");
+      if (currentTab === "agency") {
+        bar.innerHTML = `<button class="act contacted" style="grid-column: span 3;" onclick="act('restore_fsbo', 0)">↩️ Yanlışlıkla İşaretlendi — FSBO'ya Geri Al</button>`;
+      } else {
+        bar.innerHTML = `
+          <button class="act contacted" onclick="act('contacted', 15)">✅ Görüşüldü</button>
+          <button class="act unreachable" onclick="act('unreachable', 1)">📵 Ulaşılamadı</button>
+          <button class="act recall" onclick="act('recall_3d', 3)">🗓 3 Gün Sonra</button>
+          <button class="act recall" onclick="act('recall_7d', 7)">📅 1 Hafta Sonra</button>
+          <button class="act recall" onclick="act('recall_expire', 25)">⏳ Yayından Kalkınca</button>
+          <button class="act agency" onclick="act('agency', 0)">🏢 Emlak Ofisi</button>`;
+      }
+    }
 
     async function loadCards() {
       const nb = document.getElementById("nb-select").value;
-      const resp = await fetch(`/api/swipe-cards?uid=${encodeURIComponent(uid)}&nb=${encodeURIComponent(nb)}`, {
+      const resp = await fetch(`/api/swipe-cards?uid=${encodeURIComponent(uid)}&nb=${encodeURIComponent(nb)}&tab=${encodeURIComponent(currentTab)}&focus=${encodeURIComponent(currentFocus)}`, {
         headers: { "X-Api-Key": apiKey }
       });
       const data = await resp.json();
@@ -138,6 +197,9 @@
       const phoneHtml = c.advertiser_phone && !c.advertiser_phone.includes("Gizli")
         ? `<a class="call-btn" href="tel:${c.advertiser_phone.replace(/[^\d+]/g,'')}">📞 Hemen Ara: ${c.advertiser_phone}</a>`
         : `<div class="meta">📞 Telefon: ${c.advertiser_phone || "Belirtilmemiş"}</div>`;
+      const matchHtml = (c.matched_requests && c.matched_requests.length)
+        ? `<div class="match-badge">🎯 <b>${c.matched_requests.length} Müşteri Talebiyle Uyuşuyor</b> (+%15 esneklik): ${c.matched_requests.slice(0,2).map(m => `${m.client_name} (${m.max_price ? Number(m.max_price).toLocaleString('tr-TR') + ' TL' : '-'})`).join(', ')}</div>`
+        : "";
       st.innerHTML = `
         <div class="card" id="active-card">
           ${imgHtml}
@@ -146,6 +208,7 @@
             <div class="title">${c.title}</div>
             <div class="meta">📍 ${c.location_text || "-"} • ${c.specs_text || "-"}</div>
             <div class="meta">👤 ${c.advertiser_name || "-"} • 🗓 ${c.listing_date || "-"}</div>
+            ${matchHtml}
             ${phoneHtml}
             <a class="meta" href="${c.url}" target="_blank" style="color:#93c5fd;margin-top:4px;">🔗 İlanı Tarayıcıda Aç</a>
           </div>
@@ -177,7 +240,7 @@
       await fetch("/api/swipe-action", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Api-Key": apiKey },
-        body: JSON.stringify({ id: c.id, action, days, note, telegram_user_id: parseInt(uid, 10) || 0 })
+        body: JSON.stringify({ id: c.id, source: c.source || "review", action, days, note, telegram_user_id: parseInt(uid, 10) || 0 })
       });
       if (!cards.length) {
         document.getElementById("nb-select").value = "";
