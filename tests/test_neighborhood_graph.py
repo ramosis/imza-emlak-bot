@@ -53,6 +53,8 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
                     "url": "https://www.sahibinden.com/ilan/test-43/detay",
                     "external_id": "1234567",
                     "title": "Test Satılık Villa Bölcek",
+                    "gross_sqm": 180,
+                    "net_sqm": 150,
                     "location_text": "Kütahya / Merkez / Bölcek",
                     "sahibinden_city_id": 43,
                     "sahibinden_town_id": 10,
@@ -61,6 +63,8 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
             )
             self.assertTrue(created)
             self.assertEqual(row["sahibinden_city_id"], 43)
+            self.assertEqual(row["gross_sqm"], 180)
+            self.assertEqual(row["net_sqm"], 150)
 
 
 if __name__ == "__main__":

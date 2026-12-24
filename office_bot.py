@@ -1047,7 +1047,7 @@ async def add_prop_rooms_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     val = query.data.split(":")[1]
     context.user_data["new_prop"]["rooms"] = "" if val == "-" else val
     await query.edit_message_text(
-        "6/11 — <b>Metrekare (m²)</b> yazın (örn: 145):",
+        "6/11 — <b>Brüt / Net Metrekare (m²)</b> yazın (örn: <code>145/120</code> veya sadece <code>145</code>):",
         reply_markup=_cancel_kb(),
         parse_mode=ParseMode.HTML,
     )
@@ -1058,7 +1058,7 @@ async def add_prop_rooms_text(update: Update, context: ContextTypes.DEFAULT_TYPE
     val = update.message.text.strip()
     context.user_data["new_prop"]["rooms"] = "" if val == "-" else val
     await update.message.reply_text(
-        "6/11 — <b>Metrekare (m²)</b> yazın (örn: 145):",
+        "6/11 — <b>Brüt / Net Metrekare (m²)</b> yazın (örn: <code>145/120</code> veya sadece <code>145</code>):",
         reply_markup=_cancel_kb(),
         parse_mode=ParseMode.HTML,
     )
@@ -1066,8 +1066,21 @@ async def add_prop_rooms_text(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 
 async def add_prop_area(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    digits = "".join(ch for ch in update.message.text if ch.isdigit())
-    context.user_data["new_prop"]["area_sqm"] = int(digits) if digits else 0
+    import re as _re
+    nums = [int(n) for n in _re.findall(r"\d+", update.message.text or "")]
+    if len(nums) >= 2:
+        gross_m2, net_m2 = nums[0], nums[1]
+        context.user_data["new_prop"]["gross_sqm"] = gross_m2
+        context.user_data["new_prop"]["net_sqm"] = net_m2
+        context.user_data["new_prop"]["area_sqm"] = net_m2 or gross_m2
+    elif len(nums) == 1:
+        context.user_data["new_prop"]["gross_sqm"] = nums[0]
+        context.user_data["new_prop"]["net_sqm"] = 0
+        context.user_data["new_prop"]["area_sqm"] = nums[0]
+    else:
+        context.user_data["new_prop"]["gross_sqm"] = 0
+        context.user_data["new_prop"]["net_sqm"] = 0
+        context.user_data["new_prop"]["area_sqm"] = 0
     if context.user_data["new_prop"].get("property_type") in LAND_TYPES:
         await update.message.reply_text(
             "8/12 — <b>Fiyat (TL)</b> yazın (örn: 2500000 veya 2.5m):",
@@ -2781,6 +2794,8 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 "district": it.get("location_text") or "Kütahya / Merkez",
                 "property_type": inferred_pt,
                 "price": int(it.get("price") or 0),
+                "gross_sqm": int(it.get("gross_sqm") or 0),
+                "net_sqm": int(it.get("net_sqm") or 0),
                 "listing_url": it["url"],
                 "photo_url": it.get("photo_url") or "",
                 "photo_urls_json": it.get("photo_urls_json") or "[]",

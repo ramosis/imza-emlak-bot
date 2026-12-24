@@ -71,7 +71,16 @@ def format_property_card(prop: Dict[str, Any], include_owner: bool = False) -> s
     specs = []
     if prop.get("rooms"):
         specs.append(f"🛏 {prop['rooms']}")
-    if prop.get("area_sqm"):
+    gross_m2 = int(prop.get("gross_sqm") or 0)
+    net_m2 = int(prop.get("net_sqm") or 0)
+    if gross_m2 or net_m2:
+        m2_parts = []
+        if gross_m2:
+            m2_parts.append(f"Brüt {gross_m2} m²")
+        if net_m2:
+            m2_parts.append(f"Net {net_m2} m²")
+        specs.append("📐 " + " / ".join(m2_parts))
+    elif prop.get("area_sqm"):
         specs.append(f"📐 {prop['area_sqm']} m²")
     if prop.get("floor"):
         specs.append(f"🏢 {prop['floor']}")

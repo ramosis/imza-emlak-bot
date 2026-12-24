@@ -22,7 +22,14 @@ def generate_social_pack(prop: Dict[str, Any], lang: str = "tr") -> Dict[str, st
     city = prop.get("city") or settings.office_city
     location = ", ".join(p for p in [neighborhood, district, city] if p)
     rooms = prop.get("rooms", "")
-    area = f"{prop['area_sqm']} m²" if prop.get("area_sqm") else ""
+    gross_m2 = int(prop.get("gross_sqm") or 0)
+    net_m2 = int(prop.get("net_sqm") or 0)
+    if gross_m2 and net_m2:
+        area = f"Brüt {gross_m2} m² / Net {net_m2} m²"
+    elif gross_m2 or net_m2:
+        area = f"{net_m2 or gross_m2} m²"
+    else:
+        area = f"{prop['area_sqm']} m²" if prop.get("area_sqm") else ""
     floor = prop.get("floor", "")
     features_raw = prop.get("features", "")
     feature_list = [f.strip() for f in features_raw.split(",") if f.strip()]

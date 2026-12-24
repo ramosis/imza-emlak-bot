@@ -131,10 +131,12 @@
               .filter(Boolean)
               .join(" / ")
           : "";
-        const attrs = Array.from(tr.querySelectorAll("td.searchResultsAttributeValue"))
+        const attrsList = Array.from(tr.querySelectorAll("td.searchResultsAttributeValue"))
           .map((td) => cleanText(td))
-          .filter(Boolean)
-          .join(" | ");
+          .filter(Boolean);
+        const attrs = attrsList.join(" | ");
+        const firstM2 = attrsList.find((x) => /^\d{2,5}$/.test(x.replace(/[^\d]/g, "")));
+        const listGross = firstM2 ? parseDigits(firstM2) : 0;
         const hasStore = Boolean(
           tr.querySelector(".store-icon, [title*='Mağaza'], [title*='Emlak'], td.searchResultsTitleValue img")
         );
@@ -152,6 +154,8 @@
           sahibinden_neighborhood_id: pageLocMeta.neighborhood_id || 0,
           listing_date: dateTxt,
           specs_text: attrs,
+          gross_sqm: listGross,
+          net_sqm: 0,
           photo_url: photoUrl.startsWith("http") ? photoUrl : "",
           photo_urls: photoUrl.startsWith("http") ? [photoUrl] : [],
           advertiser_name: "",
@@ -175,6 +179,8 @@
         if (hid) externalId = (hid.value || "").trim();
       }
       const specs = [];
+      let grossSqm = 0;
+      let netSqm = 0;
       document.querySelectorAll(".classifiedInfoList .classifiedInfoItem, .classifiedInfoList li").forEach((row) => {
         const k = cleanText(row.querySelector("dt, strong")).toLowerCase();
         const v = cleanText(row.querySelector("dd, span"));
@@ -182,7 +188,26 @@
         if (k.includes("ilan no") && !externalId) externalId = v.replace(/[^\d]/g, "");
         if (k.includes("ilan tarihi")) listingDate = v;
         if (k.includes("kimden")) kimden = v;
-        if (k.includes("oda") || k.includes("m² (brüt)") || k === "m²") specs.push(v);
+        if (k.includes("oda")) specs.push(v);
+        if (k.includes("brüt")) {
+          const g = parseDigits(v);
+          if (g) {
+            grossSqm = g;
+            specs.push(`Brüt: ${g} m²`);
+          }
+        } else if (k.includes("net")) {
+          const n = parseDigits(v);
+          if (n) {
+            netSqm = n;
+            specs.push(`Net: ${n} m²`);
+          }
+        } else if (k === "m²" || k.includes("m²")) {
+          const a = parseDigits(v);
+          if (a && !grossSqm) {
+            grossSqm = a;
+            specs.push(`${a} m²`);
+          }
+        }
       });
       if (!externalId) {
         const mId = location.pathname.match(/-(\d{7,12})(?:\/|$)/);
@@ -280,6 +305,8 @@
         sahibinden_neighborhood_id: pageLocMeta.neighborhood_id || 0,
         listing_date: listingDate,
         specs_text: specs.join(" | "),
+        gross_sqm: grossSqm,
+        net_sqm: netSqm,
         photo_url: photoUrls[0] || "",
         photo_urls: photoUrls,
         advertiser_name: advertiserName,
@@ -350,6 +377,28 @@
           gSet.add(ogImg.getAttribute("content"));
         }
         const photoUrls = Array.from(gSet).slice(0, 10);
+        let heGross = 0;
+        let heNet = 0;
+        const heSpecs = [];
+        document.querySelectorAll(".spec-item, .adv-info-list li, .detail-info-list li").forEach((li) => {
+          const txt = cleanText(li);
+          const low = txt.toLowerCase();
+          if (low.includes("brüt") && low.includes("net")) {
+            const nums = txt.match(/\d+/g) || [];
+            if (nums[0]) heGross = parseInt(nums[0], 10);
+            if (nums[1]) heNet = parseInt(nums[1], 10);
+          } else if (low.includes("brüt")) {
+            const g = parseDigits(txt);
+            if (g) heGross = g;
+          } else if (low.includes("net")) {
+            const n = parseDigits(txt);
+            if (n) heNet = n;
+          } else if (low.includes("oda") && txt.length < 30) {
+            heSpecs.push(txt);
+          }
+        });
+        if (heGross) heSpecs.push(`Brüt: ${heGross} m²`);
+        if (heNet) heSpecs.push(`Net: ${heNet} m²`);
         items.push({
           url: absUrl(location.href),
           portal: "hepsiemlak",
@@ -358,7 +407,9 @@
           price: parseDigits(cleanText(document.querySelector(".fz24-text, .price"))),
           location_text: cleanText(document.querySelector(".detail-info-location")),
           listing_date: "",
-          specs_text: "",
+          specs_text: heSpecs.join(" | "),
+          gross_sqm: heGross,
+          net_sqm: heNet,
           photo_url: photoUrls[0] || "",
           photo_urls: photoUrls,
           advertiser_name: advertiserName,

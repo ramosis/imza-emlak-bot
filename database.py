@@ -248,6 +248,10 @@ class Database:
                 conn.execute("ALTER TABLE properties ADD COLUMN lat REAL DEFAULT 0")
             if "lng" not in prop_cols:
                 conn.execute("ALTER TABLE properties ADD COLUMN lng REAL DEFAULT 0")
+            if "gross_sqm" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN gross_sqm INTEGER DEFAULT 0")
+            if "net_sqm" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN net_sqm INTEGER DEFAULT 0")
 
             req_cols = {
                 row["name"]
@@ -302,6 +306,10 @@ class Database:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN advertiser_name TEXT DEFAULT ''")
             if "seller_type" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN seller_type TEXT DEFAULT ''")
+            if "gross_sqm" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN gross_sqm INTEGER DEFAULT 0")
+            if "net_sqm" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN net_sqm INTEGER DEFAULT 0")
             try:
                 conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_fsbo_external_id ON fsbo_leads(external_id)"
@@ -328,6 +336,10 @@ class Database:
                 conn.execute("ALTER TABLE review_listings ADD COLUMN sahibinden_town_id INTEGER DEFAULT 0")
             if "sahibinden_neighborhood_id" not in rev_cols:
                 conn.execute("ALTER TABLE review_listings ADD COLUMN sahibinden_neighborhood_id INTEGER DEFAULT 0")
+            if "gross_sqm" not in rev_cols:
+                conn.execute("ALTER TABLE review_listings ADD COLUMN gross_sqm INTEGER DEFAULT 0")
+            if "net_sqm" not in rev_cols:
+                conn.execute("ALTER TABLE review_listings ADD COLUMN net_sqm INTEGER DEFAULT 0")
 
             conn.execute(
                 """
@@ -363,16 +375,19 @@ class Database:
         norm_nb = normalize_neighborhood(data.get("neighborhood", ""))
         norm_lt = normalize_listing_type(data.get("listing_type", "")) or data["listing_type"]
         norm_rooms = normalize_rooms(data.get("rooms", ""))
+        gross_sqm = int(data.get("gross_sqm", 0) or 0)
+        net_sqm = int(data.get("net_sqm", 0) or 0)
+        area_sqm = int(data.get("area_sqm", 0) or 0) or net_sqm or gross_sqm
         with self.connect() as conn:
             code = self._next_property_code(conn)
             cur = conn.execute(
                 """
                 INSERT INTO properties (
                     code, listing_type, property_type, city, district, neighborhood,
-                    title, rooms, area_sqm, floor, price, currency, features,
+                    title, rooms, area_sqm, gross_sqm, net_sqm, floor, price, currency, features,
                     description, owner_name, owner_phone, owner_notes,
                     status, created_by, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     code,
@@ -383,7 +398,9 @@ class Database:
                     norm_nb,
                     data["title"],
                     norm_rooms,
-                    int(data.get("area_sqm", 0) or 0),
+                    area_sqm,
+                    gross_sqm,
+                    net_sqm,
                     data.get("floor", ""),
                     int(data.get("price", 0) or 0),
                     data.get("currency", "TL"),
@@ -554,6 +571,8 @@ class Database:
             "neighborhood",
             "rooms",
             "area_sqm",
+            "gross_sqm",
+            "net_sqm",
             "floor",
             "price",
             "title",
@@ -1104,10 +1123,10 @@ class Database:
                 """
                 INSERT INTO fsbo_leads (
                     created_by, assigned_to, owner_name, phone, district, neighborhood, neighborhood_std,
-                    property_type, price, listing_url, photo_url, photo_urls_json,
+                    property_type, price, gross_sqm, net_sqm, listing_url, photo_url, photo_urls_json,
                     external_id, specs_text, advertiser_name, seller_type,
                     next_call_at, status, notes, reminded, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     int(data.get("created_by", 0) or 0),
@@ -1119,6 +1138,8 @@ class Database:
                     nb_std,
                     inferred_ptype,
                     int(data.get("price", 0) or 0),
+                    int(data.get("gross_sqm", 0) or 0),
+                    int(data.get("net_sqm", 0) or 0),
                     data.get("listing_url", ""),
                     cover,
                     _json.dumps(clean_urls, ensure_ascii=False),
@@ -1508,7 +1529,7 @@ class Database:
                     updates["photo_urls_json"] = urls_json
                 if data.get("price") and int(data["price"]) > 0 and int(data["price"]) != int(ex.get("price") or 0):
                     updates["price"] = int(data["price"])
-                for id_field in ("sahibinden_city_id", "sahibinden_town_id", "sahibinden_neighborhood_id"):
+                for id_field in ("sahibinden_city_id", "sahibinden_town_id", "sahibinden_neighborhood_id", "gross_sqm", "net_sqm"):
                     id_val = int(data.get(id_field) or 0)
                     if id_val > 0 and id_val != int(ex.get(id_field) or 0):
                         updates[id_field] = id_val
@@ -1528,12 +1549,12 @@ class Database:
             cur = conn.execute(
                 """
                 INSERT INTO review_listings (
-                    url, portal, external_id, title, price, location_text,
+                    url, portal, external_id, title, price, gross_sqm, net_sqm, location_text,
                     sahibinden_city_id, sahibinden_town_id, sahibinden_neighborhood_id,
                     listing_date, specs_text, photo_url, photo_urls_json,
                     advertiser_name, advertiser_phone, seller_type,
                     status, assigned_to, added_by, notes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 """,
                 (
                     url,
@@ -1541,6 +1562,8 @@ class Database:
                     ext_id,
                     data.get("title", "İncelenecek İlan"),
                     int(data.get("price", 0) or 0),
+                    int(data.get("gross_sqm", 0) or 0),
+                    int(data.get("net_sqm", 0) or 0),
                     data.get("location_text", ""),
                     int(data.get("sahibinden_city_id") or 0),
                     int(data.get("sahibinden_town_id") or 0),

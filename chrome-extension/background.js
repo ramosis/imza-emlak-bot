@@ -18,6 +18,38 @@ async function setRunState(patch) {
   await chrome.storage.local.set({ batchState: next });
 }
 
+async function waitForTabComplete(tabId, timeoutMs = 20000) {
+  try {
+    const t = await chrome.tabs.get(tabId);
+    if (t && t.status === "complete") {
+      await sleep(800);
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const timer = setTimeout(() => {
+      if (!done) {
+        done = true;
+        chrome.tabs.onUpdated.removeListener(listener);
+        resolve(false);
+      }
+    }, timeoutMs);
+
+    function listener(updatedId, info) {
+      if (updatedId === tabId && info.status === "complete" && !done) {
+        done = true;
+        clearTimeout(timer);
+        chrome.tabs.onUpdated.removeListener(listener);
+        resolve(true);
+      }
+    }
+    chrome.tabs.onUpdated.addListener(listener);
+  });
+}
+
 async function navigateAndWait(tabId, url, timeoutMs = 20000) {
   let sawLoading = false;
   let done = false;

@@ -403,6 +403,8 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                             "source": "recall",
                             "title": x.get("owner_name") or "FSBO Kaydı",
                             "price": x.get("price") or 0,
+                            "gross_sqm": x.get("gross_sqm") or 0,
+                            "net_sqm": x.get("net_sqm") or 0,
                             "location_text": x.get("district") or "",
                             "neighborhood_std": x.get("neighborhood_std") or "",
                             "specs_text": x.get("specs_text") or f"Durum: {x.get('status')} | Not: {x.get('notes') or '-'}",
@@ -614,9 +616,11 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 self._send_json(404, {"ok": False, "error": "not_found"})
                 return
             allowed_patch = {}
-            for k in ("title", "price", "status", "description", "features", "rooms", "area_sqm", "floor", "neighborhood", "district", "eids_code", "portal_url", "listing_type", "property_type"):
+            for k in ("title", "price", "status", "description", "features", "rooms", "area_sqm", "gross_sqm", "net_sqm", "floor", "neighborhood", "district", "eids_code", "portal_url", "listing_type", "property_type"):
                 if k in data and data[k] is not None:
                     allowed_patch[k] = data[k]
+            if ("gross_sqm" in allowed_patch or "net_sqm" in allowed_patch) and "area_sqm" not in allowed_patch:
+                allowed_patch["area_sqm"] = int(allowed_patch.get("net_sqm") or prop.get("net_sqm") or allowed_patch.get("gross_sqm") or prop.get("gross_sqm") or prop.get("area_sqm") or 0)
             if not allowed_patch:
                 self._send_json(400, {"ok": False, "error": "no_fields"})
                 return
@@ -649,7 +653,9 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "neighborhood": data.get("neighborhood") or "",
                         "title": str(data["title"]).strip()[:140],
                         "rooms": str(data.get("rooms") or ""),
-                        "area_sqm": int(data.get("area_sqm") or 0),
+                        "area_sqm": int(data.get("area_sqm") or data.get("net_sqm") or data.get("gross_sqm") or 0),
+                        "gross_sqm": int(data.get("gross_sqm") or 0),
+                        "net_sqm": int(data.get("net_sqm") or 0),
                         "floor": str(data.get("floor") or ""),
                         "price": int(data.get("price") or 0),
                         "features": str(data.get("features") or ""),
@@ -820,6 +826,8 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                             "district": it.get("location_text") or "Kütahya / Merkez",
                             "property_type": inferred_pt,
                             "price": int(it.get("price") or 0),
+                            "gross_sqm": int(it.get("gross_sqm") or 0),
+                            "net_sqm": int(it.get("net_sqm") or 0),
                             "listing_url": it["url"],
                             "photo_url": it.get("photo_url") or "",
                             "photo_urls_json": it.get("photo_urls_json") or "[]",
@@ -1036,6 +1044,8 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "external_id": str(raw_item.get("external_id") or ext_id),
                         "title": str(raw_item.get("title") or guess_title_from_url(norm_url))[:160],
                         "price": int(raw_item.get("price") or 0),
+                        "gross_sqm": int(raw_item.get("gross_sqm") or 0),
+                        "net_sqm": int(raw_item.get("net_sqm") or 0),
                         "location_text": clean_loc[:120],
                         "sahibinden_city_id": c_id,
                         "sahibinden_town_id": t_id,

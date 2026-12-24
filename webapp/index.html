@@ -331,6 +331,10 @@
       const matchHtml = (c.matched_requests && c.matched_requests.length)
         ? `<div class="match-badge">🎯 <b>${c.matched_requests.length} Müşteri Talebiyle Uyuşuyor</b> (+%15 esneklik): ${c.matched_requests.slice(0,2).map(m => `${m.client_name} (${m.max_price ? Number(m.max_price).toLocaleString('tr-TR') + ' TL' : '-'})`).join(', ')}</div>`
         : "";
+      const m2Bits = [];
+      if (c.gross_sqm) m2Bits.push(`Brüt: ${c.gross_sqm} m²`);
+      if (c.net_sqm) m2Bits.push(`Net: ${c.net_sqm} m²`);
+      const m2Line = m2Bits.length ? `<div class="meta">📐 <b>${m2Bits.join(" • ")}</b></div>` : "";
       st.innerHTML = `
         <div class="card" id="active-card">
           ${imgHtml}
@@ -338,6 +342,7 @@
             <div class="price">${c.price ? Number(c.price).toLocaleString("tr-TR") + " TL" : "Fiyat Yok"}</div>
             <div class="title">${c.title}</div>
             <div class="meta">📍 ${c.location_text || "-"} • ${c.specs_text || "-"}</div>
+            ${m2Line}
             <div class="meta">👤 ${c.advertiser_name || "-"} • 🗓 ${c.listing_date || "-"}</div>
             ${oppHtml}
             ${matchHtml}
@@ -385,15 +390,20 @@
       const data = await resp.json();
       const items = data.items || [];
       if (!items.length) { st.innerHTML = '<div class="empty">Portföy bulunamadı. "➕ Yeni İlan" ile ekleyebilirsiniz.</div>'; return; }
-      const html = items.map(p => `
+      const html = items.map(p => {
+        const m2Txt = (p.gross_sqm || p.net_sqm)
+          ? `Brüt ${p.gross_sqm || '-'} / Net ${p.net_sqm || '-'} m²`
+          : (p.area_sqm ? `${p.area_sqm} m²` : '-');
+        return `
         <div class="prop-row" style="cursor:pointer;" onclick="openListingDetail(${p.id})">
           <img class="prop-thumb" src="${p.cover_url || ''}" onerror="this.style.visibility='hidden'" />
           <div class="prop-info">
             <div class="prop-code">${p.code} • ${p.property_type} (${p.listing_type === 'kiralik' ? 'Kiralık' : 'Satılık'})</div>
             <div class="title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.title}</div>
-            <div class="meta">💰 ${Number(p.price || 0).toLocaleString("tr-TR")} TL • 📍 ${p.neighborhood || p.district || '-'} • 📷 ${p.media_count || 0}</div>
+            <div class="meta">💰 ${Number(p.price || 0).toLocaleString("tr-TR")} TL • 📐 ${m2Txt} • 📍 ${p.neighborhood || p.district || '-'}</div>
           </div>
-        </div>`).join("");
+        </div>`;
+      }).join("");
       st.innerHTML = `<div class="list-scroll">${html}</div>`;
     }
 
@@ -429,6 +439,10 @@
                 </select>
               </div>
               <div class="form-row">
+                <input id="ed-gross" type="number" value="${p.gross_sqm || p.area_sqm || 0}" placeholder="Brüt m²" />
+                <input id="ed-net" type="number" value="${p.net_sqm || 0}" placeholder="Net m²" />
+              </div>
+              <div class="form-row">
                 <input id="ed-nb" value="${(p.neighborhood || '').replace(/"/g,'&quot;')}" placeholder="Mahalle" />
                 <input id="ed-eids" value="${(p.eids_code || '').replace(/"/g,'&quot;')}" placeholder="EİDS Kodu" />
               </div>
@@ -462,6 +476,8 @@
         telegram_user_id: parseInt(uid, 10) || 0,
         title: document.getElementById("ed-title").value.trim(),
         price: parseInt(document.getElementById("ed-price").value || "0", 10),
+        gross_sqm: parseInt(document.getElementById("ed-gross").value || "0", 10),
+        net_sqm: parseInt(document.getElementById("ed-net").value || "0", 10),
         status: document.getElementById("ed-status").value,
         neighborhood: document.getElementById("ed-nb").value.trim(),
         eids_code: document.getElementById("ed-eids").value.trim(),
@@ -531,7 +547,8 @@
             </div>
             <div class="form-row">
               <input id="nw-rooms" placeholder="Oda (ör. 3+1)" />
-              <input id="nw-sqm" type="number" placeholder="m²" />
+              <input id="nw-gross" type="number" placeholder="Brüt m²" />
+              <input id="nw-net" type="number" placeholder="Net m²" />
               <input id="nw-price" type="number" placeholder="Fiyat TL" />
             </div>
             <button class="act contacted" onclick="createListing()">✅ Portföyü Kaydet</button>
@@ -549,7 +566,8 @@
         district: document.getElementById("nw-dist").value.trim(),
         neighborhood: document.getElementById("nw-nb").value.trim(),
         rooms: document.getElementById("nw-rooms").value.trim(),
-        area_sqm: parseInt(document.getElementById("nw-sqm").value || "0", 10),
+        gross_sqm: parseInt(document.getElementById("nw-gross").value || "0", 10),
+        net_sqm: parseInt(document.getElementById("nw-net").value || "0", 10),
         price: parseInt(document.getElementById("nw-price").value || "0", 10),
       };
       if (!payload.title) { document.getElementById("nw-msg").textContent = "⚠️ Başlık zorunludur."; return; }
