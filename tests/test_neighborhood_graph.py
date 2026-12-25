@@ -69,32 +69,32 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
 
     def test_review_detail_syncs_existing_fsbo_and_filters(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            d = Database(Path(td) / "sync.db")
+            # İlk gönderim doğrudan fsbo_leads'e yeni (incelenmemiş) olarak girmeli; ikon URL'leri elenmeli
+            d2 = Database(Path(td) / "sync.db")
             url = "https://www.sahibinden.com/ilan/emlak-konut-satilik-987654321/detay"
-            d.upsert_review_listing(
-                {
-                    "url": url,
-                    "external_id": "987654321",
-                    "title": "Zafertepe Satılık 3+1 Daire",
-                    "price": 3200000,
-                    "location_text": "Kütahya / Merkez / Zafertepe",
-                }
+            res0 = d2.upsert_fsbo_batch(
+                [
+                    {
+                        "url": url,
+                        "external_id": "987654321",
+                        "title": "Zafertepe Satılık 3+1 Daire",
+                        "price": 3200000,
+                        "gross_sqm": 145,
+                        "location_text": "Kütahya / Merkez / Zafertepe",
+                        "photo_url": "https://s0.shbdn.com/assets/images/iconHasMegaPhotoLarge:abc.png",
+                        "photo_urls": ["https://s0.shbdn.com/assets/images/iconHasMegaPhotoLarge:abc.png"],
+                    }
+                ]
             )
-            fsbo = d.add_fsbo_lead(
-                {
-                    "owner_name": "İlan Sahibi",
-                    "phone": "",
-                    "district": "Kütahya / Merkez / Zafertepe",
-                    "property_type": "Daire",
-                    "price": 3200000,
-                    "listing_url": url,
-                    "external_id": "",
-                }
-            )
+            self.assertEqual(len(res0["added_items"]), 1)
+            fsbo = res0["added_items"][0]
+            self.assertEqual(fsbo["status"], "yeni")
             self.assertEqual(fsbo["phone"], "")
+            self.assertEqual(fsbo["photo_url"], "")
+            self.assertEqual(fsbo["photo_urls_json"], "[]")
 
-            # Detay + telefon sonradan geldiginde hem updated_items'a dusmeli hem fsbo_leads guncellenmeli
-            res = d.upsert_review_listings_batch(
+            # Detay + telefon + çoklu fotoğraf sonradan geldiğinde doğrudan aynı FSBO kaydını güncellemeli
+            res = d2.upsert_fsbo_batch(
                 [
                     {
                         "url": url,
@@ -108,22 +108,24 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
                         "advertiser_phone": "0555 123 45 67",
                         "seller_type": "Sahibinden",
                         "photo_urls": [
-                            "https://i0.shbdn.com/photos/1.jpg",
-                            "https://i0.shbdn.com/photos/2.jpg",
+                            "https://i0.shbdn.com/photos/1/thmb_a.jpg",
+                            "https://i0.shbdn.com/photos/2/x5_b.jpg",
                         ],
                     }
                 ]
             )
             self.assertEqual(len(res["updated_items"]), 1)
             self.assertEqual(res["skipped"], 0)
-            updated_fsbo = d.get_fsbo_lead(fsbo["id"])
+            updated_fsbo = d2.get_fsbo_lead(fsbo["id"])
             self.assertEqual(updated_fsbo["phone"], "0555 123 45 67")
             self.assertEqual(updated_fsbo["owner_name"], "Mehmet Bey")
+            self.assertEqual(updated_fsbo["title"], "Zafertepe Satılık 3+1 Daire")
             self.assertEqual(updated_fsbo["gross_sqm"], 145)
             self.assertEqual(updated_fsbo["net_sqm"], 125)
             self.assertEqual(updated_fsbo["price"], 3150000)
             self.assertEqual(updated_fsbo["external_id"], "987654321")
-            self.assertIn("https://i0.shbdn.com/photos/2.jpg", updated_fsbo["photo_urls_json"])
+            self.assertIn("https://i0.shbdn.com/photos/1/x5_a.jpg", updated_fsbo["photo_urls_json"])
+            self.assertIn("https://i0.shbdn.com/photos/2/x5_b.jpg", updated_fsbo["photo_urls_json"])
 
             # Oda + fiyat filtresi testleri
             item_31 = {"title": "Merkez Daire", "specs_text": "3+1 | Brüt: 145 m²", "price": 3150000}
@@ -184,6 +186,71 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
             )
             self.assertEqual(row_comp["status"], "emlak_ofisi")
             self.assertEqual(row_comp["advertiser_name"], "ABC Emlak — Hasan K.")
+
+    def test_review_migration_to_fsbo_and_photo_sanitization(self) -> None:
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "mig.db"
+            conn = sqlite3.connect(str(db_path))
+            conn.executescript(
+                """
+                CREATE TABLE review_listings (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    url TEXT UNIQUE NOT NULL,
+                    portal TEXT DEFAULT 'sahibinden',
+                    external_id TEXT DEFAULT '',
+                    title TEXT NOT NULL,
+                    price INTEGER DEFAULT 0,
+                    location_text TEXT DEFAULT '',
+                    listing_date TEXT DEFAULT '',
+                    specs_text TEXT DEFAULT '',
+                    photo_url TEXT DEFAULT '',
+                    photo_urls_json TEXT DEFAULT '[]',
+                    advertiser_name TEXT DEFAULT '',
+                    advertiser_phone TEXT DEFAULT '',
+                    seller_type TEXT DEFAULT '',
+                    status TEXT DEFAULT 'yeni',
+                    assigned_to INTEGER DEFAULT 0,
+                    added_by INTEGER DEFAULT 0,
+                    notes TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                INSERT INTO review_listings (url, external_id, title, price, location_text, photo_url, photo_urls_json, status, created_at)
+                VALUES
+                  ('https://www.sahibinden.com/ilan/emlak-konut-satilik-111222333/detay', '111222333', 'Satılık 3+1 Sporkent', 3500000, 'Kütahya / Merkez / Dumlupınar',
+                   'https://s0.shbdn.com/assets/images/iconHasMegaPhotoLarge:123.png',
+                   '["https://s0.shbdn.com/assets/images/iconHasMegaPhotoLarge:123.png"]', 'yeni', '2026-12-25T10:00:00'),
+                  ('https://www.sahibinden.com/ilan/emlak-konut-kiralik-444555666/detay', '444555666', 'Ofis Kiralık Daire', 18000, 'Kütahya / Merkez / Meydan',
+                   'https://i0.shbdn.com/photos/44/lthmb_test.jpg',
+                   '["https://i0.shbdn.com/photos/44/lthmb_test.jpg"]', 'emlak_ofisi', '2026-12-25T10:01:00');
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            d = Database(db_path)
+            yeni_rows = d.list_fsbo_leads(status="yeni", exclude_agency=True, limit=50)
+            agency_rows = d.list_fsbo_leads(status="emlak_ofisi", exclude_agency=False, limit=50)
+            self.assertEqual(len(yeni_rows), 1)
+            self.assertEqual(yeni_rows[0]["title"], "Satılık 3+1 Sporkent")
+            self.assertEqual(yeni_rows[0]["photo_url"], "")
+            self.assertEqual(yeni_rows[0]["photo_urls_json"], "[]")
+            self.assertEqual(len(agency_rows), 1)
+            self.assertEqual(agency_rows[0]["photo_url"], "https://i0.shbdn.com/photos/44/x5_test.jpg")
+
+            # İkinci başlatmada mükerrer satır üretilmemeli
+            d2 = Database(db_path)
+            self.assertEqual(len(d2.list_fsbo_leads(status="yeni", exclude_agency=True, limit=50)), 1)
+            self.assertEqual(len(d2.list_fsbo_leads(status="emlak_ofisi", exclude_agency=False, limit=50)), 1)
+
+            # Yeniden Ara sorgusu yalnızca aranmış/hatırlatmalı kayıtları dönmeli, 'yeni' dönmemeli
+            recall_before = d2.list_fsbo_leads_by_statuses(["ulasilamadi", "tekrar_ara", "gorusuldu", "randevu"])
+            self.assertEqual(recall_before, [])
+            d2.update_fsbo_lead_action(yeni_rows[0]["id"], "tekrar_ara", "2026-12-28T10:00:00")
+            recall_after = d2.list_fsbo_leads_by_statuses(["ulasilamadi", "tekrar_ara", "gorusuldu", "randevu"])
+            self.assertEqual(len(recall_after), 1)
+            self.assertEqual(d2.list_fsbo_leads(status="yeni", exclude_agency=True, limit=50), [])
 
 
 if __name__ == "__main__":

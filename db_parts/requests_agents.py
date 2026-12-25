@@ -1,0 +1,352 @@
+from __future__ import annotations
+
+import json as _json
+import re
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, Generator, List, Optional
+
+from config import DB_PATH, settings
+from services.normalizer import (
+    BUDGET_FLEXIBILITY,
+    budget_ok,
+    normalize_listing_type,
+    normalize_neighborhood,
+    normalize_property_type,
+    normalize_rooms,
+    parse_location_text,
+    rooms_match,
+    tr_norm,
+)
+
+
+class RequestsAgentsMixin:
+    def add_client_request(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO client_requests (
+                    telegram_user_id, client_name, phone, listing_type,
+                    property_type, city, district, neighborhood,
+                    rooms, max_price, notes, source, created_by, active, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                """,
+                (
+                    int(data.get("telegram_user_id", 0) or 0),
+                    data["client_name"],
+                    data.get("phone", ""),
+                    data["listing_type"],
+                    data.get("property_type", ""),
+                    data.get("city", ""),
+                    data.get("district", ""),
+                    data.get("neighborhood", ""),
+                    data.get("rooms", ""),
+                    int(data.get("max_price", 0) or 0),
+                    data.get("notes", ""),
+                    data.get("source", "office"),
+                    int(data.get("created_by", 0) or 0),
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM client_requests WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            return dict(row)
+
+    def get_client_request(self, req_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM client_requests WHERE id = ?", (req_id,)).fetchone()
+            return dict(row) if row else None
+
+    def close_client_request(self, req_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE client_requests SET active = 0 WHERE id = ?", (req_id,))
+
+    def _matches(self, prop: Dict[str, Any], req: Dict[str, Any]) -> bool:
+        if tr_norm(str(prop.get("listing_type") or "")) != tr_norm(str(req.get("listing_type") or "")):
+            return False
+
+        req_ptype = tr_norm(req.get("property_type") or "")
+        if req_ptype and req_ptype != "farketmez":
+            if req_ptype != tr_norm(prop.get("property_type") or ""):
+                return False
+
+        req_city = tr_norm(req.get("city") or "")
+        if req_city and req_city != "farketmez":
+            if req_city not in tr_norm(prop.get("city") or ""):
+                return False
+
+        req_district = tr_norm(req.get("district") or "")
+        if req_district and req_district != "farketmez":
+            prop_dist = tr_norm(prop.get("district") or "")
+            prop_nb = tr_norm(normalize_neighborhood(prop.get("neighborhood") or ""))
+            if req_district not in prop_dist and req_district not in prop_nb:
+                return False
+
+        req_nb = tr_norm(normalize_neighborhood(req.get("neighborhood") or ""))
+        if req_nb and req_nb != "farketmez":
+            prop_nb = tr_norm(normalize_neighborhood(prop.get("neighborhood") or ""))
+            if req_nb not in prop_nb:
+                return False
+
+        if not rooms_match(prop.get("rooms") or "", req.get("rooms") or ""):
+            return False
+
+        req_max_price = int(req.get("max_price") or 0)
+        prop_price = int(prop.get("price") or 0)
+        if not budget_ok(prop_price, req_max_price, BUDGET_FLEXIBILITY):
+            return False
+
+        return True
+
+    def find_matching_requests(self, prop: Dict[str, Any]) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM client_requests WHERE active = 1 AND listing_type = ? ORDER BY id DESC",
+                (prop["listing_type"],),
+            ).fetchall()
+        return [dict(r) for r in rows if self._matches(prop, dict(r))]
+
+    def find_matching_properties(self, req: Dict[str, Any]) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM properties WHERE status = 'aktif' AND listing_type = ? ORDER BY id DESC",
+                (req["listing_type"],),
+            ).fetchall()
+        return [dict(r) for r in rows if self._matches(dict(r), req)]
+
+    def list_client_requests(self, limit: int = 20) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM client_requests WHERE active = 1 ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def add_seller_lead(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO seller_leads (
+                    telegram_user_id, name, phone, listing_type, district, details, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'yeni', ?)
+                """,
+                (
+                    int(data.get("telegram_user_id", 0) or 0),
+                    data["name"],
+                    data.get("phone", ""),
+                    data["listing_type"],
+                    data.get("district", ""),
+                    data.get("details", ""),
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM seller_leads WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            return dict(row)
+
+    def list_seller_leads(self, only_open: bool = True, limit: int = 20) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            if only_open:
+                rows = conn.execute(
+                    "SELECT * FROM seller_leads WHERE status != 'kapali' ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM seller_leads ORDER BY id DESC LIMIT ?", (limit,)
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_seller_lead(self, lead_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM seller_leads WHERE id = ?", (lead_id,)).fetchone()
+            return dict(row) if row else None
+
+    def update_seller_lead_status(self, lead_id: int, status: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE seller_leads SET status = ? WHERE id = ?", (status, lead_id))
+
+    # -------------------- DANIŞMAN YÖNETİMİ --------------------
+
+    def get_agent(self, user_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM agents WHERE telegram_user_id = ?", (user_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def is_admin(self, user_id: int) -> bool:
+        if user_id in settings.admin_ids:
+            return True
+        ag = self.get_agent(user_id)
+        return bool(ag and ag["role"] == "admin" and ag["status"] == "approved")
+
+    def is_approved_agent(self, user_id: int) -> bool:
+        if user_id in settings.admin_ids or user_id in settings.agent_ids:
+            return True
+        ag = self.get_agent(user_id)
+        return bool(ag and ag["status"] == "approved")
+
+    def upsert_agent_request(self, user_id: int, full_name: str, phone: str) -> Dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO agents (telegram_user_id, full_name, phone, role, status, created_at)
+                VALUES (?, ?, ?, 'agent', 'pending', ?)
+                ON CONFLICT(telegram_user_id) DO UPDATE SET
+                    full_name = excluded.full_name,
+                    phone = excluded.phone,
+                    status = CASE WHEN agents.role = 'admin' THEN 'approved' ELSE 'pending' END
+                """,
+                (user_id, full_name, phone, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM agents WHERE telegram_user_id = ?", (user_id,)
+            ).fetchone()
+            return dict(row)
+
+    def set_agent_status(self, user_id: int, status: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE agents SET status = ? WHERE telegram_user_id = ?", (status, user_id)
+            )
+
+    @staticmethod
+    def _tr_norm(text: str) -> str:
+        t = (text or "").strip().lower()
+        for src, dst in (
+            ("ç", "c"),
+            ("ğ", "g"),
+            ("ı", "i"),
+            ("i̇", "i"),
+            ("ö", "o"),
+            ("ş", "s"),
+            ("ü", "u"),
+        ):
+            t = t.replace(src, dst)
+        return t
+
+    @classmethod
+    def _matches_any_region(cls, location_text: str, regions: List[str]) -> bool:
+        if not regions:
+            return False
+        norm_loc = cls._tr_norm(location_text)
+        if not norm_loc:
+            return False
+        return any(cls._tr_norm(r) in norm_loc for r in regions if r.strip())
+
+    def set_agent_regions(self, user_id: int, regions: List[str]) -> None:
+        cleaned = []
+        seen = set()
+        for r in regions:
+            val = r.strip()
+            key = self._tr_norm(val)
+            if val and key not in seen:
+                seen.add(key)
+                cleaned.append(val)
+        csv = ", ".join(cleaned)
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE agents SET assigned_regions = ? WHERE telegram_user_id = ?",
+                (csv, user_id),
+            )
+
+    def get_agent_regions(self, user_id: int) -> List[str]:
+        ag = self.get_agent(user_id)
+        if not ag:
+            return []
+        raw = ag.get("assigned_regions") or ""
+        return [p.strip() for p in raw.split(",") if p.strip()]
+
+    def get_other_agents_regions(self, exclude_user_id: int) -> List[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT assigned_regions FROM agents WHERE status = 'approved' AND role != 'admin' AND telegram_user_id != ?",
+                (exclude_user_id,),
+            ).fetchall()
+        out: List[str] = []
+        for r in rows:
+            raw = r["assigned_regions"] or ""
+            out.extend(p.strip() for p in raw.split(",") if p.strip())
+        return out
+
+    def find_region_owner(self, location_text: str) -> Optional[int]:
+        if not location_text:
+            return None
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT telegram_user_id, assigned_regions FROM agents WHERE status = 'approved' AND role != 'admin' AND assigned_regions != ''"
+            ).fetchall()
+        for r in rows:
+            regs = [p.strip() for p in (r["assigned_regions"] or "").split(",") if p.strip()]
+            if self._matches_any_region(location_text, regs):
+                return int(r["telegram_user_id"])
+        return None
+
+    def filter_items_for_agent(
+        self,
+        user_id: int,
+        items: List[Dict[str, Any]],
+        loc_field: str,
+        unfinished_statuses: set[str],
+    ) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        """
+        Bölge izolasyonu ve öncelik kuralı:
+        1. Admin her şeyi görür.
+        2. Başka bir danışmana atanmış bölgedeki kayıtlar diğer danışmanlara ASLA gösterilmez.
+        3. Danışmanın kendi atanmış bölgelerinde bitmemiş kaydı varsa, diğer bölgeler gizlenir.
+        """
+        if self.is_admin(user_id):
+            return items, {"restricted_to_own": False, "my_regions": []}
+
+        # Tek kişiye atanmış görevleri başka danışmanlardan gizle (havuzdakiler assigned_to=0 herkesçe görülebilir)
+        items = [
+            it for it in items
+            if not it.get("assigned_to") or int(it.get("assigned_to") or 0) == user_id
+        ]
+
+        my_regions = self.get_agent_regions(user_id)
+        claimed_by_others = self.get_other_agents_regions(user_id)
+
+        allowed = [
+            it for it in items
+            if not self._matches_any_region(str(it.get(loc_field) or ""), claimed_by_others)
+        ]
+
+        if not my_regions:
+            return allowed, {"restricted_to_own": False, "my_regions": []}
+
+        own_items = [
+            it for it in allowed
+            if self._matches_any_region(str(it.get(loc_field) or ""), my_regions)
+        ]
+        has_unfinished_own = any(it.get("status") in unfinished_statuses for it in own_items)
+        if has_unfinished_own:
+            return own_items, {"restricted_to_own": True, "my_regions": my_regions}
+
+        return allowed, {"restricted_to_own": False, "my_regions": my_regions}
+
+    def list_agents(self) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM agents ORDER BY role DESC, status ASC, created_at DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_approved_agent_ids(self) -> List[int]:
+        ids = set(settings.admin_ids) | set(settings.agent_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT telegram_user_id FROM agents WHERE status = 'approved'"
+            ).fetchall()
+            for r in rows:
+                ids.add(int(r["telegram_user_id"]))
+        return sorted(ids)
+

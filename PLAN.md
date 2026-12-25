@@ -45,6 +45,9 @@
   - FSBO ↔ Açık Müşteri Talebi eşleştirmesi ve portföy/FSBO eşleştirmelerinde ortak **+%15 fiyat esnekliği**.
 - **Otomatik Sosyal Medya & WhatsApp Kanal Yayın Kuyruğu:**
   - `services/social_publisher.py` (Instagram, Facebook, TikTok), `services/whatsapp_publisher.py` (yalnızca `@newsletter` kanalı, DB tabanlı günlük 50 limit), `publish_queue` + `services/publish_worker.py`.
+- **Modüler Mimari & Kalıcı Çalışma Kuralları (`GEMINI.md`):**
+  - `office_bot.py` → `office/` (`ui`, `wizard_add_prop`, `wizard_media_edit`, `wizards_crm`, `cb_portfolio`, `cb_review`, `cb_fsbo`, `cb_admin`, `cb_studio`); `database.py` → `db_parts/` (`schema`, `properties`, `requests_agents`, `fsbo_publish`, `review_ingest`).
+  - `GEMINI.md` ile `/compact` ve yeni sohbetlerde sıfır-disk, anti-bot, önce-yerel-test ve raporlama standartları kalıcı hale getirildi.
 
 ---
 

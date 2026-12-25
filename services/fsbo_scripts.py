@@ -4,12 +4,14 @@ from datetime import datetime, timedelta
 from typing import Dict
 
 FSBO_STATUS_LABELS: Dict[str, str] = {
-    "yeni": "🆕 Yeni",
+    "yeni": "🆕 İncelenmemiş",
     "ulasilamadi": "📵 Ulaşılamadı",
     "tekrar_ara": "🔁 Tekrar Aranacak",
+    "gorusuldu": "✅ Görüşüldü",
     "olumsuz": "🚫 Olumsuz (Kendim Satacağım)",
     "eski_musteri": "🗂 Eski Müşteri / Beklemede",
     "randevu": "📅 Randevu Alındı",
+    "emlak_ofisi": "🏢 Emlak Ofisi Arşivi",
     "portfoye_donustu": "✅ Portföye Dönüştü",
 }
 

@@ -3,7 +3,23 @@
   const cleanText = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 
   // Sahibinden isim/telefon gibi alanları CSS ::before { content: '...' } içinde saklayabiliyor
-  const readWithPseudo = (el) => {
+  const readStyleRuleForEl = (el, scope) => {
+    if (!el || !el.classList || !el.classList.length || !scope) return "";
+    const styles = scope.querySelectorAll ? scope.querySelectorAll("style") : [];
+    for (const st of styles) {
+      const css = st.textContent || "";
+      if (!css.includes("content")) continue;
+      for (const cls of el.classList) {
+        if (!css.includes(cls)) continue;
+        const safe = cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const m = css.match(new RegExp(`\\.${safe}(?:::?(?:before|after))?\\s*\\{[^}]*content\\s*:\\s*['"]([^'"]+)['"]`, "i"));
+        if (m && m[1]) return m[1].trim();
+      }
+    }
+    return "";
+  };
+
+  const readWithPseudo = (el, scope = document) => {
     if (!el) return "";
     const direct = cleanText(el);
     if (direct) return direct;
@@ -26,6 +42,12 @@
       const m = styleEl.textContent.match(/content\s*:\s*['"]([^'"]+)['"]/i);
       if (m && m[1]) return m[1].trim();
     }
+    const fromScope = readStyleRuleForEl(el, scope);
+    if (fromScope) return fromScope;
+    if (scope !== document) {
+      const fromDoc = readStyleRuleForEl(el, document);
+      if (fromDoc) return fromDoc;
+    }
     return "";
   };
 
@@ -43,11 +65,11 @@
       const nodes = scope.querySelectorAll(sel);
       for (const el of nodes) {
         if (isExcluded(el)) continue;
-        const txt = readWithPseudo(el);
+        const txt = readWithPseudo(el, scope);
         if (txt) return txt;
         const innerSpan = el.querySelector("span[class]");
         if (innerSpan && !isExcluded(innerSpan)) {
-          const stxt = readWithPseudo(innerSpan);
+          const stxt = readWithPseudo(innerSpan, scope);
           if (stxt) return stxt;
         }
       }
@@ -70,11 +92,27 @@
       return "";
     }
   };
+  const isValidListingPhoto = (src) => {
+    if (!src || !src.startsWith("http")) return false;
+    const low = src.toLowerCase();
+    return !(
+      low.includes("assets/images/") ||
+      low.includes("iconhas") ||
+      low.includes("no-image") ||
+      low.includes("blank:") ||
+      low.includes("spacer") ||
+      low.includes("logo") ||
+      low.includes("favicon") ||
+      low.endsWith(".svg")
+    );
+  };
   const upgradeSahibindenImg = (src) => {
-    if (!src || !src.startsWith("http") || src.includes("blank:") || src.includes("spacer") || src.includes("logo")) {
-      return "";
+    if (!isValidListingPhoto(src)) return "";
+    let out = src.replace(/\/(?:s_thmb_|lthmb_|m_thmb_|thmb_)/g, "/x5_").replace(/_thmb\./g, ".");
+    if (out.toLowerCase().endsWith(".avif")) {
+      out = out.slice(0, -5) + ".jpg";
     }
-    return src.replace(/\/s_thmb_|\/thmb_/g, "/x5_").replace(/_thmb\./g, ".");
+    return out;
   };
 
   const items = [];
@@ -153,9 +191,17 @@
             ".store-icon, .classifiedStoreIcon, [title*='Mağaza'], [title*='Emlak Ofis'], [alt*='Mağaza'], [alt*='Emlak Ofis'], [data-is-store='true']"
           )
         );
-        const thumbImg = tr.querySelector("td.searchResultsLargeThumbnail img, td.searchResultsSmallThumbnail img");
-        const photoUrl = thumbImg ? (thumbImg.getAttribute("data-src") || thumbImg.getAttribute("src") || "") : "";
+        let photoUrl = "";
+        for (const im of tr.querySelectorAll("td.searchResultsLargeThumbnail img, td.searchResultsSmallThumbnail img")) {
+          const raw = im.getAttribute("data-src") || im.getAttribute("data-original") || im.getAttribute("src") || "";
+          const up = upgradeSahibindenImg(raw);
+          if (up) {
+            photoUrl = up;
+            break;
+          }
+        }
         items.push({
+          is_detail: false,
           url,
           portal: "sahibinden",
           external_id: tr.getAttribute("data-id") || "",
@@ -169,14 +215,14 @@
           specs_text: attrs,
           gross_sqm: listGross,
           net_sqm: 0,
-          photo_url: photoUrl.startsWith("http") ? photoUrl : "",
-          photo_urls: photoUrl.startsWith("http") ? [photoUrl] : [],
+          photo_url: photoUrl,
+          photo_urls: photoUrl ? [photoUrl] : [],
           advertiser_name: "",
           advertiser_phone: "",
           seller_type: hasStore ? "Emlak Ofisi / Firma" : "",
         });
       });
-    } else if (location.pathname.includes("/ilan/")) {
+    } else if (location.pathname.includes("/ilan/") || location.pathname.includes("/listing/")) {
       const title = cleanText(document.querySelector(".classifiedDetailTitle h1, h1")) || document.title;
       const price = parseDigits(cleanText(document.querySelector(".classifiedPriceValue, .classifiedInfo h3")));
       const loc = Array.from(document.querySelectorAll(".classifiedLocation a, .classifiedInfo h2 a"))
@@ -279,41 +325,42 @@
         .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
         .join(" — ");
 
-      // Telefon numarası — normal metin + data-* + CSS ::before/::after pseudo-element + gizli tel kontrolü
+      // Telefon numarası — sellerBox öncelikli (header hariç), CSS pseudo/style + data-* + tel: desteği
       let advertiserPhone = "";
-      const phoneNodes = document.querySelectorAll(
-        ".user-info-phones dd, .user-info-phones span, .user-info-phones a, dl.user-info-phones dd, #phoneInfoPart dd, #phoneInfoPart span, .classifiedUserBox dd, .classifiedUserBox span, .classifiedUserBox a, .classifiedUserContent a[href^='tel:'], .classifiedUserContent span, [class*='phone'], [data-phone], [data-content]"
-      );
-      for (const node of phoneNodes) {
-        const candidates = [
-          node.getAttribute && node.getAttribute("href"),
-          node.getAttribute && node.getAttribute("data-phone"),
-          node.getAttribute && node.getAttribute("data-tel"),
-          node.getAttribute && node.getAttribute("data-content"),
-          readWithPseudo(node),
-          cleanText(node),
-        ];
-        try {
-          const b = window.getComputedStyle(node, "::before").getPropertyValue("content");
-          if (b && b !== "none" && b !== "normal") candidates.push(b.replace(/^["']|["']$/g, ""));
-          const a = window.getComputedStyle(node, "::after").getPropertyValue("content");
-          if (a && a !== "none" && a !== "normal") candidates.push(a.replace(/^["']|["']$/g, ""));
-        } catch {}
-        for (const raw of candidates) {
-          const candidate = cleanPhone(raw);
-          if (candidate) {
-            advertiserPhone = candidate;
-            break;
+      const phoneSelectors =
+        ".user-info-phones dd, .user-info-phones span, .user-info-phones a, dl.user-info-phones dd, #phoneInfoPart dd, #phoneInfoPart span, .pretty-phone-part, .classifiedUserBox dd, .classifiedUserBox span, .classifiedUserBox a, .classifiedUserContent a[href^='tel:'], .classifiedUserContent span, [data-phone], [data-tel], [data-content]";
+      const phoneRoots = sellerBox !== document ? [sellerBox, document] : [document];
+      for (const rootScope of phoneRoots) {
+        for (const node of rootScope.querySelectorAll(phoneSelectors)) {
+          if (node.closest && node.closest("header, nav, footer, #header, .header-container, .account-menu")) continue;
+          const candidates = [
+            node.getAttribute && node.getAttribute("href"),
+            node.getAttribute && node.getAttribute("data-phone"),
+            node.getAttribute && node.getAttribute("data-tel"),
+            node.getAttribute && node.getAttribute("data-content"),
+            readWithPseudo(node, rootScope),
+            cleanText(node),
+          ];
+          try {
+            const b = window.getComputedStyle(node, "::before").getPropertyValue("content");
+            if (b && b !== "none" && b !== "normal") candidates.push(b.replace(/^["']|["']$/g, ""));
+            const a = window.getComputedStyle(node, "::after").getPropertyValue("content");
+            if (a && a !== "none" && a !== "normal") candidates.push(a.replace(/^["']|["']$/g, ""));
+          } catch {}
+          for (const raw of candidates) {
+            const candidate = cleanPhone(raw);
+            if (candidate) {
+              advertiserPhone = candidate;
+              break;
+            }
           }
+          if (advertiserPhone) break;
         }
         if (advertiserPhone) break;
       }
-      if (!advertiserPhone) {
-        const userBox = document.querySelector(".classifiedUserBox, .classifiedUserContent, .user-info-area");
-        if (userBox) {
-          const candidate = cleanPhone(userBox.innerText || "");
-          if (candidate) advertiserPhone = candidate;
-        }
+      if (!advertiserPhone && sellerBox !== document) {
+        const candidate = cleanPhone(sellerBox.innerText || "");
+        if (candidate) advertiserPhone = candidate;
       }
       if (!advertiserPhone && document.querySelector(".classifiedNoPhone")) {
         advertiserPhone = "Gizli (Sadece Mesaj)";
@@ -325,20 +372,38 @@
             ? (kimden || "Emlak Ofisi / Firma")
             : (kimden || "Sahibinden"));
 
-      // Tüm galeri fotoğrafları (en fazla 10; data-src öncelikli)
+      // Tüm galeri fotoğrafları (en fazla 10; data-src/data-lazy/srcset destekli, ikon hariç)
       const gallerySet = new Set();
-      document.querySelectorAll(".classifiedDetailMainPhoto img.s-image, .classifiedDetailThumbList img.thmbImg").forEach((im) => {
-        const raw = im.getAttribute("data-src") || im.getAttribute("src") || "";
-        const up = upgradeSahibindenImg(raw);
-        if (up) gallerySet.add(up);
-      });
+      document
+        .querySelectorAll(
+          ".classifiedDetailMainPhoto img, .classifiedDetailThumbList img, .classifiedDetailThumbListContainer img, .classifiedDetailPhotos img, #classifiedDetailPhoto img, .mega-photo img"
+        )
+        .forEach((im) => {
+          const raw =
+            im.getAttribute("data-src") ||
+            im.getAttribute("data-lazy") ||
+            im.getAttribute("data-original") ||
+            im.getAttribute("src") ||
+            "";
+          const up = upgradeSahibindenImg(raw);
+          if (up) gallerySet.add(up);
+        });
+      if (gallerySet.size === 0) {
+        document.querySelectorAll(".classifiedDetailMainPhoto source[srcset], .classifiedDetailThumbList source[srcset]").forEach((srcEl) => {
+          const ss = (srcEl.getAttribute("srcset") || "").split(",")[0].trim().split(" ")[0];
+          const up = upgradeSahibindenImg(ss);
+          if (up) gallerySet.add(up);
+        });
+      }
       const ogImg = document.querySelector("meta[property='og:image']");
       if (gallerySet.size === 0 && ogImg && ogImg.getAttribute("content")) {
-        gallerySet.add(ogImg.getAttribute("content"));
+        const ogUp = upgradeSahibindenImg(ogImg.getAttribute("content"));
+        if (ogUp) gallerySet.add(ogUp);
       }
       const photoUrls = Array.from(gallerySet).slice(0, 10);
 
       items.push({
+        is_detail: true,
         url: absUrl(location.href),
         portal: "sahibinden",
         external_id: externalId,
@@ -379,9 +444,16 @@
           .filter(Boolean)
           .slice(0, 3)
           .join(" | ");
-        const thumbImg = card.querySelector("img.list-view-image, .img-wrap img, img");
-        const photoUrl = thumbImg ? (thumbImg.getAttribute("data-src") || thumbImg.getAttribute("src") || "") : "";
+        const photoUrls = [];
+        for (const im of card.querySelectorAll("img.list-view-image, .img-wrap img, img")) {
+          const u = im.getAttribute("data-src") || im.getAttribute("src") || "";
+          if (isValidListingPhoto(u)) {
+            photoUrls.push(u);
+            break;
+          }
+        }
         items.push({
+          is_detail: false,
           url,
           portal: "hepsiemlak",
           external_id: mId ? mId[1] : "",
@@ -390,8 +462,8 @@
           location_text: locTxt,
           listing_date: dateTxt,
           specs_text: specs,
-          photo_url: photoUrl.startsWith("http") ? photoUrl : "",
-          photo_urls: photoUrl.startsWith("http") ? [photoUrl] : [],
+          photo_url: photoUrls[0] || "",
+          photo_urls: photoUrls,
           advertiser_name: firmTxt,
           advertiser_phone: "",
           seller_type: firmTxt ? "Emlak Ofisi / Firma" : "",
@@ -414,11 +486,11 @@
         }
         const gSet = new Set();
         document.querySelectorAll(".detail-slider img, .swiper-slide img").forEach((im) => {
-          const u = im.getAttribute("data-src") || im.getAttribute("src") || "";
-          if (u.startsWith("http")) gSet.add(u);
+          const u = im.getAttribute("data-src") || im.getAttribute("data-original") || im.getAttribute("src") || "";
+          if (isValidListingPhoto(u)) gSet.add(u);
         });
         const ogImg = document.querySelector("meta[property='og:image']");
-        if (gSet.size === 0 && ogImg && ogImg.getAttribute("content")) {
+        if (gSet.size === 0 && ogImg && isValidListingPhoto(ogImg.getAttribute("content"))) {
           gSet.add(ogImg.getAttribute("content"));
         }
         const photoUrls = Array.from(gSet).slice(0, 10);
@@ -445,6 +517,7 @@
         if (heGross) heSpecs.push(`Brüt: ${heGross} m²`);
         if (heNet) heSpecs.push(`Net: ${heNet} m²`);
         items.push({
+          is_detail: true,
           url: absUrl(location.href),
           portal: "hepsiemlak",
           external_id: mId ? mId[1] : "",

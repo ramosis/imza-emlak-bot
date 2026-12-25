@@ -9,10 +9,11 @@ const MONTHS_TR = {
 let allItems = [];
 let maxDaysFilter = "all";
 let hideAgencies = true;
+let isMissingMode = false;
 
 function isDetailTabUrl(url) {
   const u = (url || "").toLowerCase();
-  if (u.includes("sahibinden.com/ilan/")) return true;
+  if (u.includes("sahibinden.com/ilan/") || u.includes("sahibinden.com/listing/")) return true;
   if (u.includes("hepsiemlak.com/") && /-\d{6,12}(?:\/|$|\?)/.test(u)) return true;
   return false;
 }
@@ -40,7 +41,7 @@ function parseTrDate(text) {
 }
 
 function passesFilter(item) {
-  if (hideAgencies && (item.seller_type || "").toLowerCase().includes("emlak")) {
+  if (!isMissingMode && hideAgencies && (item.seller_type || "").toLowerCase().includes("emlak")) {
     return false;
   }
   if (maxDaysFilter === "all") return true;
@@ -67,10 +68,11 @@ function renderList() {
   const box = document.getElementById("list-box");
   const visible = allItems.filter(passesFilter);
   document.getElementById("count-visible").textContent = String(visible.length);
+  document.getElementById("btn-send").disabled = isMissingMode;
   box.innerHTML = "";
 
   if (!visible.length) {
-    box.innerHTML = '<div class="empty">Bu sayfada uygun ilan bulunamadı.<br/>Sahibinden/Hepsiemlak arama listesinde link toplayabilir veya açık ilan sekmelerini çekebilirsiniz.</div>';
+    box.innerHTML = '<div class="empty">Bu sayfada uygun ilan bulunamadı.<br/>Sahibinden/Hepsiemlak arama listesinde FSBO toplayabilir veya açık ilan sekmelerinden detay/foto çekebilirsiniz.</div>';
     return;
   }
 
@@ -80,11 +82,14 @@ function renderList() {
     const m2Str = (it.gross_sqm || it.net_sqm)
       ? `📐 Brüt ${it.gross_sqm || "-"} / Net ${it.net_sqm || "-"}`
       : "";
+    const photoCount = Array.isArray(it.photo_urls) ? it.photo_urls.length : 0;
     const contactBits = [
       it.advertiser_name ? `👤 ${it.advertiser_name}` : "",
       it.advertiser_phone ? `📞 ${it.advertiser_phone}` : "",
       it.seller_type ? `🏷 ${it.seller_type}` : "",
       m2Str,
+      photoCount > 1 ? `📷 ${photoCount}` : "",
+      it.missing_hint ? `⚠️ Eksik: ${it.missing_hint}` : "",
     ].filter(Boolean).join(" • ");
     row.innerHTML = `
       <input type="checkbox" class="item-chk" data-idx="${idx}" checked />
@@ -117,8 +122,12 @@ function renderList() {
 
 async function refreshOpenTabsCount() {
   try {
-    const tabs = await chrome.tabs.query({ currentWindow: true });
-    const count = tabs.filter((t) => isDetailTabUrl(t.url)).length;
+    let tabs = await chrome.tabs.query({ currentWindow: true });
+    let count = tabs.filter((t) => isDetailTabUrl(t.url)).length;
+    if (count === 0) {
+      tabs = await chrome.tabs.query({});
+      count = tabs.filter((t) => isDetailTabUrl(t.url)).length;
+    }
     document.getElementById("count-open").textContent = String(count);
     document.getElementById("btn-collect-open").disabled = count === 0;
   } catch {
@@ -127,6 +136,7 @@ async function refreshOpenTabsCount() {
 }
 
 async function scanActiveTab() {
+  isMissingMode = false;
   setStatus("");
   const box = document.getElementById("list-box");
   box.innerHTML = '<div class="empty">Aktif sekme taranıyor...</div>';
@@ -171,7 +181,9 @@ async function loadSettings() {
   document.getElementById("cfg-url").value = cfg.serverUrl || DEFAULT_URL;
   document.getElementById("cfg-key").value = cfg.apiKey || "";
   document.getElementById("cfg-uid").value = cfg.telegramUserId || "";
-  document.getElementById("chk-passive").checked = Boolean(cfg.passiveCapture);
+  // İlk kurulumda pasif detay yakalama varsayılan açık
+  const passiveOn = cfg.passiveCapture === undefined ? true : Boolean(cfg.passiveCapture);
+  document.getElementById("chk-passive").checked = passiveOn;
   document.getElementById("chk-close-after").checked = Boolean(cfg.closeAfterCollect);
 }
 
@@ -204,13 +216,13 @@ document.addEventListener("DOMContentLoaded", async () => {
       return setStatus("⚠️ Önce ⚙️ Ayarlar'dan API Anahtarını girin.", true);
     }
     const closeAfter = document.getElementById("chk-close-after").checked;
-    setStatus("⏳ Açık ilan sekmeleri okunuyor (sıfır ek istek)...");
+    setStatus("⏳ Açık ilan sekmeleri okunuyor ve FSBO'ya güncelleniyor...");
     chrome.runtime.sendMessage({ type: "COLLECT_OPEN_TABS", closeAfter });
   });
 
   document.getElementById("chk-passive").addEventListener("change", async (e) => {
     await chrome.storage.local.set({ passiveCapture: e.target.checked });
-    setStatus(e.target.checked ? "🟢 Pasif Yakalama açıldı." : "⚪ Pasif Yakalama kapatıldı.");
+    setStatus(e.target.checked ? "🟢 Otomatik detay/fotoğraf güncelleme açıldı." : "⚪ Otomatik güncelleme kapatıldı.");
   });
 
   document.getElementById("chk-close-after").addEventListener("change", async (e) => {
@@ -260,7 +272,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       document.getElementById("settings-panel").classList.remove("hidden");
       return setStatus("⚠️ Önce ⚙️ Ayarlar'dan API Anahtarını girin.", true);
     }
-    setStatus("⏳ Botta detayı eksik ilanlar çekiliyor...");
+    setStatus("⏳ Detayı / fotoğrafı eksik FSBO kayıtları çekiliyor...");
     try {
       const uid = encodeURIComponent(cfg.telegramUserId || "0");
       const resp = await fetch(`${serverUrl}/api/missing-detail-links?uid=${uid}`, {
@@ -270,6 +282,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!resp.ok || !data.ok) {
         return setStatus(`❌ Hata: ${data.error || resp.status}`, true);
       }
+      isMissingMode = true;
       allItems = Array.isArray(data.items) ? data.items : [];
       maxDaysFilter = "all";
       document.querySelectorAll(".chip").forEach((b) => {
@@ -278,8 +291,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       renderList();
       setStatus(
         allItems.length
-          ? `📥 ${allItems.length} eksik ilan yüklendi. "🔗 Aç" ile açıp "🌐 Açık Sekmeleri Çek" deyin.`
-          : "🎉 Botta detayı eksik ilan bulunamadı."
+          ? `📥 ${allItems.length} eksik FSBO yüklendi. "🔗 Aç" ile açtığınız sekmeler otomatik kaydedilir veya "🌐 Açık Sekmeleri Çek"e basın.`
+          : "🎉 Detayı/fotoğrafı eksik açık FSBO kaydı kalmadı!"
       );
     } catch (err) {
       setStatus(`❌ Sunucuya ulaşılamadı: ${err.message}`, true);
@@ -295,6 +308,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.getElementById("btn-send").addEventListener("click", async () => {
+    if (isMissingMode) return;
     const selected = getSelectedItems();
     if (!selected.length) return setStatus("Gönderilecek ilan seçilmedi.", true);
     const cfg = await chrome.storage.local.get(["serverUrl", "apiKey", "telegramUserId"]);
@@ -303,9 +317,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       document.getElementById("settings-panel").classList.remove("hidden");
       return setStatus("⚠️ Önce ⚙️ Ayarlar'dan API Anahtarını girin.", true);
     }
-    setStatus("⏳ Liste bota gönderiliyor...");
+    setStatus("⏳ Doğrudan FSBO'ya gönderiliyor...");
     try {
-      const resp = await fetch(`${serverUrl}/api/review-listings`, {
+      const resp = await fetch(`${serverUrl}/api/fsbo-ingest`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -321,10 +335,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         return setStatus(`❌ Hata: ${data.error || resp.status}`, true);
       }
       const parts = [];
-      if (data.added) parts.push(`${data.added} yeni`);
+      if (data.added) parts.push(`${data.added} yeni FSBO`);
       if (data.updated) parts.push(`${data.updated} güncellendi`);
-      if (data.skipped) parts.push(`${data.skipped} mükerrer`);
-      setStatus(`✅ ${parts.join(", ") || "Tamamlandı"}. Telegram'a bak!`);
+      if (data.skipped) parts.push(`${data.skipped} zaten güncel`);
+      setStatus(`✅ ${parts.join(", ") || "Tamamlandı"}. Mini App / Bot FSBO'ya bak!`);
     } catch (err) {
       setStatus(`❌ Sunucuya ulaşılamadı: ${err.message}`, true);
     }

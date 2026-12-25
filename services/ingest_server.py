@@ -19,8 +19,11 @@ from telegram.constants import ParseMode
 from config import BASE_DIR, DATA_DIR, MEDIA_DIR, settings
 from database import db
 from services.formatting import format_price
+from services.fsbo_scripts import FSBO_STATUS_LABELS
 from services.neighborhood_graph import default_graph
 from services.normalizer import (
+    clean_listing_photo_urls,
+    is_low_quality_photo_url,
     normalize_neighborhood,
     normalize_property_type,
     parse_location_text,
@@ -86,53 +89,59 @@ def guess_title_from_url(url: str) -> str:
     path = urlparse(url).path.strip("/")
     parts = [p for p in path.split("/") if p and p not in ("ilan", "detay")]
     if not parts:
-        return "İncelenecek İlan"
+        return "FSBO İlanı"
     slug = re.sub(r"-\d{7,12}$", "", parts[-1])
     words = [w.capitalize() for w in slug.split("-") if w]
-    return " ".join(words)[:110] or "İncelenecek İlan"
+    return " ".join(words)[:110] or "FSBO İlanı"
 
 
-def build_review_channel_caption(item: Dict[str, Any], badge_line: str = "") -> str:
+def build_fsbo_channel_caption(item: Dict[str, Any], badge_line: str = "") -> str:
     price_str = format_price(item["price"]) if item.get("price") else "-"
     seller_badge = f" ({item['seller_type']})" if item.get("seller_type") else ""
     ext_str = f" | No: <code>{item['external_id']}</code>" if item.get("external_id") else ""
+    title = item.get("title") or item.get("owner_name") or "FSBO İlanı"
+    adv_name = item.get("advertiser_name") or item.get("owner_name") or "-"
+    adv_phone = item.get("advertiser_phone") or item.get("phone") or "-"
+    loc = item.get("location_text") or item.get("district") or "-"
+    url = item.get("listing_url") or item.get("url") or ""
     lines = [
-        f"🔍 <b>İlan #{item['id']}</b> ({str(item.get('portal') or 'sahibinden').capitalize()}{ext_str})",
-        f"📌 <b>{item['title']}</b>",
+        f"📞 <b>FSBO #{item['id']}</b> ({str(item.get('portal') or 'sahibinden').capitalize()}{ext_str})",
+        f"📌 <b>{title}</b>",
         f"💰 Fiyat: <b>{price_str}</b>",
-        f"📍 Konum: {item.get('location_text') or '-'}",
+        f"📍 Konum: {loc}",
         f"📐 {item.get('specs_text') or '-'} | 🗓 {item.get('listing_date') or '-'}",
-        f"👤 Yayınlayan: <b>{item.get('advertiser_name') or '-'}</b>{seller_badge}",
-        f"📞 Telefon: <code>{item.get('advertiser_phone') or '-'}</code>",
-        f"🔗 {item['url']}",
+        f"👤 Yayınlayan: <b>{adv_name}</b>{seller_badge}",
+        f"📞 Telefon: <code>{adv_phone}</code>",
     ]
+    if url:
+        lines.append(f"🔗 {url}")
     if badge_line:
         lines.append(f"\n{badge_line}")
     return "\n".join(lines)
 
 
-def build_review_channel_kb(rev_id: int) -> InlineKeyboardMarkup:
+build_review_channel_caption = build_fsbo_channel_caption
+
+
+def build_fsbo_channel_kb(fsbo_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("📞 Ara (Bilgileri Önüme Getir)", callback_data=f"chrev:call:{rev_id}")],
+            [InlineKeyboardButton("📞 Ara (Bilgileri Önüme Getir)", callback_data=f"chfsbo:call:{fsbo_id}")],
             [
-                InlineKeyboardButton("⏭ Pas Geç", callback_data=f"chrev:skip:{rev_id}"),
-                InlineKeyboardButton("🏢 Emlak Ofisi İşaretle", callback_data=f"chrev:agency:{rev_id}"),
+                InlineKeyboardButton("⏰ +25 Gün Takip", callback_data=f"chfsbo:rem25:{fsbo_id}"),
+                InlineKeyboardButton("🚫 Olumsuz", callback_data=f"chfsbo:drop:{fsbo_id}"),
             ],
-            [InlineKeyboardButton("⏰ FSBO Takibe Al", callback_data=f"chrev:fsbo:{rev_id}")],
+            [InlineKeyboardButton("🏢 Emlak Ofisi Arşivle", callback_data=f"chfsbo:agency:{fsbo_id}")],
         ]
     )
 
 
 def _get_item_photo_urls(item: Dict[str, Any]) -> List[str]:
-    raw_json = item.get("photo_urls_json") or "[]"
-    try:
-        urls = [str(u).strip() for u in json.loads(raw_json) if str(u).strip().startswith("http")]
-    except Exception:
-        urls = []
-    if not urls and str(item.get("photo_url") or "").strip().startswith("http"):
-        urls = [str(item["photo_url"]).strip()]
-    return urls[:10]
+    return clean_listing_photo_urls(
+        item.get("photo_urls_json") or item.get("photo_urls") or [],
+        str(item.get("photo_url") or ""),
+        limit=10,
+    )
 
 
 def verify_init_data(init_data: str, bot_token: str) -> Dict[str, Any]:
@@ -173,11 +182,11 @@ def build_public_media_url(media_id: int) -> str:
     return f"{get_public_base_url()}/media/prop/{int(media_id)}"
 
 
-async def post_review_item_to_channel(bot, item: Dict[str, Any]) -> None:
+async def post_fsbo_item_to_channel(bot, item: Dict[str, Any]) -> None:
     if not settings.review_channel_id:
         return
-    caption = build_review_channel_caption(item)
-    kb = build_review_channel_kb(int(item["id"]))
+    caption = build_fsbo_channel_caption(item)
+    kb = build_fsbo_channel_kb(int(item["id"]))
     urls = _get_item_photo_urls(item)
     if len(urls) > 1:
         try:
@@ -205,7 +214,10 @@ async def post_review_item_to_channel(bot, item: Dict[str, Any]) -> None:
             parse_mode=ParseMode.HTML,
         )
     except Exception as exc:
-        logger.warning("İnceleme kanalına ilan gönderilemedi: %s", exc)
+        logger.warning("FSBO kanalına ilan gönderilemedi: %s", exc)
+
+
+post_review_item_to_channel = post_fsbo_item_to_channel
 
 
 async def _notify_ingested(
@@ -217,44 +229,40 @@ async def _notify_ingested(
 ) -> None:
     if not office_app or not target_id:
         return
-    if not added_items and not updated_items and skipped:
-        try:
-            await office_app.bot.send_message(
-                chat_id=target_id,
-                text=f"ℹ️ Tarayıcıdan gönderilen <b>{skipped}</b> ilan zaten inceleme havuzunda kayıtlıydı.",
-                parse_mode=ParseMode.HTML,
-            )
-        except Exception as exc:
-            logger.warning("İngest bildirimi gönderilemedi: %s", exc)
+    if not added_items and not updated_items:
         return
 
     lines: List[str] = []
     if added_items:
-        lines.append(f"🔍 <b>Tarayıcıdan {len(added_items)} Yeni İncelenecek İlan Geldi!</b>")
+        lines.append(f"📞 <b>Tarayıcıdan {len(added_items)} Yeni FSBO İlanı Geldi!</b>")
     if updated_items:
-        lines.append(f"🔄 <b>{len(updated_items)} İlanın İletişim / Detay Bilgisi Güncellendi!</b>")
+        lines.append(f"🔄 <b>{len(updated_items)} FSBO İlanının Detay / Fotoğrafı Güncellendi!</b>")
     if skipped:
-        lines.append(f"<i>({skipped} mükerrer ilan otomatik atlandı)</i>")
+        lines.append(f"<i>({skipped} ilan zaten güncel)</i>")
     lines.append("")
-    buttons: List[List[InlineKeyboardButton]] = []
     combined = added_items + updated_items
-    for item in combined[:8]:
+    for item in combined[:6]:
+        title = item.get("title") or item.get("owner_name") or "FSBO İlanı"
         price_str = format_price(item["price"]) if item.get("price") else "-"
         contact_bits = " | ".join(
-            x for x in [item.get("advertiser_name"), item.get("advertiser_phone")] if x
+            x for x in [item.get("advertiser_name"), item.get("phone")] if x
         )
         extra = f" | 👤 {contact_bits}" if contact_bits else ""
-        lines.append(f"• <b>{item['title'][:50]}</b> — {price_str}{extra}")
-        buttons.append(
-            [InlineKeyboardButton(f"🔍 İncele: {item['title'][:34]}", callback_data=f"rev:view:{item['id']}")]
-        )
-    if len(combined) > 8:
-        lines.append(f"<i>...ve {len(combined) - 8} ilan daha</i>")
-    buttons.append([InlineKeyboardButton("📋 Tüm İncelenecek İlanlar", callback_data="menu:review")])
+        lines.append(f"• <b>{title[:48]}</b> — {price_str}{extra}")
+    if len(combined) > 6:
+        lines.append(f"<i>...ve {len(combined) - 6} ilan daha</i>")
+
+    buttons: List[List[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton("🆕 İncelenmemiş FSBO'lar", callback_data="fsbo:unreviewed"),
+            InlineKeyboardButton("🏘 Mahalle Ara", callback_data="fsbo:nb_list"),
+        ]
+    ]
 
     if settings.review_channel_id:
         for item in added_items:
-            await post_review_item_to_channel(office_app.bot, item)
+            if not db.is_agency_item(item):
+                await post_fsbo_item_to_channel(office_app.bot, item)
 
     try:
         await office_app.bot.send_message(
@@ -264,7 +272,7 @@ async def _notify_ingested(
             parse_mode=ParseMode.HTML,
         )
     except Exception as exc:
-        logger.warning("İngest bildirimi gönderilemedi: %s", exc)
+        logger.warning("FSBO ingest bildirimi gönderilemedi: %s", exc)
 
 
 def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional[ThreadingHTTPServer]:
@@ -433,45 +441,51 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 tab = ((qs.get("tab") or ["cards"])[0] or "cards").strip()
                 focus = ((qs.get("focus") or ["all"])[0] or "all").strip()
 
+                def _to_fsbo_card(x: Dict[str, Any], src_name: str) -> Dict[str, Any]:
+                    photos = _get_item_photo_urls(x)
+                    st = x.get("status") or "yeni"
+                    return {
+                        "id": x["id"],
+                        "source": src_name,
+                        "status": st,
+                        "status_label": FSBO_STATUS_LABELS.get(st, st),
+                        "title": x.get("title") or x.get("owner_name") or "FSBO İlanı",
+                        "price": x.get("price") or 0,
+                        "gross_sqm": x.get("gross_sqm") or 0,
+                        "net_sqm": x.get("net_sqm") or 0,
+                        "location_text": x.get("district") or "",
+                        "neighborhood_std": x.get("neighborhood_std") or "",
+                        "specs_text": x.get("specs_text") or "",
+                        "advertiser_name": x.get("advertiser_name") or x.get("owner_name") or "",
+                        "advertiser_phone": x.get("phone") or "",
+                        "listing_date": x.get("listing_date") or (x.get("next_call_at") or "")[:10],
+                        "next_call_at": (x.get("next_call_at") or "")[:10],
+                        "url": x.get("listing_url") or "",
+                        "photo_url": photos[0] if photos else "",
+                        "photo_urls": photos,
+                        "seller_type": x.get("seller_type") or "",
+                    }
+
                 if tab == "recall":
-                    raw_leads = db.list_fsbo_leads(only_due=False, limit=150)
-                    raw_leads = [x for x in raw_leads if x.get("status") in ("tekrar_ara", "ulasilamadi", "yeni")]
-                    allowed, meta = db.filter_items_for_agent(uid, raw_leads, "district", {"tekrar_ara", "ulasilamadi", "yeni"})
-                    items_out = [
-                        {
-                            "id": x["id"],
-                            "source": "recall",
-                            "title": x.get("owner_name") or "FSBO Kaydı",
-                            "price": x.get("price") or 0,
-                            "gross_sqm": x.get("gross_sqm") or 0,
-                            "net_sqm": x.get("net_sqm") or 0,
-                            "location_text": x.get("district") or "",
-                            "neighborhood_std": x.get("neighborhood_std") or "",
-                            "specs_text": x.get("specs_text") or f"Durum: {x.get('status')} | Not: {x.get('notes') or '-'}",
-                            "advertiser_name": x.get("advertiser_name") or x.get("owner_name") or "",
-                            "advertiser_phone": x.get("phone") or "",
-                            "listing_date": (x.get("next_call_at") or "")[:10],
-                            "url": x.get("listing_url") or "",
-                            "photo_url": x.get("photo_url") or "",
-                            "photo_urls": _get_item_photo_urls(x),
-                        }
-                        for x in allowed
-                    ]
+                    raw_leads = db.list_fsbo_leads_by_statuses(
+                        ["ulasilamadi", "tekrar_ara", "gorusuldu", "randevu"],
+                        limit=200,
+                        order_by_call=True,
+                    )
+                    allowed, meta = db.filter_items_for_agent(
+                        uid, raw_leads, "district", {"yeni", "ulasilamadi", "tekrar_ara", "randevu"}
+                    )
+                    items_out = [_to_fsbo_card(x, "recall") for x in allowed]
                 elif tab == "agency":
-                    raw_agency = db.list_review_listings(status="emlak_ofisi", limit=100)
-                    items_out = [{**x, "source": "agency", "photo_urls": _get_item_photo_urls(x)} for x in raw_agency]
+                    raw_agency = db.list_fsbo_leads(status="emlak_ofisi", exclude_agency=False, limit=120)
+                    items_out = [_to_fsbo_card(x, "agency") for x in raw_agency]
                     meta = {"restricted_to_own": False}
                 else:
-                    raw_items = db.list_review_listings(status="yeni", limit=150) + db.list_review_listings(status="inceleniyor", limit=150)
-                    seen_ids = set()
-                    dedup_items = []
-                    for x in raw_items:
-                        if x["id"] not in seen_ids:
-                            seen_ids.add(x["id"])
-                            dedup_items.append(x)
-                    non_agency = [x for x in dedup_items if not db.is_agency_item(x)]
-                    allowed, meta = db.filter_items_for_agent(uid, non_agency, "location_text", {"yeni", "inceleniyor"})
-                    items_out = [{**x, "source": "review", "photo_urls": _get_item_photo_urls(x)} for x in allowed]
+                    # İncelenmemiş FSBO kartı = yeni kart (yeni statusündeki açık kayıtlar)
+                    raw_new = db.list_fsbo_leads(status="yeni", exclude_agency=True, limit=250)
+                    non_agency = [x for x in raw_new if not db.is_agency_item(x)]
+                    allowed, meta = db.filter_items_for_agent(uid, non_agency, "district", {"yeni"})
+                    items_out = [_to_fsbo_card(x, "fsbo") for x in allowed]
 
                 for it in items_out:
                     it["matched_requests"] = db.match_fsbo_with_requests(it, flex_ratio=0.15)
@@ -574,18 +588,28 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     fs_rows = conn.execute(
                         """
                         SELECT * FROM fsbo_leads
-                        WHERE COALESCE(phone, '') = ''
-                          AND COALESCE(listing_url, '') != ''
-                          AND status NOT IN ('olumsuz', 'portfoye_donustu')
-                        ORDER BY id DESC LIMIT 120
+                        WHERE COALESCE(listing_url, '') != ''
+                          AND status NOT IN ('emlak_ofisi', 'olumsuz', 'portfoye_donustu')
+                        ORDER BY id DESC LIMIT 220
                         """
                     ).fetchall()
                     for r in fs_rows:
                         d = dict(r)
                         if db.is_agency_item(d):
                             continue
-                        u = str(d.get("listing_url") or "").strip()
+                        u = str(d.get("listing_url") or "").strip().split("?")[0].rstrip("/")
                         if not u or u in seen_urls:
+                            continue
+                        photos = _get_item_photo_urls(d)
+                        raw_cover = str(d.get("photo_url") or "").strip()
+                        missing_bits: List[str] = []
+                        if not str(d.get("phone") or "").strip():
+                            missing_bits.append("Tel")
+                        if not photos or is_low_quality_photo_url(raw_cover):
+                            missing_bits.append("Foto")
+                        if not int(d.get("net_sqm") or 0) and not str(d.get("advertiser_name") or "").strip():
+                            missing_bits.append("Detay")
+                        if not missing_bits:
                             continue
                         seen_urls.add(u)
                         pool.append(
@@ -594,44 +618,18 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                                 "source": "fsbo",
                                 "url": u,
                                 "external_id": d.get("external_id") or "",
-                                "title": f"{d.get('property_type') or 'İlan'} • {d.get('district') or ('FSBO #' + str(d['id']))}",
+                                "title": d.get("title") or f"{d.get('property_type') or 'İlan'} • {d.get('district') or ('FSBO #' + str(d['id']))}",
                                 "price": int(d.get("price") or 0),
+                                "gross_sqm": int(d.get("gross_sqm") or 0),
+                                "net_sqm": int(d.get("net_sqm") or 0),
                                 "location_text": d.get("district") or d.get("neighborhood") or "",
                                 "status": d.get("status") or "yeni",
                                 "assigned_to": int(d.get("assigned_to") or 0),
-                            }
-                        )
-                    rv_rows = conn.execute(
-                        """
-                        SELECT * FROM review_listings
-                        WHERE COALESCE(advertiser_phone, '') = ''
-                          AND status IN ('yeni', 'inceleniyor', 'fsbo_aktarildi')
-                        ORDER BY id DESC LIMIT 120
-                        """
-                    ).fetchall()
-                    for r in rv_rows:
-                        d = dict(r)
-                        if db.is_agency_item(d):
-                            continue
-                        u = str(d.get("url") or "").strip()
-                        if not u or u in seen_urls:
-                            continue
-                        seen_urls.add(u)
-                        pool.append(
-                            {
-                                "id": d["id"],
-                                "source": "review",
-                                "url": u,
-                                "external_id": d.get("external_id") or "",
-                                "title": d.get("title") or f"İlan #{d['id']}",
-                                "price": int(d.get("price") or 0),
-                                "location_text": d.get("location_text") or "",
-                                "status": d.get("status") or "yeni",
-                                "assigned_to": int(d.get("assigned_to") or 0),
+                                "missing_hint": ", ".join(missing_bits),
                             }
                         )
                 filtered, _ = db.filter_items_for_agent(
-                    auth_uid, pool, "location_text", {"yeni", "inceleniyor", "ulasilamadi", "tekrar_ara"}
+                    auth_uid, pool, "location_text", {"yeni", "ulasilamadi", "tekrar_ara", "randevu"}
                 )
                 self._send_json(200, {"ok": True, "items": filtered[:60], "count": len(filtered)})
             elif path_only == "/api/requests" or path_only.startswith("/api/requests/"):
@@ -656,14 +654,26 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         self._send_json(404, {"ok": False, "error": "not_found"})
                         return
                     matched_props = db.find_matching_properties(req_obj)
-                    rev_pool = db.list_review_listings(status="yeni", limit=120) + db.list_review_listings(status="inceleniyor", limit=120)
+                    fsbo_pool = db.list_fsbo_leads_by_statuses(
+                        ["yeni", "tekrar_ara", "ulasilamadi", "gorusuldu", "randevu"],
+                        limit=150,
+                    )
                     matched_fsbo = []
-                    for rv in rev_pool:
-                        if db.is_agency_item(rv):
+                    for f in fsbo_pool:
+                        if db.is_agency_item(f):
                             continue
-                        hits = db.match_fsbo_with_requests(rv, flex_ratio=0.15)
+                        hits = db.match_fsbo_with_requests(f, flex_ratio=0.15)
                         if any(h["id"] == req_id for h in hits):
-                            matched_fsbo.append(rv)
+                            matched_fsbo.append(
+                                {
+                                    "id": f["id"],
+                                    "title": f.get("title") or f.get("owner_name") or "FSBO İlanı",
+                                    "price": f.get("price") or 0,
+                                    "advertiser_phone": f.get("phone") or "",
+                                    "location_text": f.get("district") or "",
+                                    "url": f.get("listing_url") or "",
+                                }
+                            )
                     self._send_json(200, {"ok": True, "request": req_obj, "properties": matched_props[:25], "fsbo": matched_fsbo[:25]})
                     return
                 reqs = db.list_client_requests(limit=60)
@@ -905,74 +915,33 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     self._send_json(403, {"ok": False, "error": "agent_not_approved"})
                     return
                 uid = auth_uid
-                if source == "recall":
-                    from services.fsbo_scripts import reminder_iso_from_days
+                lead = db.get_fsbo_lead(rev_id)
+                if not lead:
+                    self._send_json(404, {"ok": False, "error": "not_found"})
+                    return
+                from services.fsbo_scripts import reminder_iso_from_days
+
+                if action == "restore_fsbo":
+                    db.upsert_fsbo_ingest({**lead, "url": lead.get("listing_url") or "", "seller_type": "Sahibinden"})
+                    db.update_fsbo_lead_action(rev_id, "yeni", "", note_param, assigned_to=uid)
+                elif action == "agency":
+                    db.upsert_fsbo_ingest({**lead, "url": lead.get("listing_url") or "", "seller_type": "Emlak Ofisi / Firma"})
+                    db.update_fsbo_lead_action(rev_id, "emlak_ofisi", "", note_param, assigned_to=uid)
+                elif action in ("skip", "reject", "olumsuz"):
+                    db.update_fsbo_lead_action(rev_id, "olumsuz", "", note_param, assigned_to=uid)
+                else:
                     if action == "contacted":
                         fsbo_status, days = "gorusuldu", days_param or 15
                     elif action == "unreachable":
                         fsbo_status, days = "ulasilamadi", days_param or 1
-                    else:
-                        fsbo_status = "tekrar_ara"
-                        days = days_param or (3 if action == "recall_3d" else 7 if action == "recall_7d" else 25 if action == "recall_expire" else 1)
-                    db.update_fsbo_lead_action(rev_id, fsbo_status, reminder_iso_from_days(days), note_param)
-                    self._send_json(200, {"ok": True})
-                    return
-                it = db.get_review_listing(rev_id)
-                if not it:
-                    self._send_json(404, {"ok": False, "error": "not_found"})
-                    return
-                if action == "restore_fsbo":
-                    db.upsert_review_listing({**it, "seller_type": "Sahibinden"})
-                    db.update_review_listing_status(rev_id, "yeni", assigned_to=uid)
-                elif action == "skip":
-                    db.update_review_listing_status(rev_id, "uygun_degil", assigned_to=uid)
-                elif action == "agency":
-                    db.upsert_review_listing({**it, "seller_type": "Emlak Ofisi / Firma"})
-                    db.update_review_listing_status(rev_id, "emlak_ofisi", assigned_to=uid)
-                elif action in ("contacted", "unreachable", "recall", "recall_3d", "recall_7d", "recall_expire", "fsbo") and not db.is_agency_item(it):
-                    from services.fsbo_scripts import reminder_iso_from_days
-                    if action == "contacted":
-                        fsbo_status = "gorusuldu"
-                        rev_status = "iletisime_gecildi"
-                        days = days_param or 15
-                    elif action == "unreachable":
-                        fsbo_status = "ulasilamadi"
-                        rev_status = "ulasilamadi"
-                        days = days_param or 1
                     elif action in ("recall", "recall_3d", "recall_7d", "recall_expire"):
                         fsbo_status = "tekrar_ara"
-                        rev_status = "yeniden_arama"
                         days = days_param or (3 if action == "recall_3d" else 7 if action == "recall_7d" else 25 if action == "recall_expire" else 1)
                     else:
-                        fsbo_status = "yeni"
-                        rev_status = "fsbo_aktarildi"
-                        days = days_param or 15
-                    note_text = f"Mini App ({action}) #{rev_id}" + (f" — {note_param}" if note_param else "")
-                    inferred_pt = normalize_property_type(f"{it.get('title','')} {it.get('url','')} {it.get('specs_text','')}")
-                    db.add_fsbo_lead(
-                        {
-                            "created_by": uid,
-                            "assigned_to": uid,
-                            "owner_name": it.get("advertiser_name") or it["title"][:45],
-                            "phone": it.get("advertiser_phone") or "",
-                            "district": it.get("location_text") or "Kütahya / Merkez",
-                            "property_type": inferred_pt,
-                            "price": int(it.get("price") or 0),
-                            "gross_sqm": int(it.get("gross_sqm") or 0),
-                            "net_sqm": int(it.get("net_sqm") or 0),
-                            "listing_url": it["url"],
-                            "photo_url": it.get("photo_url") or "",
-                            "photo_urls_json": it.get("photo_urls_json") or "[]",
-                            "external_id": it.get("external_id") or "",
-                            "specs_text": it.get("specs_text") or "",
-                            "advertiser_name": it.get("advertiser_name") or "",
-                            "seller_type": it.get("seller_type") or "",
-                            "next_call_at": reminder_iso_from_days(days),
-                            "status": fsbo_status,
-                            "notes": note_text,
-                        }
+                        fsbo_status, days = "yeni", days_param or 15
+                    db.update_fsbo_lead_action(
+                        rev_id, fsbo_status, reminder_iso_from_days(days), note_param, assigned_to=uid
                     )
-                    db.update_review_listing_status(rev_id, rev_status, assigned_to=uid)
                 self._send_json(200, {"ok": True})
                 return
 
@@ -1128,7 +1097,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 self._send_json(200, {"ok": True})
                 return
 
-            if path_only != "/api/review-listings":
+            if path_only not in ("/api/fsbo-ingest", "/api/review-listings"):
                 self._send_json(404, {"ok": False, "error": "not_found"})
                 return
 
@@ -1193,7 +1162,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     }
                 )
 
-            res = db.upsert_review_listings_batch(prepared)
+            res = db.upsert_fsbo_batch(prepared)
             target_id = uid or (settings.admin_ids[0] if settings.admin_ids else 0)
             if office_app and target_id:
                 asyncio.run_coroutine_threadsafe(

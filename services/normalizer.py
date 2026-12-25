@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
-from typing import Optional
+from typing import Any, Optional
 
 BUDGET_FLEXIBILITY = 0.15
 
@@ -216,3 +217,82 @@ def rooms_match(prop_rooms: str, req_rooms: str) -> bool:
         m = re.match(r"(\d+)\+", r_prop)
         return bool(m and int(m.group(1)) >= 5)
     return r_req == r_prop
+
+
+_BAD_PHOTO_TOKENS = (
+    "assets/images/",
+    "iconhas",
+    "no-image",
+    "spacer",
+    "blank:",
+    "logo",
+    "favicon",
+    ".svg",
+)
+
+
+def is_valid_listing_photo(url: str) -> bool:
+    u = str(url or "").strip()
+    if not u.startswith("http"):
+        return False
+    low = u.lower()
+    return not any(tok in low for tok in _BAD_PHOTO_TOKENS)
+
+
+def upgrade_listing_photo_url(url: str) -> str:
+    u = str(url or "").strip()
+    if not is_valid_listing_photo(u):
+        return ""
+    u = re.sub(r"/(?:s_thmb_|lthmb_|m_thmb_|thmb_)", "/x5_", u)
+    u = u.replace("_thmb.", ".")
+    if u.lower().endswith(".avif"):
+        u = u[:-5] + ".jpg"
+    return u
+
+
+def _parse_photo_list(raw_urls: Any) -> list[str]:
+    if isinstance(raw_urls, str):
+        try:
+            raw_urls = json.loads(raw_urls)
+        except Exception:
+            return []
+    if not isinstance(raw_urls, (list, tuple)):
+        return []
+    return [str(u).strip() for u in raw_urls if str(u).strip()]
+
+
+def clean_listing_photo_urls(raw_urls: Any, fallback_url: str = "", limit: int = 10) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for candidate in [*_parse_photo_list(raw_urls), fallback_url]:
+        up = upgrade_listing_photo_url(candidate)
+        if up and up not in seen:
+            seen.add(up)
+            out.append(up)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def is_low_quality_photo_url(url: str) -> bool:
+    low = str(url or "").strip().lower()
+    if not low or any(tok in low for tok in _BAD_PHOTO_TOKENS):
+        return True
+    return any(t in low for t in ("/s_thmb_", "/lthmb_", "/m_thmb_", "/thmb_"))
+
+
+def photos_should_upgrade(old_raw_urls: Any, new_raw_urls: Any, old_cover: str = "", new_cover: str = "") -> bool:
+    clean_new = clean_listing_photo_urls(new_raw_urls, new_cover)
+    if not clean_new:
+        return False
+    old_raw_list = _parse_photo_list(old_raw_urls)
+    if old_cover and not old_raw_list:
+        old_raw_list = [old_cover]
+    clean_old = clean_listing_photo_urls(old_raw_list, old_cover)
+    if not clean_old:
+        return True
+    if any(is_low_quality_photo_url(u) for u in old_raw_list):
+        return True
+    if len(clean_new) > len(clean_old):
+        return True
+    return len(clean_new) >= len(clean_old) and clean_new != clean_old

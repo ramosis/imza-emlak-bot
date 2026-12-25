@@ -24,9 +24,23 @@
       background: #1c2433; color: #f4f1ea; border: 1px solid #313d54;
       border-radius: 8px; padding: 6px 9px; font-size: 12px;
     }
+    .fsbo-sub-bar {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 6px 12px;
+      background: #141923; border-bottom: 1px solid #222b3c; flex-shrink: 0;
+    }
+    .fsbo-sub-bar .tab-btn { text-align: center; padding: 6px 6px; }
     .tabs, .focus-row {
       display: flex; gap: 6px; padding: 6px 12px; background: #141923;
       border-bottom: 1px solid #222b3c; overflow-x: auto; scrollbar-width: none;
+    }
+    .status-pill {
+      display: inline-block; background: rgba(229,198,126,0.14); color: #e5c67e;
+      border: 1px solid rgba(229,198,126,0.35); border-radius: 999px;
+      padding: 2px 8px; font-size: 10px; font-weight: 700;
+    }
+    .skip-mini-btn {
+      background: #2b1d24; color: #fda4af; border: 1px solid #be123c;
+      border-radius: 999px; padding: 2px 8px; font-size: 10px; font-weight: 600; cursor: pointer;
     }
     .tab-btn, .focus-btn {
       white-space: nowrap; background: #1c2433; color: #b4bdcc; border: 1px solid #313d54;
@@ -127,10 +141,13 @@
     <button class="tab-btn" onclick="setHub('stats', this)">📊 Özet</button>
   </div>
 
-  <div class="focus-row" id="fsbo-sub-row">
-    <button class="tab-btn active" onclick="setFsboSub('cards', this)">Yeni Kartlar</button>
+  <div class="fsbo-sub-bar" id="fsbo-sub-row">
+    <button class="tab-btn active" onclick="setFsboSub('cards', this)">🆕 İncelenmemiş</button>
     <button class="tab-btn" onclick="setFsboSub('recall', this)">⏰ Yeniden Ara</button>
     <button class="tab-btn" onclick="setFsboSub('agency', this)">🏢 Ofis Arşivi</button>
+  </div>
+
+  <div class="focus-row" id="fsbo-focus-row">
     <button class="focus-btn active" onclick="setFocus('all', this)">Tümü</button>
     <button class="focus-btn" onclick="setFocus('talep_eslesen', this)">🎯 Talep</button>
     <button class="focus-btn" onclick="setFocus('takas', this)">🔄 Takas</button>
@@ -244,6 +261,7 @@
       if (btn) btn.classList.add("active");
       const isFsbo = hub === "fsbo";
       document.getElementById("fsbo-sub-row").classList.toggle("hidden", !isFsbo);
+      document.getElementById("fsbo-focus-row").classList.toggle("hidden", !isFsbo);
       document.getElementById("fsbo-filter-row").classList.toggle("hidden", !isFsbo);
       document.getElementById("nav-row").classList.toggle("hidden", !isFsbo);
       document.getElementById("note-wrap").classList.toggle("hidden", !isFsbo || fsboSub === "agency");
@@ -273,7 +291,7 @@
 
     function setFocus(f, btn) {
       currentFocus = f;
-      document.querySelectorAll("#fsbo-sub-row .focus-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll("#fsbo-focus-row .focus-btn").forEach(b => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
       loadCards();
     }
@@ -381,10 +399,18 @@
       if (c.gross_sqm) m2Bits.push(`Brüt: ${c.gross_sqm} m²`);
       if (c.net_sqm) m2Bits.push(`Net: ${c.net_sqm} m²`);
       const m2Line = m2Bits.length ? `<div class="meta">📐 <b>${m2Bits.join(" • ")}</b></div>` : "";
+      const statusPill = `<span class="status-pill">${c.status_label || "🆕 İncelenmemiş"}${c.next_call_at ? " • " + c.next_call_at : ""}</span>`;
+      const skipBtn = fsboSub !== "agency"
+        ? `<button type="button" class="skip-mini-btn" onclick="act('skip', 0)">🚫 Olumsuz</button>`
+        : "";
       st.innerHTML = `
         <div class="card" id="active-card">
           ${imgHtml}
           <div class="card-body">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              ${statusPill}
+              ${skipBtn}
+            </div>
             <div class="price">${c.price ? Number(c.price).toLocaleString("tr-TR") + " TL" : "Fiyat Yok"}</div>
             <div class="title">${c.title}</div>
             <div class="meta">📍 ${c.location_text || "-"} • ${c.specs_text || "-"}</div>

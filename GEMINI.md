@@ -1,0 +1,22 @@
+# İmza GYO Emlak Botu — Proje Hafızası & Çalışma Kuralları
+
+> Bu dosya `/compact` veya yeni sohbetlerde bağlam kaybını önlemek için proje özetini ve çalışma standartlarını tutar (asla gizli anahtar/token içermez).
+
+## 1. İletişim ve İş Akışı Standartları
+- **Önce Sadece Kodla & Yerelde Doğrula:** Kodlama + birim testleri (`python -m unittest discover -s tests`) + sözdizimi kontrollerini (`py_compile`, `node --check`) yerelde tamamla. Kullanıcı açıkça istemedikçe sunucuya (`docker compose up -d --build`) veya `git push` adımına geçmeden önce onay al (veya değişiklik özetini sun).
+- **Her Seferinde "Sorun Neydi / Neyi Değiştirdin":** Yapılan her işten sonra kullanıcıya sade Türkçe ile önce kök sorunu, ardından hangi modülde neyin değiştirildiğini anlat.
+- **`/compact` Hatırlatması:** Uzun görevler tamamlandığında bağlam büyüdüyse kullanıcıya veri kaybı olmadan `/compact` çalıştırabileceğini hatırlat; önemli mimari kararlar oluşursa `PLAN.md` ve bu dosyayı güncel tut.
+
+## 2. Kritik Teknik Kurallar
+- **Sıfır Disk (Zero-Disk) Medya:** Ham ve işlenmiş medya Telegram arşiv kanallarında (`telegram_file_id`) tutulur; sunucu diskinde kalıcı medya biriktirilmez.
+- **Sahibinden Anti-Bot Kuralı:** `chrome-extension/` içinde Sahibinden ilanlarını otomatik arka arkaya sekmede açan döngü/zamanlayıcı **kesinlikle eklenmez** (`olağandışı erişim` engeli). Kullanıcı **`📥 Botta Eksik`** + tekil **`🔗 Aç`** ile sekmeleri açar, **`🌐 Açık Sekmeleri Çek`** veya Pasif Mod ile toplar.
+- **Kendi Ofis Hesabı Sızıntısı Koruması:** `content_extractor.js` mağaza adını yalnızca ilanın satıcı kutusundan okur (üst menü/header hariç tutulur); `Kimden: Sahibinden` ilanlarda kendi ofis adı (`İMZA GAYRİMENKUL YATIRIM OFİSİ`) temizlenir.
+- **Bölge İzolasyonu & +%15 Esneklik:** `database.py` danışman bölge kilidi ve `services/normalizer.py` (+%15 bütçe esnekliği, Kütahya mahalle alias'ları) korunur.
+
+## 3. Modüler Dosya Haritası
+- **Giriş & Orkestrasyon:** `run_all.py`, `office_bot.py`, `customer_bot.py`, `config.py`
+- **Ofis Botu Modülleri (`office/`):** Ortak yardımcılar, sihirbazlar (`ConversationHandler`) ve callback yönlendiricileri (`portfolio`, `review`, `fsbo`, `admin`, `studio`).
+- **Veritabanı (`database.py` + `db_parts/`):** SQLite şeması, portföy/medya, müşteri talepleri/FSBO CRM, inceleme havuzu senkronizasyonu, yayın kuyruğu ve danışman yetkilendirme.
+- **Servisler (`services/`):** `ingest_server.py`, `normalizer.py`, `locations.py`, `neighborhood_graph.py`, `media_generator.py`, `content_generator.py`, `archive.py`, `social_publisher.py`, `whatsapp_publisher.py`, `publish_worker.py`.
+- **İstemciler:** `webapp/index.html` (Telegram Mini App), `chrome-extension/` (Manifest V3 eklenti).
+- **Canlı Dağıtım (Gizli bilgi yok):** GCP `e2-micro` (`imzabot@34.74.169.214`, `~/imza-emlak-bot`, konteyner `imza-emlak-bot`), GitHub `ramosis/imza-emlak-bot` (`main`).
