@@ -1,8 +1,15 @@
 const DEFAULT_URL = "http://34.74.169.214:8787";
 const PASSIVE_TTL_MS = 2 * 60 * 1000;
 const recentPassiveUrls = new Map();
+const inFlightUrls = new Set();
+const batchTargetUrls = new Set();
+let batchCancelled = false;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function normTabUrl(url) {
+  return String(url || "").split("?")[0].replace(/\/+$/, "");
+}
 
 function isDetailTabUrl(url) {
   const u = (url || "").toLowerCase();
@@ -11,10 +18,61 @@ function isDetailTabUrl(url) {
   return false;
 }
 
+function enableSidePanel() {
+  try {
+    if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
+      chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+    }
+  } catch {
+    // ignore on older Chrome
+  }
+}
+
+enableSidePanel();
+chrome.runtime.onInstalled.addListener(enableSidePanel);
+chrome.runtime.onStartup.addListener(enableSidePanel);
+
+chrome.action.onClicked.addListener(async (tab) => {
+  try {
+    if (chrome.sidePanel && chrome.sidePanel.open && tab && tab.windowId) {
+      await chrome.sidePanel.open({ windowId: tab.windowId });
+      return;
+    }
+  } catch {
+    // fallback below
+  }
+  chrome.tabs.create({ url: chrome.runtime.getURL("popup.html") });
+});
+
 async function setOpenState(patch) {
   await chrome.storage.local.set({
     openCollectState: { ...patch, updatedAt: Date.now() },
   });
+}
+
+async function markUrlSynced(item, fallbackUrl = "") {
+  const urls = [];
+  const u1 = normTabUrl(item && item.url ? item.url : fallbackUrl);
+  const u2 = normTabUrl(fallbackUrl);
+  if (u1) urls.push(u1);
+  if (u2 && u2 !== u1) urls.push(u2);
+  if (!urls.length && !(item && item.external_id)) return;
+  const st = await chrome.storage.local.get(["syncedMap"]);
+  const syncedMap = st.syncedMap || {};
+  const entry = {
+    ts: Date.now(),
+    external_id: (item && item.external_id) || "",
+    has_detail: Boolean(item && item.is_detail),
+  };
+  for (const u of urls) syncedMap[u] = entry;
+  if (item && item.external_id) syncedMap[`id:${item.external_id}`] = entry;
+  // Eski kayıtları şişmemesi için kırp
+  const keys = Object.keys(syncedMap);
+  if (keys.length > 400) {
+    keys.sort((a, b) => (syncedMap[a].ts || 0) - (syncedMap[b].ts || 0));
+    for (const k of keys.slice(0, keys.length - 300)) delete syncedMap[k];
+  }
+  await chrome.storage.local.set({ syncedMap });
 }
 
 async function waitForTabReady(tabId, maxWaitMs = 8000) {
@@ -68,7 +126,7 @@ async function checkAntiBotGate(tabId) {
 }
 
 async function extractTabReadOnly(tabId, retryIfIncomplete = true) {
-  await waitForTabReady(tabId, 7000);
+  await waitForTabReady(tabId, 7500);
   const runExtract = async () => {
     const isBlocked = await checkAntiBotGate(tabId);
     if (isBlocked) return { blocked: true, item: null };
@@ -122,6 +180,32 @@ async function postFsboItems(items) {
   return { ok: true, data };
 }
 
+async function captureAndSyncTab(tabId, rawUrl, closeAfter = false) {
+  const keyUrl = normTabUrl(rawUrl);
+  if (!keyUrl || inFlightUrls.has(keyUrl)) return { ok: false, skippedInFlight: true };
+  inFlightUrls.add(keyUrl);
+  try {
+    const res = await extractTabReadOnly(tabId, true);
+    if (res.blocked) return { ok: false, blocked: true };
+    if (!res.item) return { ok: false };
+    const up = await postFsboItems([res.item]);
+    if (!up.ok) return { ok: false, error: up.error };
+    recentPassiveUrls.set(keyUrl, Date.now());
+    await markUrlSynced(res.item, keyUrl);
+    if (closeAfter) {
+      await sleep(900);
+      try {
+        await chrome.tabs.remove(tabId);
+      } catch {
+        // kullanıcı kapatmış olabilir
+      }
+    }
+    return { ok: true, item: res.item, data: up.data };
+  } finally {
+    inFlightUrls.delete(keyUrl);
+  }
+}
+
 async function collectOpenDetailTabs(closeAfter) {
   try {
     let tabs = await chrome.tabs.query({ lastFocusedWindow: true });
@@ -169,6 +253,10 @@ async function collectOpenDetailTabs(closeAfter) {
       return { ok: false };
     }
 
+    for (const it of collected) {
+      await markUrlSynced(it, it.url);
+    }
+
     if (closeAfter && processedTabIds.length) {
       try {
         await chrome.tabs.remove(processedTabIds);
@@ -193,38 +281,165 @@ async function collectOpenDetailTabs(closeAfter) {
   }
 }
 
+async function openBatchTabs(urls, closeAfter) {
+  batchCancelled = false;
+  const list = Array.from(new Set((urls || []).map(normTabUrl).filter(Boolean))).slice(0, 10);
+  if (!list.length) {
+    await setOpenState({ batchRunning: false, message: "Açılacak eksik ilan bulunamadı.", isError: true });
+    return { ok: false };
+  }
+
+  let opened = 0;
+  let blockedHit = false;
+  const openedTabInfos = [];
+  await setOpenState({
+    batchRunning: true,
+    message: `🚀 ${list.length} eksik ilan kontrollü şekilde açılıyor (0/${list.length})...`,
+    isError: false,
+  });
+
+  for (let i = 0; i < list.length; i++) {
+    if (batchCancelled) break;
+    // Halihazırda açık sekmelerde doğrulama çıktıysa dur
+    const curTabs = await chrome.tabs.query({});
+    for (const ot of curTabs) {
+      if (ot.id && isDetailTabUrl(ot.url)) {
+        if (await checkAntiBotGate(ot.id)) {
+          blockedHit = true;
+          break;
+        }
+      }
+    }
+    if (blockedHit) break;
+
+    const u = list[i];
+    batchTargetUrls.add(u);
+    try {
+      const created = await chrome.tabs.create({ url: u, active: false });
+      opened++;
+      if (created && created.id) openedTabInfos.push({ id: created.id, url: u });
+      await setOpenState({
+        batchRunning: true,
+        message: `🚀 Açılıyor (${opened}/${list.length})... Sekmeler yüklendikçe FSBO otomatik güncellenir.`,
+        isError: false,
+      });
+    } catch {
+      batchTargetUrls.delete(u);
+    }
+
+    if (i + 1 < list.length && !batchCancelled) {
+      const jitterMs = 1700 + Math.floor(Math.random() * 1800);
+      await sleep(jitterMs);
+    }
+  }
+
+  if (blockedHit) {
+    await setOpenState({
+      batchRunning: false,
+      message: "⚠️ Doğrulama ekranı algılandı; toplu açma güvenli şekilde durduruldu. Sayfayı doğrulayıp devam edin.",
+      isError: true,
+    });
+    return { ok: false, blocked: true };
+  }
+
+  if (batchCancelled) {
+    await setOpenState({ batchRunning: false, message: `⏹ Durduruldu (${opened} sekme açıldı).`, isError: false });
+    return { ok: true, stopped: true };
+  }
+
+  // Açılan sekmelerin onUpdated ile yakalanmasını bekle, yakalanmayan varsa tek seferde tamamla
+  let syncedCount = 0;
+  for (const info of openedTabInfos) {
+    try {
+      const done = await captureAndSyncTab(info.id, info.url, Boolean(closeAfter));
+      if (done.ok) syncedCount++;
+      else if (done.blocked) blockedHit = true;
+      else if (done.skippedInFlight) {
+        await sleep(2500);
+        syncedCount++;
+      }
+    } catch {
+      // ignore closed tab
+    } finally {
+      batchTargetUrls.delete(info.url);
+    }
+  }
+
+  if (blockedHit) {
+    await setOpenState({
+      batchRunning: false,
+      message: "⚠️ Bazı sekmelerde doğrulama istendi; kalanlar atlandı.",
+      isError: true,
+    });
+    return { ok: false, blocked: true };
+  }
+
+  await setOpenState({
+    batchRunning: false,
+    message: `✅ ${opened} ilan açıldı ve FSBO detayları güncellendi (${syncedCount}/${opened}).`,
+    isError: false,
+  });
+  return { ok: true, opened, syncedCount };
+}
+
+async function closeAllDetailTabs() {
+  const tabs = await chrome.tabs.query({});
+  const ids = tabs.filter((t) => t.id && isDetailTabUrl(t.url)).map((t) => t.id);
+  if (ids.length) {
+    try {
+      await chrome.tabs.remove(ids);
+    } catch {
+      // ignore
+    }
+  }
+  await setOpenState({
+    batchRunning: false,
+    message: ids.length ? `🧹 ${ids.length} açık ilan sekmesi kapatıldı.` : "Kapatılacak açık ilan sekmesi yok.",
+    isError: false,
+  });
+  return { ok: true, closed: ids.length };
+}
+
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (changeInfo.status !== "complete" || !tab || !isDetailTabUrl(tab.url)) return;
-  const cfg = await chrome.storage.local.get(["passiveCapture", "apiKey"]);
-  if (cfg.passiveCapture === false || !cfg.apiKey) return;
+  const cfg = await chrome.storage.local.get(["passiveCapture", "apiKey", "closeAfterCollect"]);
+  if (!cfg.apiKey) return;
 
-  const keyUrl = tab.url.split("?")[0].replace(/\/+$/, "");
+  const keyUrl = normTabUrl(tab.url);
+  const isBatchTarget = batchTargetUrls.has(keyUrl);
+  if (cfg.passiveCapture === false && !isBatchTarget) return;
+
   const lastAt = recentPassiveUrls.get(keyUrl) || 0;
   if (Date.now() - lastAt < PASSIVE_TTL_MS) return;
 
   await sleep(2200);
-  try {
-    const res = await extractTabReadOnly(tabId, true);
-    if (res.blocked || !res.item) return;
-    const up = await postFsboItems([res.item]);
-    if (up.ok) {
-      recentPassiveUrls.set(keyUrl, Date.now());
-      const d = up.data;
-      if (d.added || d.updated) {
-        await setOpenState({
-          message: `🟢 FSBO otomatik güncellendi (${d.added ? "yeni kayıt" : "detay & foto eklendi"}).`,
-          isError: false,
-        });
-      }
-    }
-  } catch {
-    // pasif arka plan hatasını yut
+  const res = await captureAndSyncTab(tabId, keyUrl, Boolean(cfg.closeAfterCollect && isBatchTarget));
+  if (res.ok && res.data && (res.data.added || res.data.updated) && !isBatchTarget) {
+    await setOpenState({
+      batchRunning: false,
+      message: `🟢 FSBO otomatik güncellendi (${res.data.added ? "yeni kayıt" : "detay & foto eklendi"}).`,
+      isError: false,
+    });
   }
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg && msg.type === "COLLECT_OPEN_TABS") {
+  if (!msg || !msg.type) return false;
+  if (msg.type === "COLLECT_OPEN_TABS") {
     collectOpenDetailTabs(Boolean(msg.closeAfter)).then((r) => sendResponse(r));
+    return true;
+  }
+  if (msg.type === "OPEN_BATCH_TABS") {
+    openBatchTabs(msg.urls || [], Boolean(msg.closeAfter)).then((r) => sendResponse(r));
+    return true;
+  }
+  if (msg.type === "STOP_BATCH_TABS") {
+    batchCancelled = true;
+    sendResponse({ ok: true });
+    return false;
+  }
+  if (msg.type === "CLOSE_DETAIL_TABS") {
+    closeAllDetailTabs().then((r) => sendResponse(r));
     return true;
   }
   return false;

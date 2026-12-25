@@ -2,14 +2,14 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
-  <title>İmza GYO — FSBO Toplayıcı</title>
+  <title>İmza GYO — FSBO Yan Paneli</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
   <header class="hdr">
     <div>
       <div class="brand">İMZA GYO</div>
-      <div class="sub">FSBO İlan &amp; Detay Toplayıcı</div>
+      <div class="sub">FSBO Arşiv &amp; Otomatik Detay Toplayıcı</div>
     </div>
     <button id="btn-settings-toggle" class="icon-btn" title="Ayarlar">⚙️</button>
   </header>
@@ -41,6 +41,7 @@
         <input type="checkbox" id="chk-select-all" checked />
         <span>Seç (<span id="count-visible">0</span>)</span>
       </label>
+      <button id="btn-select-missing" class="link-btn" title="Arşivde tam olanları atlayıp yalnızca eksiği olanları seç">⚠️ Eksikleri Seç</button>
       <label class="chk-all">
         <input type="checkbox" id="chk-no-agency" checked />
         <span>Ofis Hariç</span>
@@ -52,25 +53,37 @@
       <div class="empty">Aktif sekme taranıyor...</div>
     </div>
 
-    <div class="actions">
-      <button id="btn-send" class="btn primary">📤 FSBO'ya Gönder</button>
-      <button id="btn-collect-open" class="btn accent">🌐 Açık Sekmeleri Çek (<span id="count-open">0</span>)</button>
+    <div class="footer-dock">
+      <div class="batch-bar">
+        <select id="batch-size" class="batch-sel" title="Tek seferde açılacak ilan sayısı">
+          <option value="3">3'lü</option>
+          <option value="5" selected>5'li</option>
+          <option value="10">10'lu</option>
+        </select>
+        <button id="btn-batch-open" class="btn primary">🚀 Eksikleri Sekmede Aç</button>
+        <button id="btn-batch-stop" class="btn danger hidden">⏹ Durdur</button>
+      </div>
+      <div class="actions">
+        <button id="btn-send" class="btn secondary">📤 Listeyi FSBO'ya Gönder</button>
+        <button id="btn-collect-open" class="btn accent">🌐 Açık Sekmeleri Çek (<span id="count-open">0</span>)</button>
+      </div>
+      <div class="actions-sub">
+        <button id="btn-load-missing" class="btn secondary">📥 Detayı Eksik FSBO'lar</button>
+        <button id="btn-close-open" class="btn secondary">🧹 Sekmeleri Kapat</button>
+        <button id="btn-copy" class="btn secondary">📋 Kopyala</button>
+      </div>
+      <div class="opts-box">
+        <label class="chk-all">
+          <input type="checkbox" id="chk-close-after" />
+          <span>Çekince / kaydedilince açık ilan sekmelerini kapat</span>
+        </label>
+        <label class="chk-all">
+          <input type="checkbox" id="chk-passive" checked />
+          <span>🟢 Açılan ilan detaylarını otomatik FSBO'ya kaydet</span>
+        </label>
+      </div>
+      <div id="status-msg" class="status"></div>
     </div>
-    <div class="actions-sub">
-      <button id="btn-load-missing" class="btn secondary">📥 Detayı Eksik FSBO'lar</button>
-      <button id="btn-copy" class="btn secondary">📋 Linkleri Kopyala</button>
-    </div>
-    <div class="opts-box">
-      <label class="chk-all">
-        <input type="checkbox" id="chk-close-after" />
-        <span>Çektikten sonra açık ilan sekmelerini kapat</span>
-      </label>
-      <label class="chk-all">
-        <input type="checkbox" id="chk-passive" checked />
-        <span>🟢 Açtığım ilan detaylarını otomatik FSBO'ya kaydet</span>
-      </label>
-    </div>
-    <div id="status-msg" class="status"></div>
   </main>
 
   <script src="popup.js"></script>

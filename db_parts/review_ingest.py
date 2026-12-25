@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from services.normalizer import (
     clean_listing_photo_urls,
+    get_fsbo_missing_bits,
     normalize_neighborhood,
     normalize_property_type,
     parse_location_text,
@@ -309,6 +310,76 @@ class ReviewIngestMixin:
             else:
                 skipped += 1
         return {"added_items": added_items, "updated_items": updated_items, "skipped": skipped}
+
+    def check_fsbo_archive_status(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Arama sayfasındaki ilan numaralarının/URL'lerin FSBO arşivindeki detay durumunu döndürür."""
+        results: List[Dict[str, Any]] = []
+        with self.connect() as conn:
+            for item in items[:120]:
+                url = str(item.get("url") or item.get("listing_url") or "").strip().split("?")[0].rstrip("/")
+                ext_id = str(item.get("external_id") or "").strip()
+                row = self._find_fsbo_by_url_or_ext(conn, url, ext_id)
+                if not row:
+                    results.append(
+                        {
+                            "external_id": ext_id,
+                            "url": url,
+                            "state": "new",
+                            "has_detail": False,
+                            "missing_hint": "Yeni",
+                        }
+                    )
+                    continue
+                d = dict(row)
+                st = (d.get("status") or "yeni").lower()
+                if st == "emlak_ofisi" or self.is_agency_item(d):
+                    results.append(
+                        {
+                            "id": d["id"],
+                            "external_id": d.get("external_id") or ext_id,
+                            "url": d.get("listing_url") or url,
+                            "state": "agency",
+                            "has_detail": True,
+                            "missing_hint": "Ofis Arşivi",
+                        }
+                    )
+                    continue
+                if st in ("olumsuz", "portfoye_donustu"):
+                    results.append(
+                        {
+                            "id": d["id"],
+                            "external_id": d.get("external_id") or ext_id,
+                            "url": d.get("listing_url") or url,
+                            "state": "closed",
+                            "has_detail": True,
+                            "missing_hint": st,
+                        }
+                    )
+                    continue
+                missing = get_fsbo_missing_bits(d)
+                if missing:
+                    results.append(
+                        {
+                            "id": d["id"],
+                            "external_id": d.get("external_id") or ext_id,
+                            "url": d.get("listing_url") or url,
+                            "state": "needs_detail",
+                            "has_detail": False,
+                            "missing_hint": ", ".join(missing),
+                        }
+                    )
+                else:
+                    results.append(
+                        {
+                            "id": d["id"],
+                            "external_id": d.get("external_id") or ext_id,
+                            "url": d.get("listing_url") or url,
+                            "state": "complete",
+                            "has_detail": True,
+                            "missing_hint": "",
+                        }
+                    )
+        return results
 
     # Geriye dönük uyumluluk sarmalayıcıları — tüm veriler tek kaynak olarak fsbo_leads'te tutulur
     def upsert_review_listing(self, data: Dict[str, Any]) -> tuple[Dict[str, Any], bool]:

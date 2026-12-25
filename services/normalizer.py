@@ -296,3 +296,20 @@ def photos_should_upgrade(old_raw_urls: Any, new_raw_urls: Any, old_cover: str =
     if len(clean_new) > len(clean_old):
         return True
     return len(clean_new) >= len(clean_old) and clean_new != clean_old
+
+
+def get_fsbo_missing_bits(row: dict[str, Any]) -> list[str]:
+    """Bir FSBO kaydında detay sayfasından tamamlanması gereken eksik alanları döndürür."""
+    missing: list[str] = []
+    if not str(row.get("phone") or row.get("advertiser_phone") or "").strip():
+        missing.append("Tel")
+    photos = clean_listing_photo_urls(
+        row.get("photo_urls_json") or row.get("photo_urls") or [],
+        str(row.get("photo_url") or ""),
+    )
+    raw_cover = str(row.get("photo_url") or "").strip()
+    if not photos or is_low_quality_photo_url(raw_cover):
+        missing.append("Foto")
+    if not int(row.get("net_sqm") or 0) and not str(row.get("advertiser_name") or "").strip():
+        missing.append("Detay")
+    return missing

@@ -23,7 +23,7 @@ from services.fsbo_scripts import FSBO_STATUS_LABELS
 from services.neighborhood_graph import default_graph
 from services.normalizer import (
     clean_listing_photo_urls,
-    is_low_quality_photo_url,
+    get_fsbo_missing_bits,
     normalize_neighborhood,
     normalize_property_type,
     parse_location_text,
@@ -600,15 +600,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         u = str(d.get("listing_url") or "").strip().split("?")[0].rstrip("/")
                         if not u or u in seen_urls:
                             continue
-                        photos = _get_item_photo_urls(d)
-                        raw_cover = str(d.get("photo_url") or "").strip()
-                        missing_bits: List[str] = []
-                        if not str(d.get("phone") or "").strip():
-                            missing_bits.append("Tel")
-                        if not photos or is_low_quality_photo_url(raw_cover):
-                            missing_bits.append("Foto")
-                        if not int(d.get("net_sqm") or 0) and not str(d.get("advertiser_name") or "").strip():
-                            missing_bits.append("Detay")
+                        missing_bits = get_fsbo_missing_bits(d)
                         if not missing_bits:
                             continue
                         seen_urls.add(u)
@@ -1095,6 +1087,35 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     return
                 db.update_seller_lead_status(lead_id, "kapali")
                 self._send_json(200, {"ok": True})
+                return
+
+            if path_only == "/api/fsbo-check":
+                data = self._read_json_body(max_bytes=500_000)
+                if data is None:
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                items = data.get("items") or []
+                if not isinstance(items, list):
+                    self._send_json(400, {"ok": False, "error": "invalid_items"})
+                    return
+                prep_chk: List[Dict[str, Any]] = []
+                for raw_item in items[:120]:
+                    norm_url = normalize_listing_url(str(raw_item.get("url") or ""))
+                    _, eid = extract_portal_and_id(norm_url) if norm_url else ("", "")
+                    prep_chk.append(
+                        {
+                            "url": norm_url,
+                            "external_id": str(raw_item.get("external_id") or eid),
+                        }
+                    )
+                self._send_json(200, {"ok": True, "results": db.check_fsbo_archive_status(prep_chk)})
                 return
 
             if path_only not in ("/api/fsbo-ingest", "/api/review-listings"):

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "İmza GYO — FSBO & Detay Toplayıcı",
-  "version": "2.0.0",
-  "description": "Sahibinden ve Hepsiemlak ilanlarını doğrudan FSBO havuzuna aktarır; açılan ilan sekmelerinden telefon, brüt/net m² ve tüm fotoğrafları otomatik günceller.",
-  "permissions": ["activeTab", "scripting", "storage", "tabs"],
+  "version": "2.1.0",
+  "description": "Sahibinden ve Hepsiemlak ilanlarını doğrudan FSBO havuzuna aktarır; yan panelde arşiv durumunu gösterir ve eksik detay/fotoğrafları kontrollü gruplar halinde toplar.",
+  "permissions": ["activeTab", "scripting", "storage", "tabs", "sidePanel"],
   "host_permissions": [
     "http://34.74.169.214:8787/*",
     "http://localhost:8787/*",
@@ -13,8 +13,10 @@
   "background": {
     "service_worker": "background.js"
   },
+  "side_panel": {
+    "default_path": "popup.html"
+  },
   "action": {
-    "default_popup": "popup.html",
-    "default_title": "İmza GYO FSBO Toplayıcı"
+    "default_title": "İmza GYO FSBO Yan Paneli"
   }
 }

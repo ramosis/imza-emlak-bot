@@ -252,6 +252,31 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
             self.assertEqual(len(recall_after), 1)
             self.assertEqual(d2.list_fsbo_leads(status="yeni", exclude_agency=True, limit=50), [])
 
+            # Arşiv durum kontrolü (eksik vs ofis vs yeni vs detay tamam)
+            d2.upsert_fsbo_ingest(
+                {
+                    "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-777888999/detay",
+                    "external_id": "777888999",
+                    "title": "Tam Detay Daire",
+                    "advertiser_name": "Kemal B.",
+                    "advertiser_phone": "0555 000 11 22",
+                    "seller_type": "Sahibinden",
+                    "net_sqm": 115,
+                    "photo_urls": ["https://i0.shbdn.com/photos/77/x5_ok.jpg"],
+                }
+            )
+            chk = d2.check_fsbo_archive_status(
+                [
+                    {"external_id": "111222333", "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-111222333/detay"},
+                    {"external_id": "444555666", "url": "https://www.sahibinden.com/ilan/emlak-konut-kiralik-444555666/detay"},
+                    {"external_id": "777888999", "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-777888999/detay"},
+                    {"external_id": "999000111", "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-999000111/detay"},
+                ]
+            )
+            self.assertEqual([r["state"] for r in chk], ["needs_detail", "agency", "complete", "new"])
+            self.assertTrue(chk[2]["has_detail"])
+            self.assertFalse(chk[0]["has_detail"])
+
 
 if __name__ == "__main__":
     unittest.main()
