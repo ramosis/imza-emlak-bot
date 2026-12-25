@@ -364,6 +364,50 @@ class Database:
                     "UPDATE agents SET role = 'admin', status = 'approved' WHERE telegram_user_id = ?",
                     (admin_id,),
                 )
+            self._cleanup_own_office_prefixes_conn(conn)
+
+    @staticmethod
+    def _clean_advertiser_name(raw_name: str, seller_type: str = "") -> str:
+        name = re.sub(r"\s+", " ", (raw_name or "").strip())
+        if not name:
+            return ""
+        stype_norm = tr_norm(seller_type)
+        if stype_norm and "sahibinden" not in stype_norm:
+            return name
+        own_norm = tr_norm(settings.office_name or "")
+        parts = re.split(r"\s*[—–-]\s*", name, maxsplit=1)
+        head_norm = tr_norm(parts[0])
+        is_own = "imza gayrimenkul" in head_norm or (len(own_norm) >= 4 and own_norm in head_norm)
+        if not is_own:
+            return name
+        return parts[1].strip() if len(parts) == 2 else ""
+
+    def _cleanup_own_office_prefixes_conn(self, conn: sqlite3.Connection) -> int:
+        fixed = 0
+        rows = conn.execute(
+            "SELECT id, advertiser_name, seller_type FROM review_listings WHERE advertiser_name != ''"
+        ).fetchall()
+        for r in rows:
+            cleaned = self._clean_advertiser_name(r["advertiser_name"], r["seller_type"])
+            if cleaned != (r["advertiser_name"] or ""):
+                conn.execute("UPDATE review_listings SET advertiser_name = ? WHERE id = ?", (cleaned, r["id"]))
+                fixed += 1
+        f_rows = conn.execute(
+            "SELECT id, owner_name, advertiser_name, seller_type FROM fsbo_leads WHERE owner_name != '' OR advertiser_name != ''"
+        ).fetchall()
+        for r in f_rows:
+            cleaned_adv = self._clean_advertiser_name(r["advertiser_name"], r["seller_type"])
+            cleaned_own = self._clean_advertiser_name(r["owner_name"], r["seller_type"])
+            upd_fields: Dict[str, Any] = {}
+            if cleaned_adv != (r["advertiser_name"] or ""):
+                upd_fields["advertiser_name"] = cleaned_adv
+            if cleaned_own and cleaned_own != (r["owner_name"] or ""):
+                upd_fields["owner_name"] = cleaned_own
+            if upd_fields:
+                set_sql = ", ".join(f"{k} = ?" for k in upd_fields)
+                conn.execute(f"UPDATE fsbo_leads SET {set_sql} WHERE id = ?", [*upd_fields.values(), r["id"]])
+                fixed += 1
+        return fixed
 
     def _next_property_code(self, conn: sqlite3.Connection) -> str:
         row = conn.execute("SELECT MAX(id) AS max_id FROM properties").fetchone()
@@ -1487,6 +1531,9 @@ class Database:
         url = data["url"].strip()
         ext_id = str(data.get("external_id") or "").strip()
         portal = str(data.get("portal") or "sahibinden").strip()
+        seller_type_in = str(data.get("seller_type") or "").strip()
+        cleaned_adv_in = self._clean_advertiser_name(str(data.get("advertiser_name") or ""), seller_type_in)
+        normalized_input = {**data, "advertiser_name": cleaned_adv_in}
         raw_urls = data.get("photo_urls") or []
         if isinstance(raw_urls, str):
             try:
@@ -1520,7 +1567,7 @@ class Database:
                     "location_text",
                     "listing_date",
                 ):
-                    val = str(data.get(field) or "").strip()
+                    val = str(normalized_input.get(field) or "").strip()
                     if val and val != ex.get(field, ""):
                         updates[field] = val
                 if cover_url and cover_url != ex.get("photo_url", ""):
@@ -1536,6 +1583,13 @@ class Database:
                 merged_preview = {**ex, **updates}
                 if ex.get("status") in ("yeni", "inceleniyor") and self.is_agency_item(merged_preview):
                     updates["status"] = "emlak_ofisi"
+                elif (
+                    ex.get("status") == "emlak_ofisi"
+                    and not int(ex.get("assigned_to") or 0)
+                    and not ex.get("advertiser_phone")
+                    and "sahibinden" in tr_norm(seller_type_in)
+                ):
+                    updates["status"] = "yeni"
                 if updates:
                     set_sql = ", ".join(f"{k} = ?" for k in updates)
                     conn.execute(
@@ -1576,9 +1630,9 @@ class Database:
                     data.get("specs_text", ""),
                     cover_url,
                     urls_json,
-                    data.get("advertiser_name", ""),
+                    cleaned_adv_in,
                     data.get("advertiser_phone", ""),
-                    data.get("seller_type", ""),
+                    seller_type_in,
                     initial_status,
                     int(data.get("added_by", 0) or 0),
                     data.get("notes", ""),
@@ -1617,8 +1671,8 @@ class Database:
 
         synced = False
         adv_phone = str(rv.get("advertiser_phone") or "").strip()
-        adv_name = str(rv.get("advertiser_name") or "").strip()
         seller_type = str(rv.get("seller_type") or "").strip()
+        adv_name = self._clean_advertiser_name(str(rv.get("advertiser_name") or ""), seller_type)
         specs_text = str(rv.get("specs_text") or "").strip()
         photo_url = str(rv.get("photo_url") or "").strip()
         photo_urls_json = str(rv.get("photo_urls_json") or "").strip()
@@ -1635,12 +1689,13 @@ class Database:
                 if adv_name != (m.get("advertiser_name") or ""):
                     f_upd["advertiser_name"] = adv_name
                 cur_owner = str(m.get("owner_name") or "").strip()
-                if not cur_owner or tr_norm(cur_owner) in (
+                cur_norm = tr_norm(cur_owner)
+                if not cur_owner or cur_norm in (
                     "ilan sahibi",
                     "mulk sahibi",
                     "sahibinden",
                     "bilinmiyor",
-                ):
+                ) or "imza gayrimenkul" in cur_norm:
                     f_upd["owner_name"] = adv_name
             if ext_id and ext_id != (m.get("external_id") or ""):
                 f_upd["external_id"] = ext_id

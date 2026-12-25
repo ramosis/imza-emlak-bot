@@ -29,16 +29,27 @@
     return "";
   };
 
-  const firstPseudoText = (selectors) => {
+  const firstPseudoText = (selectors, root = document) => {
+    const scope = root || document;
+    const isExcluded = (node) =>
+      Boolean(
+        node &&
+          node.closest &&
+          node.closest(
+            "header, nav, footer, #header, .header, .header-container, .top-menu, .account-menu, .bana-ozel, .header-wrapper"
+          )
+      );
     for (const sel of selectors) {
-      const el = document.querySelector(sel);
-      if (!el) continue;
-      const txt = readWithPseudo(el);
-      if (txt) return txt;
-      const innerSpan = el.querySelector("span[class]");
-      if (innerSpan) {
-        const stxt = readWithPseudo(innerSpan);
-        if (stxt) return stxt;
+      const nodes = scope.querySelectorAll(sel);
+      for (const el of nodes) {
+        if (isExcluded(el)) continue;
+        const txt = readWithPseudo(el);
+        if (txt) return txt;
+        const innerSpan = el.querySelector("span[class]");
+        if (innerSpan && !isExcluded(innerSpan)) {
+          const stxt = readWithPseudo(innerSpan);
+          if (stxt) return stxt;
+        }
       }
     }
     return "";
@@ -138,7 +149,9 @@
         const firstM2 = attrsList.find((x) => /^\d{2,5}$/.test(x.replace(/[^\d]/g, "")));
         const listGross = firstM2 ? parseDigits(firstM2) : 0;
         const hasStore = Boolean(
-          tr.querySelector(".store-icon, [title*='Mağaza'], [title*='Emlak'], td.searchResultsTitleValue img")
+          tr.querySelector(
+            ".store-icon, .classifiedStoreIcon, [title*='Mağaza'], [title*='Emlak Ofis'], [alt*='Mağaza'], [alt*='Emlak Ofis'], [data-is-store='true']"
+          )
         );
         const thumbImg = tr.querySelector("td.searchResultsLargeThumbnail img, td.searchResultsSmallThumbnail img");
         const photoUrl = thumbImg ? (thumbImg.getAttribute("data-src") || thumbImg.getAttribute("src") || "") : "";
@@ -214,15 +227,42 @@
         if (mId) externalId = mId[1];
       }
 
-      // Yayınlayan kişi / mağaza adı (CSS ::before pseudo-element desteğiyle!)
-      const storeName = firstPseudoText([
-        ".user-info-store-name",
-        ".storeInfo h3",
-        ".store-name",
-        ".classifiedUserContent .storeName",
-        ".classifiedUserBox .storeName",
-      ]);
-      const personName = firstPseudoText([
+      // Yayınlayan kişi / mağaza adı — yalnızca ilanın satıcı kutusundan okunur; giriş yapılmış üst menüdeki kendi ofis adı hariç tutulur
+      const sellerBox =
+        document.querySelector(
+          ".classifiedUserBox, .classifiedUserContent, #classifiedUserBox, .user-info-module, .classified-user-info"
+        ) || document;
+      const kimdenNorm = (kimden || "").replace(/İ/g, "I").replace(/ı/g, "i").toLowerCase();
+      const isSahibindenKimden = kimdenNorm.includes("sahibinden");
+      const loggedAccountNames = new Set(
+        Array.from(
+          document.querySelectorAll(
+            "header .user-info-store-name, header .store-name, header .username, #header .store-name, .header-container .store-name, .account-menu .store-name, .bana-ozel .store-name"
+          )
+        )
+          .map((n) => cleanText(n).replace(/İ/g, "I").replace(/ı/g, "i").toLowerCase())
+          .filter(Boolean)
+      );
+      let storeName = isSahibindenKimden
+        ? ""
+        : firstPseudoText(
+            [
+              ".user-info-store-name",
+              ".storeInfo h3",
+              ".store-name",
+              ".classifiedUserContent .storeName",
+              ".classifiedUserBox .storeName",
+              ".storeName",
+            ],
+            sellerBox
+          );
+      if (storeName) {
+        const snNorm = storeName.replace(/İ/g, "I").replace(/ı/g, "i").toLowerCase();
+        if (loggedAccountNames.has(snNorm) && !kimdenNorm.includes("emlak") && !kimdenNorm.includes("magaza") && !kimdenNorm.includes("mağaza")) {
+          storeName = "";
+        }
+      }
+      const personSelectors = [
         ".username-info-area h5 span",
         ".username-info-area h5",
         ".username-info-area",
@@ -231,7 +271,10 @@
         ".user-info-agent h3",
         ".classifiedUserBox h5 span",
         ".classifiedUserBox h5",
-      ]);
+      ];
+      const personName =
+        firstPseudoText(personSelectors, sellerBox) ||
+        (sellerBox !== document ? firstPseudoText(personSelectors, document) : "");
       const advertiserName = [storeName, personName]
         .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
         .join(" — ");
@@ -276,9 +319,11 @@
         advertiserPhone = "Gizli (Sadece Mesaj)";
       }
 
-      const sellerType = storeName || (kimden && !kimden.toLowerCase().includes("sahibinden"))
-        ? (kimden || "Emlak Ofisi / Firma")
-        : (kimden || "Sahibinden");
+      const sellerType = isSahibindenKimden
+        ? (kimden || "Sahibinden")
+        : (storeName || (kimden && !kimdenNorm.includes("sahibinden"))
+            ? (kimden || "Emlak Ofisi / Firma")
+            : (kimden || "Sahibinden"));
 
       // Tüm galeri fotoğrafları (en fazla 10; data-src öncelikli)
       const gallerySet = new Set();

@@ -133,6 +133,58 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
             self.assertFalse(_item_matches_fsbo_filters(item_31, rooms_filter="", min_price=0, max_price=3000000))
             self.assertTrue(_item_matches_fsbo_filters({"title": "Stüdyo Daire", "specs_text": "", "price": 1200000}, rooms_filter="1+0"))
 
+    def test_own_office_prefix_cleanup_and_rescue(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Database(Path(td) / "clean.db")
+            row_ind, created = d.upsert_review_listing(
+                {
+                    "url": "https://www.sahibinden.com/ilan/test-sahibinden-1321357381/detay",
+                    "external_id": "1321357381",
+                    "title": "Meydan kiralık daire",
+                    "advertiser_name": "İMZA GAYRİMENKUL YATIRIM OFİSİ — Muhammed S.",
+                    "seller_type": "Sahibinden",
+                }
+            )
+            self.assertTrue(created)
+            self.assertEqual(row_ind["advertiser_name"], "Muhammed S.")
+            self.assertEqual(row_ind["status"], "yeni")
+
+            # Arama listesinden yanlış emlak_ofisi işaretlenmiş ilan, detaydan Sahibinden gelince kurtarılmalı
+            row_ag, _ = d.upsert_review_listing(
+                {
+                    "url": "https://www.sahibinden.com/ilan/test-search-flag-1354245678/detay",
+                    "external_id": "1354245678",
+                    "title": "SAHİBİNDEN 2+1",
+                    "seller_type": "Emlak Ofisi / Firma",
+                }
+            )
+            self.assertEqual(row_ag["status"], "emlak_ofisi")
+            rescued, _ = d.upsert_review_listing(
+                {
+                    "url": "https://www.sahibinden.com/ilan/test-search-flag-1354245678/detay",
+                    "external_id": "1354245678",
+                    "title": "SAHİBİNDEN 2+1",
+                    "advertiser_name": "Ali V.",
+                    "advertiser_phone": "0555 999 88 77",
+                    "seller_type": "Sahibinden",
+                }
+            )
+            self.assertEqual(rescued["status"], "yeni")
+            self.assertEqual(rescued["advertiser_name"], "Ali V.")
+
+            # Rakip emlak ofisi normal şekilde emlak_ofisi kalmalı
+            row_comp, _ = d.upsert_review_listing(
+                {
+                    "url": "https://www.sahibinden.com/ilan/test-rakip-999111222/detay",
+                    "external_id": "999111222",
+                    "title": "Rakip Ofis Daire",
+                    "advertiser_name": "ABC Emlak — Hasan K.",
+                    "seller_type": "Emlak Ofisi / Firma",
+                }
+            )
+            self.assertEqual(row_comp["status"], "emlak_ofisi")
+            self.assertEqual(row_comp["advertiser_name"], "ABC Emlak — Hasan K.")
+
 
 if __name__ == "__main__":
     unittest.main()
