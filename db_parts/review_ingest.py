@@ -125,6 +125,35 @@ class ReviewIngestMixin:
 
         with self.connect() as conn:
             existing = self._find_fsbo_by_url_or_ext(conn, url, ext_id)
+            is_inactive = bool(data.get("is_inactive")) or "yayinda degil" in tr_norm(seller_type_in)
+            if is_inactive:
+                if not existing:
+                    return {}, False
+                ex = dict(existing)
+                cur_phone = str(ex.get("phone") or "").strip()
+                has_real_phone = bool(cur_phone) and "gizli" not in tr_norm(cur_phone)
+                upd_in: Dict[str, Any] = {}
+                if (ex.get("seller_type") or "") != "Yayında Değil":
+                    upd_in["seller_type"] = "Yayında Değil"
+                note_tag = "🔴 İlan yayından kalktı (arama fırsatı)" if has_real_phone else "🔴 İlan yayından kalktı (tel yok)"
+                cur_notes = str(ex.get("notes") or "")
+                if "yayından kalktı" not in cur_notes.lower():
+                    upd_in["notes"] = f"{cur_notes}\n{note_tag}".strip()
+                if not has_real_phone:
+                    if ex.get("status") != "yayinda_degil":
+                        upd_in["status"] = "yayinda_degil"
+                        upd_in["next_call_at"] = ""
+                elif ex.get("status") == "yeni":
+                    upd_in["status"] = "tekrar_ara"
+                if upd_in:
+                    set_sql = ", ".join(f"{k} = ?" for k in upd_in)
+                    conn.execute(
+                        f"UPDATE fsbo_leads SET {set_sql} WHERE id = ?",
+                        [*upd_in.values(), ex["id"]],
+                    )
+                    row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (ex["id"],)).fetchone()
+                    return dict(row), False
+                return ex, False
             if existing:
                 ex = dict(existing)
                 updates: Dict[str, Any] = {}
@@ -301,6 +330,9 @@ class ReviewIngestMixin:
             eid = str(item.get("external_id") or "").strip()
             before_sig = self._fsbo_detail_sig(u, eid)
             row, created = self.upsert_fsbo_ingest(item)
+            if not row:
+                skipped += 1
+                continue
             if created:
                 added_items.append(row)
                 continue
@@ -341,6 +373,18 @@ class ReviewIngestMixin:
                             "state": "agency",
                             "has_detail": True,
                             "missing_hint": "Ofis Arşivi",
+                        }
+                    )
+                    continue
+                if st == "yayinda_degil" or "yayinda degil" in tr_norm(d.get("seller_type") or ""):
+                    results.append(
+                        {
+                            "id": d["id"],
+                            "external_id": d.get("external_id") or ext_id,
+                            "url": d.get("listing_url") or url,
+                            "state": "inactive",
+                            "has_detail": True,
+                            "missing_hint": "Yayında Değil",
                         }
                     )
                     continue
@@ -428,7 +472,7 @@ class ReviewIngestMixin:
                 "SELECT COUNT(*) FROM seller_leads WHERE status != 'kapali'"
             ).fetchone()[0]
             fsbo_open = conn.execute(
-                "SELECT COUNT(*) FROM fsbo_leads WHERE status NOT IN ('portfoye_donustu', 'emlak_ofisi', 'olumsuz')"
+                "SELECT COUNT(*) FROM fsbo_leads WHERE status NOT IN ('portfoye_donustu', 'emlak_ofisi', 'olumsuz', 'yayinda_degil')"
             ).fetchone()[0]
         return {
             "active_properties": active_props,

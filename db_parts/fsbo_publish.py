@@ -105,7 +105,7 @@ class FsboPublishMixin:
                 rows = conn.execute(
                     """
                     SELECT * FROM fsbo_leads
-                    WHERE status NOT IN ('portfoye_donustu', 'emlak_ofisi', 'olumsuz')
+                    WHERE status NOT IN ('portfoye_donustu', 'emlak_ofisi', 'olumsuz', 'yayinda_degil')
                       AND next_call_at != ''
                       AND next_call_at <= ?
                     ORDER BY next_call_at ASC LIMIT ?
@@ -404,7 +404,7 @@ class FsboPublishMixin:
                 """
                 SELECT * FROM fsbo_leads
                 WHERE assigned_to > 0
-                  AND status NOT IN ('portfoye_donustu', 'olumsuz', 'emlak_ofisi', 'gorusuldu')
+                  AND status NOT IN ('portfoye_donustu', 'olumsuz', 'emlak_ofisi', 'gorusuldu', 'yayinda_degil')
                   AND next_call_at != ''
                   AND next_call_at <= ?
                 """,

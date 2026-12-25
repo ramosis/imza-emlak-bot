@@ -45,7 +45,12 @@ function parseTrDate(text) {
 }
 
 function isItemComplete(it) {
-  return it.archiveState === "complete" || it.archiveState === "agency" || it.archiveState === "closed";
+  return (
+    it.archiveState === "complete" ||
+    it.archiveState === "agency" ||
+    it.archiveState === "closed" ||
+    it.archiveState === "inactive"
+  );
 }
 
 function passesFilter(item) {
@@ -74,6 +79,7 @@ function setStatus(msg, isErr = false) {
 
 function archiveBadgeHtml(it) {
   if (it.archiveState === "complete") return '<span class="badge badge-done">✅ Detay Tam</span>';
+  if (it.archiveState === "inactive") return '<span class="badge badge-dead">🔴 Yayında Değil</span>';
   if (it.archiveState === "agency") return '<span class="badge badge-agency">🏢 Ofis Arşivi</span>';
   if (it.archiveState === "closed") return '<span class="badge badge-agency">📁 Kapalı</span>';
   if (it.archiveState === "needs_detail" || it.missing_hint) {
@@ -89,9 +95,10 @@ function applySyncedMapToItems(syncedMap) {
   for (const it of allItems) {
     const u = normUrl(it.url);
     const hit = (u && syncedMap[u]) || (it.external_id && syncedMap[`id:${it.external_id}`]);
-    if (hit && hit.has_detail && it.archiveState !== "complete") {
-      it.archiveState = "complete";
-      it.missing_hint = "";
+    const targetState = hit && hit.inactive ? "inactive" : "complete";
+    if (hit && hit.has_detail && it.archiveState !== targetState) {
+      it.archiveState = targetState;
+      it.missing_hint = hit.inactive ? "Yayında Değil" : "";
       changed = true;
     }
   }

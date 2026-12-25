@@ -63,6 +63,7 @@ async function markUrlSynced(item, fallbackUrl = "") {
     ts: Date.now(),
     external_id: (item && item.external_id) || "",
     has_detail: Boolean(item && item.is_detail),
+    inactive: Boolean(item && item.is_inactive),
   };
   for (const u of urls) syncedMap[u] = entry;
   if (item && item.external_id) syncedMap[`id:${item.external_id}`] = entry;
@@ -349,11 +350,14 @@ async function openBatchTabs(urls, closeAfter) {
 
   // Açılan sekmelerin onUpdated ile yakalanmasını bekle, yakalanmayan varsa tek seferde tamamla
   let syncedCount = 0;
+  let inactiveCount = 0;
   for (const info of openedTabInfos) {
     try {
       const done = await captureAndSyncTab(info.id, info.url, Boolean(closeAfter));
-      if (done.ok) syncedCount++;
-      else if (done.blocked) blockedHit = true;
+      if (done.ok) {
+        syncedCount++;
+        if (done.item && done.item.is_inactive) inactiveCount++;
+      } else if (done.blocked) blockedHit = true;
       else if (done.skippedInFlight) {
         await sleep(2500);
         syncedCount++;
@@ -374,9 +378,10 @@ async function openBatchTabs(urls, closeAfter) {
     return { ok: false, blocked: true };
   }
 
+  const extraNote = inactiveCount ? ` (${inactiveCount} yayından kalkmış)` : "";
   await setOpenState({
     batchRunning: false,
-    message: `✅ ${opened} ilan açıldı ve FSBO detayları güncellendi (${syncedCount}/${opened}).`,
+    message: `✅ ${opened} ilan açıldı ve FSBO güncellendi (${syncedCount}/${opened})${extraNote}.`,
     isError: false,
   });
   return { ok: true, opened, syncedCount };

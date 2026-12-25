@@ -78,6 +78,7 @@ input[type="text"], input[type="password"], select.batch-sel {
   display: inline-block; border-radius: 999px; padding: 1px 6px; font-size: 10px; font-weight: 700;
 }
 .badge-done { background: #163526; color: #86efac; border: 1px solid #2e6f4e; }
+.badge-dead { background: #3b1c22; color: #fda4af; border: 1px solid #9f1239; }
 .badge-miss { background: #3b2a14; color: #fdba74; border: 1px solid #9a5d1c; }
 .badge-new { background: #1f2b42; color: #93c5fd; border: 1px solid #38588f; }
 .badge-agency { background: #262b38; color: #cbd5e1; border: 1px solid #424b60; }

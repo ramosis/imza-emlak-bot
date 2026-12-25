@@ -233,14 +233,18 @@ async def _notify_ingested(
         return
 
     lines: List[str] = []
+    inactive_upd = [x for x in updated_items if x.get("status") == "yayinda_degil"]
+    active_upd = [x for x in updated_items if x.get("status") != "yayinda_degil"]
     if added_items:
         lines.append(f"📞 <b>Tarayıcıdan {len(added_items)} Yeni FSBO İlanı Geldi!</b>")
-    if updated_items:
-        lines.append(f"🔄 <b>{len(updated_items)} FSBO İlanının Detay / Fotoğrafı Güncellendi!</b>")
+    if active_upd:
+        lines.append(f"🔄 <b>{len(active_upd)} FSBO İlanının Detay / Fotoğrafı Güncellendi!</b>")
+    if inactive_upd:
+        lines.append(f"🔴 <b>{len(inactive_upd)}</b> yayından kalkmış ilan listeden düşüldü.")
     if skipped:
         lines.append(f"<i>({skipped} ilan zaten güncel)</i>")
     lines.append("")
-    combined = added_items + updated_items
+    combined = added_items + active_upd
     for item in combined[:6]:
         title = item.get("title") or item.get("owner_name") or "FSBO İlanı"
         price_str = format_price(item["price"]) if item.get("price") else "-"
@@ -589,13 +593,13 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         """
                         SELECT * FROM fsbo_leads
                         WHERE COALESCE(listing_url, '') != ''
-                          AND status NOT IN ('emlak_ofisi', 'olumsuz', 'portfoye_donustu')
+                          AND status NOT IN ('emlak_ofisi', 'olumsuz', 'portfoye_donustu', 'yayinda_degil')
                         ORDER BY id DESC LIMIT 220
                         """
                     ).fetchall()
                     for r in fs_rows:
                         d = dict(r)
-                        if db.is_agency_item(d):
+                        if db.is_agency_item(d) or "yayinda degil" in tr_norm(d.get("seller_type") or ""):
                             continue
                         u = str(d.get("listing_url") or "").strip().split("?")[0].rstrip("/")
                         if not u or u in seen_urls:
@@ -1159,12 +1163,14 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 clean_loc = " / ".join(
                     p for p in (loc_resolved.get("city"), loc_resolved.get("district"), loc_resolved.get("neighborhood")) if p
                 ) or raw_loc
+                is_inactive = bool(raw_item.get("is_inactive"))
                 prepared.append(
                     {
                         "url": norm_url,
                         "portal": raw_item.get("portal") or portal,
                         "external_id": str(raw_item.get("external_id") or ext_id),
-                        "title": str(raw_item.get("title") or guess_title_from_url(norm_url))[:160],
+                        "title": str(raw_item.get("title") or ("" if is_inactive else guess_title_from_url(norm_url)))[:160],
+                        "is_inactive": is_inactive,
                         "price": int(raw_item.get("price") or 0),
                         "gross_sqm": int(raw_item.get("gross_sqm") or 0),
                         "net_sqm": int(raw_item.get("net_sqm") or 0),

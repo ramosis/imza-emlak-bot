@@ -92,6 +92,30 @@
       return "";
     }
   };
+  const trFold = (txt) =>
+    String(txt || "")
+      .replace(/İ/g, "I")
+      .replace(/ı/g, "i")
+      .replace(/[Ğğ]/g, "g")
+      .replace(/[Üü]/g, "u")
+      .replace(/[Şş]/g, "s")
+      .replace(/[Öö]/g, "o")
+      .replace(/[Çç]/g, "c")
+      .toLowerCase();
+  const isPageUnavailable = () => {
+    const bodyLow = trFold((document.body ? document.body.innerText : "").slice(0, 4500));
+    const phrases = [
+      "goruntulemek istediginiz ilan yayinda degildir",
+      "ilan yayinda degildir",
+      "ilan yayinda degil",
+      "yayindan kaldirilmistir",
+      "yayindan kaldirildi",
+      "aradiginiz ilan bulunamadi",
+      "ilan aktif degildir",
+      "benzer ilanlara asagidan ulasabilirsiniz",
+    ];
+    return phrases.some((p) => bodyLow.includes(p)) || Boolean(document.querySelector(".classified-unavailable, .passive-classified"));
+  };
   const isValidListingPhoto = (src) => {
     if (!src || !src.startsWith("http")) return false;
     const low = src.toLowerCase();
@@ -223,6 +247,19 @@
         });
       });
     } else if (location.pathname.includes("/ilan/") || location.pathname.includes("/listing/")) {
+      const mIdPath = location.pathname.match(/-(\d{7,12})(?:\/|$)/);
+      const pathExtId = mIdPath ? mIdPath[1] : "";
+      if (isPageUnavailable()) {
+        items.push({
+          is_detail: true,
+          is_inactive: true,
+          url: absUrl(location.href),
+          portal: "sahibinden",
+          external_id: pathExtId,
+          seller_type: "Yayında Değil",
+        });
+        return { host, pageUrl: location.href, items };
+      }
       const title = cleanText(document.querySelector(".classifiedDetailTitle h1, h1")) || document.title;
       const price = parseDigits(cleanText(document.querySelector(".classifiedPriceValue, .classifiedInfo h3")));
       const loc = Array.from(document.querySelectorAll(".classifiedLocation a, .classifiedInfo h2 a"))
@@ -471,6 +508,18 @@
       });
     } else {
       const h1 = document.querySelector("h1");
+      if (isPageUnavailable()) {
+        const mIdDead = location.pathname.match(/-(\d{6,12})(?:\/|$)/);
+        items.push({
+          is_detail: true,
+          is_inactive: true,
+          url: absUrl(location.href),
+          portal: "hepsiemlak",
+          external_id: mIdDead ? mIdDead[1] : "",
+          seller_type: "Yayında Değil",
+        });
+        return { host, pageUrl: location.href, items };
+      }
       if (h1) {
         const mId = location.pathname.match(/-(\d{6,12})(?:\/|$)/);
         const firmName = firstPseudoText([".firm-name", ".detail-company-name", ".owner-firm"]);

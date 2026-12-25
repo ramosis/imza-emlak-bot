@@ -277,6 +277,44 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
             self.assertTrue(chk[2]["has_detail"])
             self.assertFalse(chk[0]["has_detail"])
 
+            # Yayından kalkan (telefonsuz) ilan yayinda_degil olur ve tekrar açılmaması için inactive döner
+            d2.upsert_fsbo_batch(
+                [
+                    {
+                        "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-111222333/detay",
+                        "external_id": "111222333",
+                        "is_inactive": True,
+                        "seller_type": "Yayında Değil",
+                    },
+                    {
+                        "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-777888999/detay",
+                        "external_id": "777888999",
+                        "is_inactive": True,
+                        "seller_type": "Yayında Değil",
+                    },
+                    {
+                        "url": "https://www.sahibinden.com/ilan/yok-olmus-bilinmeyen-888000111/detay",
+                        "external_id": "888000111",
+                        "is_inactive": True,
+                        "seller_type": "Yayında Değil",
+                    },
+                ]
+            )
+            dead_no_phone = d2.get_fsbo_lead(yeni_rows[0]["id"])
+            self.assertEqual(dead_no_phone["status"], "yayinda_degil")
+            self.assertEqual(dead_no_phone["title"], "Satılık 3+1 Sporkent")
+            dead_with_phone = d2.check_fsbo_archive_status(
+                [
+                    {"external_id": "111222333", "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-111222333/detay"},
+                    {"external_id": "777888999", "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-777888999/detay"},
+                    {"external_id": "888000111", "url": "https://www.sahibinden.com/ilan/yok-olmus-bilinmeyen-888000111/detay"},
+                ]
+            )
+            self.assertEqual([r["state"] for r in dead_with_phone], ["inactive", "inactive", "new"])
+            callable_row = d2.get_fsbo_lead(dead_with_phone[1]["id"])
+            self.assertEqual(callable_row["status"], "tekrar_ara")
+            self.assertEqual(callable_row["phone"], "0555 000 11 22")
+
 
 if __name__ == "__main__":
     unittest.main()

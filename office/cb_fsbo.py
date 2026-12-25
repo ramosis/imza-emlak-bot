@@ -165,7 +165,7 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         raw_leads = db.list_fsbo_leads(only_due=False, exclude_agency=True, limit=250)
         open_leads = [
             l for l in raw_leads
-            if l.get("status") not in ("portfoye_donustu", "olumsuz", "emlak_ofisi")
+            if l.get("status") not in ("portfoye_donustu", "olumsuz", "emlak_ofisi", "yayinda_degil")
             and not db.is_agency_item(l)
         ]
         allowed, reg_info = db.filter_items_for_agent(
@@ -233,7 +233,7 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         raw_leads = db.list_fsbo_leads(only_due=False, exclude_agency=True, limit=250)
         open_leads = [
             l for l in raw_leads
-            if l.get("status") not in ("portfoye_donustu", "olumsuz", "emlak_ofisi")
+            if l.get("status") not in ("portfoye_donustu", "olumsuz", "emlak_ofisi", "yayinda_degil")
             and not db.is_agency_item(l)
         ]
         allowed, _ = db.filter_items_for_agent(

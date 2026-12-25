@@ -12,6 +12,7 @@ FSBO_STATUS_LABELS: Dict[str, str] = {
     "eski_musteri": "🗂 Eski Müşteri / Beklemede",
     "randevu": "📅 Randevu Alındı",
     "emlak_ofisi": "🏢 Emlak Ofisi Arşivi",
+    "yayinda_degil": "🔴 İlan Yayından Kalktı",
     "portfoye_donustu": "✅ Portföye Dönüştü",
 }
 
