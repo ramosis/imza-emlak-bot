@@ -54,7 +54,8 @@ input[type="text"], input[type="password"] {
 .item-price { color: #e5c67e; font-weight: 600; }
 .empty { color: #8c96a6; text-align: center; padding: 24px 8px; line-height: 1.5; }
 .actions { display: flex; gap: 8px; padding: 10px 14px 4px; }
-.actions-sub { display: flex; gap: 8px; padding: 4px 14px 8px; }
+.actions-sub { display: flex; gap: 8px; padding: 4px 14px 4px; }
+.opts-box { display: flex; flex-direction: column; gap: 5px; padding: 4px 14px 8px; font-size: 11px; color: #b4bdcc; }
 .btn { flex: 1; padding: 9px 10px; border-radius: 7px; border: none; cursor: pointer; font-weight: 600; font-size: 12px; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn.primary { background: #e5c67e; color: #12151c; }

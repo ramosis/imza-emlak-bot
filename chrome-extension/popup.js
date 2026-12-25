@@ -8,6 +8,14 @@ const MONTHS_TR = {
 
 let allItems = [];
 let maxDaysFilter = "all";
+let hideAgencies = true;
+
+function isDetailTabUrl(url) {
+  const u = (url || "").toLowerCase();
+  if (u.includes("sahibinden.com/ilan/")) return true;
+  if (u.includes("hepsiemlak.com/") && /-\d{6,12}(?:\/|$|\?)/.test(u)) return true;
+  return false;
+}
 
 function parseTrDate(text) {
   if (!text) return null;
@@ -31,7 +39,10 @@ function parseTrDate(text) {
   return null;
 }
 
-function passesDateFilter(item) {
+function passesFilter(item) {
+  if (hideAgencies && (item.seller_type || "").toLowerCase().includes("emlak")) {
+    return false;
+  }
   if (maxDaysFilter === "all") return true;
   const dt = parseTrDate(item.listing_date);
   if (!dt) return true;
@@ -54,22 +65,26 @@ function setStatus(msg, isErr = false) {
 
 function renderList() {
   const box = document.getElementById("list-box");
-  const visible = allItems.filter(passesDateFilter);
+  const visible = allItems.filter(passesFilter);
   document.getElementById("count-visible").textContent = String(visible.length);
   box.innerHTML = "";
 
   if (!visible.length) {
-    box.innerHTML = '<div class="empty">Bu sayfada uygun ilan bulunamadı.<br/>Sahibinden veya Hepsiemlak arama listesi ya da ilan detay sayfası açıkken deneyin.</div>';
+    box.innerHTML = '<div class="empty">Bu sayfada uygun ilan bulunamadı.<br/>Sahibinden/Hepsiemlak arama listesinde link toplayabilir veya açık ilan sekmelerini çekebilirsiniz.</div>';
     return;
   }
 
   visible.forEach((it, idx) => {
     const row = document.createElement("label");
     row.className = "item";
+    const m2Str = (it.gross_sqm || it.net_sqm)
+      ? `📐 Brüt ${it.gross_sqm || "-"} / Net ${it.net_sqm || "-"}`
+      : "";
     const contactBits = [
       it.advertiser_name ? `👤 ${it.advertiser_name}` : "",
       it.advertiser_phone ? `📞 ${it.advertiser_phone}` : "",
       it.seller_type ? `🏷 ${it.seller_type}` : "",
+      m2Str,
     ].filter(Boolean).join(" • ");
     row.innerHTML = `
       <input type="checkbox" class="item-chk" data-idx="${idx}" checked />
@@ -85,6 +100,17 @@ function renderList() {
     `;
     box.appendChild(row);
   });
+}
+
+async function refreshOpenTabsCount() {
+  try {
+    const tabs = await chrome.tabs.query({ currentWindow: true });
+    const count = tabs.filter((t) => isDetailTabUrl(t.url)).length;
+    document.getElementById("count-open").textContent = String(count);
+    document.getElementById("btn-collect-open").disabled = count === 0;
+  } catch {
+    document.getElementById("count-open").textContent = "0";
+  }
 }
 
 async function scanActiveTab() {
@@ -110,7 +136,7 @@ async function scanActiveTab() {
 }
 
 function getSelectedItems() {
-  const visible = allItems.filter(passesDateFilter);
+  const visible = allItems.filter(passesFilter);
   const chosen = [];
   document.querySelectorAll(".item-chk").forEach((chk) => {
     if (chk.checked) {
@@ -122,63 +148,65 @@ function getSelectedItems() {
 }
 
 async function loadSettings() {
-  const cfg = await chrome.storage.local.get(["serverUrl", "apiKey", "telegramUserId"]);
+  const cfg = await chrome.storage.local.get([
+    "serverUrl",
+    "apiKey",
+    "telegramUserId",
+    "passiveCapture",
+    "closeAfterCollect",
+  ]);
   document.getElementById("cfg-url").value = cfg.serverUrl || DEFAULT_URL;
   document.getElementById("cfg-key").value = cfg.apiKey || "";
   document.getElementById("cfg-uid").value = cfg.telegramUserId || "";
+  document.getElementById("chk-passive").checked = Boolean(cfg.passiveCapture);
+  document.getElementById("chk-close-after").checked = Boolean(cfg.closeAfterCollect);
 }
 
-async function syncBatchUI() {
-  const { batchState } = await chrome.storage.local.get(["batchState"]);
-  const stopBtn = document.getElementById("btn-stop");
-  const batchBtn = document.getElementById("btn-batch-5");
-  if (!batchState) return;
-  const ageMs = Date.now() - (batchState.updatedAt || 0);
-  if (batchState.running && ageMs < 120000) {
-    stopBtn.classList.remove("hidden");
-    batchBtn.disabled = true;
-    setStatus(batchState.message || "⏳ İşleniyor...", false);
-  } else {
-    if (batchState.running) {
-      await chrome.storage.local.set({ batchState: { ...batchState, running: false, updatedAt: Date.now() } });
-    }
-    stopBtn.classList.add("hidden");
-    batchBtn.disabled = false;
-    if (batchState.message && ageMs < 120000) {
-      setStatus(batchState.message, Boolean(batchState.isError));
-    }
+async function syncOpenStateUI() {
+  const { openCollectState } = await chrome.storage.local.get(["openCollectState"]);
+  if (!openCollectState) return;
+  const ageMs = Date.now() - (openCollectState.updatedAt || 0);
+  if (ageMs < 120000 && openCollectState.message) {
+    setStatus(openCollectState.message, Boolean(openCollectState.isError));
   }
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
   await loadSettings();
+  await refreshOpenTabsCount();
   await scanActiveTab();
-  await syncBatchUI();
+  await syncOpenStateUI();
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.batchState) {
-      syncBatchUI();
+    if (area === "local" && changes.openCollectState) {
+      syncOpenStateUI();
+      refreshOpenTabsCount();
     }
   });
 
-  document.getElementById("btn-batch-5").addEventListener("click", async () => {
-    const selected = getSelectedItems();
-    if (!selected.length) return setStatus("Detay çekmek için en az 1 ilan seçin.", true);
+  document.getElementById("btn-collect-open").addEventListener("click", async () => {
     const cfg = await chrome.storage.local.get(["apiKey"]);
     if (!cfg.apiKey) {
       document.getElementById("settings-panel").classList.remove("hidden");
       return setStatus("⚠️ Önce ⚙️ Ayarlar'dan API Anahtarını girin.", true);
     }
-    chrome.runtime.sendMessage({ type: "START_BATCH_COLLECT", items: selected });
-    setStatus(`⏳ ${selected.length} ilan 5'erli paketler halinde taranıyor (popup kapansa da devam eder)...`);
+    const closeAfter = document.getElementById("chk-close-after").checked;
+    setStatus("⏳ Açık ilan sekmeleri okunuyor (sıfır ek istek)...");
+    chrome.runtime.sendMessage({ type: "COLLECT_OPEN_TABS", closeAfter });
   });
 
-  document.getElementById("btn-stop").addEventListener("click", async () => {
-    chrome.runtime.sendMessage({ type: "STOP_BATCH_COLLECT" });
-    await chrome.storage.local.set({
-      batchState: { running: false, message: "⏹ Durduruldu.", isError: false, updatedAt: Date.now() },
-    });
-    setStatus("⏹ Durduruldu.");
+  document.getElementById("chk-passive").addEventListener("change", async (e) => {
+    await chrome.storage.local.set({ passiveCapture: e.target.checked });
+    setStatus(e.target.checked ? "🟢 Pasif Yakalama açıldı." : "⚪ Pasif Yakalama kapatıldı.");
+  });
+
+  document.getElementById("chk-close-after").addEventListener("change", async (e) => {
+    await chrome.storage.local.set({ closeAfterCollect: e.target.checked });
+  });
+
+  document.getElementById("chk-no-agency").addEventListener("change", (e) => {
+    hideAgencies = e.target.checked;
+    renderList();
   });
 
   document.getElementById("btn-settings-toggle").addEventListener("click", () => {
@@ -207,17 +235,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.querySelectorAll(".item-chk").forEach((c) => { c.checked = e.target.checked; });
   });
 
-  document.getElementById("btn-rescan").addEventListener("click", scanActiveTab);
+  document.getElementById("btn-rescan").addEventListener("click", async () => {
+    await refreshOpenTabsCount();
+    await scanActiveTab();
+  });
 
   document.getElementById("btn-copy").addEventListener("click", async () => {
     const selected = getSelectedItems();
     if (!selected.length) return setStatus("Seçili ilan yok.", true);
-    const text = selected.map((x) => {
-      const c = [x.advertiser_name, x.advertiser_phone, x.seller_type].filter(Boolean).join(" | ");
-      return `${x.title} — ${formatPrice(x.price)}${c ? `\n${c}` : ""}\n${x.url}`;
-    }).join("\n\n");
-    await navigator.clipboard.writeText(text);
-    setStatus(`📋 ${selected.length} ilan panoya kopyalandı!`);
+    const urlsOnly = selected.map((x) => x.url).filter(Boolean).join("\n");
+    await navigator.clipboard.writeText(urlsOnly);
+    setStatus(`📋 ${selected.length} saf ilan linki panoya kopyalandı!`);
   });
 
   document.getElementById("btn-send").addEventListener("click", async () => {
@@ -229,7 +257,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       document.getElementById("settings-panel").classList.remove("hidden");
       return setStatus("⚠️ Önce ⚙️ Ayarlar'dan API Anahtarını girin.", true);
     }
-    setStatus("⏳ Bota gönderiliyor...");
+    setStatus("⏳ Liste bota gönderiliyor...");
     try {
       const resp = await fetch(`${serverUrl}/api/review-listings`, {
         method: "POST",
@@ -247,9 +275,9 @@ document.addEventListener("DOMContentLoaded", async () => {
         return setStatus(`❌ Hata: ${data.error || resp.status}`, true);
       }
       const parts = [];
-      if (data.added) parts.push(`${data.added} yeni eklendi`);
+      if (data.added) parts.push(`${data.added} yeni`);
       if (data.updated) parts.push(`${data.updated} güncellendi`);
-      if (data.skipped) parts.push(`${data.skipped} mükerrer atlandı`);
+      if (data.skipped) parts.push(`${data.skipped} mükerrer`);
       setStatus(`✅ ${parts.join(", ") || "Tamamlandı"}. Telegram'a bak!`);
     } catch (err) {
       setStatus(`❌ Sunucuya ulaşılamadı: ${err.message}`, true);

@@ -9,7 +9,7 @@
   <header class="hdr">
     <div>
       <div class="brand">İMZA GYO</div>
-      <div class="sub">İlan İnceleme Toplayıcı</div>
+      <div class="sub">İlan İnceleme &amp; Açık Sekme Toplayıcı</div>
     </div>
     <button id="btn-settings-toggle" class="icon-btn" title="Ayarlar">⚙️</button>
   </header>
@@ -29,7 +29,7 @@
 
   <main id="main-panel">
     <div class="filters">
-      <span class="lbl">Tarih Filtresi:</span>
+      <span class="lbl">Tarih:</span>
       <button class="chip active" data-days="all">Tümü</button>
       <button class="chip" data-days="1">Bugün</button>
       <button class="chip" data-days="3">Son 3 Gün</button>
@@ -39,9 +39,13 @@
     <div class="toolbar">
       <label class="chk-all">
         <input type="checkbox" id="chk-select-all" checked />
-        <span>Tümünü Seç (<span id="count-visible">0</span>)</span>
+        <span>Seç (<span id="count-visible">0</span>)</span>
       </label>
-      <button id="btn-rescan" class="link-btn">🔄 Yeniden Tara</button>
+      <label class="chk-all">
+        <input type="checkbox" id="chk-no-agency" checked />
+        <span>Ofis Hariç</span>
+      </label>
+      <button id="btn-rescan" class="link-btn">🔄 Tara</button>
     </div>
 
     <div id="list-box" class="list-box">
@@ -50,11 +54,20 @@
 
     <div class="actions">
       <button id="btn-send" class="btn primary">📤 Listeyi Gönder</button>
-      <button id="btn-batch-5" class="btn accent">🔎 5'erli Detay Çek</button>
+      <button id="btn-collect-open" class="btn accent">🌐 Açık Sekmeleri Çek (<span id="count-open">0</span>)</button>
     </div>
     <div class="actions-sub">
-      <button id="btn-copy" class="btn secondary">📋 Linkleri Kopyala</button>
-      <button id="btn-stop" class="btn danger hidden">⏹ Durdur</button>
+      <button id="btn-copy" class="btn secondary">📋 Saf Linkleri Kopyala</button>
+    </div>
+    <div class="opts-box">
+      <label class="chk-all">
+        <input type="checkbox" id="chk-close-after" />
+        <span>Çektikten sonra açık ilan sekmelerini kapat</span>
+      </label>
+      <label class="chk-all">
+        <input type="checkbox" id="chk-passive" />
+        <span>🟢 Açtığım ilan detaylarını otomatik kaydet (Pasif Mod)</span>
+      </label>
     </div>
     <div id="status-msg" class="status"></div>
   </main>

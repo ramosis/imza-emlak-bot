@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "İmza GYO — İlan Toplayıcı",
-  "version": "1.1.0",
-  "description": "Sahibinden ve Hepsiemlak'ta açık sekmedeki ilanları veya 5'erli seçilen ilanların detaylarını (isim/telefon) İmza GYO Telegram Ofis Botu'na aktarır.",
+  "version": "1.2.0",
+  "description": "Sahibinden ve Hepsiemlak'ta arama listesinden sıfır riskle ilan toplar, kullanıcının açtığı/gezdiği ilan sekmelerinden telefon ve brüt/net m² verilerini pasif olarak İmza GYO Telegram Ofis Botu'na aktarır.",
   "permissions": ["activeTab", "scripting", "storage", "tabs"],
   "host_permissions": [
     "http://34.74.169.214:8787/*",
