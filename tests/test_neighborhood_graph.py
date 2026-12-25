@@ -312,8 +312,11 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
             )
             self.assertEqual([r["state"] for r in dead_with_phone], ["inactive", "inactive", "new"])
             callable_row = d2.get_fsbo_lead(dead_with_phone[1]["id"])
-            self.assertEqual(callable_row["status"], "tekrar_ara")
+            self.assertEqual(callable_row["status"], "yeni")
             self.assertEqual(callable_row["phone"], "0555 000 11 22")
+            self.assertEqual(callable_row["seller_type"], "Yayında Değil")
+            self.assertIn(callable_row["id"], [x["id"] for x in d2.list_fsbo_leads(status="yeni")])
+            self.assertNotIn(dead_no_phone["id"], [x["id"] for x in d2.list_fsbo_leads(exclude_agency=True)])
 
 
 if __name__ == "__main__":

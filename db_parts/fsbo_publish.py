@@ -119,7 +119,7 @@ class FsboPublishMixin:
                 ).fetchall()
             elif exclude_agency:
                 rows = conn.execute(
-                    "SELECT * FROM fsbo_leads WHERE status != 'emlak_ofisi' ORDER BY id DESC LIMIT ?",
+                    "SELECT * FROM fsbo_leads WHERE status NOT IN ('emlak_ofisi', 'yayinda_degil') ORDER BY id DESC LIMIT ?",
                     (limit,),
                 ).fetchall()
             else:

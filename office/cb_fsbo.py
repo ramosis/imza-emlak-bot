@@ -287,10 +287,12 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         photo_note = f" | 📷 {len(photos)} foto" if len(photos) > 1 else ""
         title = l.get("title") or l["owner_name"]
         adv = l.get("advertiser_name") or l["owner_name"] or "-"
+        off_note = "🔴 <i>İlan yayından kalkmış (arama fırsatı)</i>\n" if l.get("seller_type") == "Yayında Değil" else ""
         caption = (
             f"🏘 <b>{nb_name}</b> — FSBO <b>{pos + 1}/{len(nb_leads)}</b>{photo_note}\n\n"
             f"📌 <b>{title}</b>\n"
-            f"👤 <b>{adv}</b> | 📞 <code>{l['phone'] or '-'}</code>\n"
+            + off_note
+            + f"👤 <b>{adv}</b> | 📞 <code>{l['phone'] or '-'}</code>\n"
             f"🏠 {l['property_type']} | 💰 <b>{format_price(l['price']) if l['price'] else '-'}</b>\n"
             + (f"📏 {sqm_str}\n" if sqm_str else "")
             + f"📊 {FSBO_STATUS_LABELS.get(l['status'], l['status'])}\n"
@@ -430,11 +432,13 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         )
         sqm_str = _format_fsbo_sqm(l)
         photos = _get_item_photo_urls(l)
+        off_note = "🔴 <i>İlan yayından kalkmış (arama fırsatı)</i>\n" if l.get("seller_type") == "Yayında Değil" else ""
         await _safe_edit_or_send(
             query,
             f"📞 <b>FSBO #{fid}</b>\n\n"
             f"📌 <b>{l.get('title') or l['owner_name']}</b>\n"
-            f"👤 <b>{l.get('advertiser_name') or l['owner_name']}</b> | 📞 <code>{l['phone'] or '-'}</code>\n"
+            + off_note
+            + f"👤 <b>{l.get('advertiser_name') or l['owner_name']}</b> | 📞 <code>{l['phone'] or '-'}</code>\n"
             f"🏠 {l['property_type']} | 💰 <b>{format_price(l['price']) if l['price'] else '-'}</b>\n"
             + (f"📏 {sqm_str} | 📷 {len(photos)} foto\n" if sqm_str or photos else "")
             + f"📊 {FSBO_STATUS_LABELS.get(l['status'], l['status'])} | 🎯 {owner_lbl}\n"

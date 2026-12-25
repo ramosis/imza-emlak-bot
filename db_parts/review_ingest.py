@@ -143,8 +143,6 @@ class ReviewIngestMixin:
                     if ex.get("status") != "yayinda_degil":
                         upd_in["status"] = "yayinda_degil"
                         upd_in["next_call_at"] = ""
-                elif ex.get("status") == "yeni":
-                    upd_in["status"] = "tekrar_ara"
                 if upd_in:
                     set_sql = ", ".join(f"{k} = ?" for k in upd_in)
                     conn.execute(

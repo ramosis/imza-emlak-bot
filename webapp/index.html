@@ -38,6 +38,11 @@
       border: 1px solid rgba(229,198,126,0.35); border-radius: 999px;
       padding: 2px 8px; font-size: 10px; font-weight: 700;
     }
+    .off-pill {
+      display: inline-block; background: #3b1c22; color: #fda4af;
+      border: 1px solid #9f1239; border-radius: 999px;
+      padding: 2px 8px; font-size: 10px; font-weight: 700;
+    }
     .skip-mini-btn {
       background: #2b1d24; color: #fda4af; border: 1px solid #be123c;
       border-radius: 999px; padding: 2px 8px; font-size: 10px; font-weight: 600; cursor: pointer;
@@ -400,6 +405,8 @@
       if (c.net_sqm) m2Bits.push(`Net: ${c.net_sqm} m²`);
       const m2Line = m2Bits.length ? `<div class="meta">📐 <b>${m2Bits.join(" • ")}</b></div>` : "";
       const statusPill = `<span class="status-pill">${c.status_label || "🆕 İncelenmemiş"}${c.next_call_at ? " • " + c.next_call_at : ""}</span>`;
+      const isOff = (c.seller_type || "").toLowerCase().includes("yayında değil");
+      const offPill = isOff ? `<span class="off-pill">🔴 Yayından Kalktı</span>` : "";
       const skipBtn = fsboSub !== "agency"
         ? `<button type="button" class="skip-mini-btn" onclick="act('skip', 0)">🚫 Olumsuz</button>`
         : "";
@@ -407,8 +414,8 @@
         <div class="card" id="active-card">
           ${imgHtml}
           <div class="card-body">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-              ${statusPill}
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">${statusPill}${offPill}</div>
               ${skipBtn}
             </div>
             <div class="price">${c.price ? Number(c.price).toLocaleString("tr-TR") + " TL" : "Fiyat Yok"}</div>
