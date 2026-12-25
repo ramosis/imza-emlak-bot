@@ -97,8 +97,21 @@ function renderList() {
         </div>
         ${contactBits ? `<div class="item-meta">${contactBits}</div>` : ""}
       </div>
+      ${it.url ? `<button type="button" class="item-open" data-url="${it.url.replace(/"/g, "&quot;")}" title="Arka planda aç">🔗 Aç</button>` : ""}
     `;
     box.appendChild(row);
+  });
+
+  box.querySelectorAll(".item-open").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const u = btn.getAttribute("data-url");
+      if (!u) return;
+      chrome.tabs.create({ url: u, active: false }, () => {
+        setTimeout(refreshOpenTabsCount, 300);
+      });
+    });
   });
 }
 
@@ -238,6 +251,39 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("btn-rescan").addEventListener("click", async () => {
     await refreshOpenTabsCount();
     await scanActiveTab();
+  });
+
+  document.getElementById("btn-load-missing").addEventListener("click", async () => {
+    const cfg = await chrome.storage.local.get(["serverUrl", "apiKey", "telegramUserId"]);
+    const serverUrl = (cfg.serverUrl || DEFAULT_URL).replace(/\/+$/, "");
+    if (!cfg.apiKey) {
+      document.getElementById("settings-panel").classList.remove("hidden");
+      return setStatus("⚠️ Önce ⚙️ Ayarlar'dan API Anahtarını girin.", true);
+    }
+    setStatus("⏳ Botta detayı eksik ilanlar çekiliyor...");
+    try {
+      const uid = encodeURIComponent(cfg.telegramUserId || "0");
+      const resp = await fetch(`${serverUrl}/api/missing-detail-links?uid=${uid}`, {
+        headers: { "X-Api-Key": cfg.apiKey },
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        return setStatus(`❌ Hata: ${data.error || resp.status}`, true);
+      }
+      allItems = Array.isArray(data.items) ? data.items : [];
+      maxDaysFilter = "all";
+      document.querySelectorAll(".chip").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-days") === "all");
+      });
+      renderList();
+      setStatus(
+        allItems.length
+          ? `📥 ${allItems.length} eksik ilan yüklendi. "🔗 Aç" ile açıp "🌐 Açık Sekmeleri Çek" deyin.`
+          : "🎉 Botta detayı eksik ilan bulunamadı."
+      );
+    } catch (err) {
+      setStatus(`❌ Sunucuya ulaşılamadı: ${err.message}`, true);
+    }
   });
 
   document.getElementById("btn-copy").addEventListener("click", async () => {

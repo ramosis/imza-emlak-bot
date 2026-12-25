@@ -173,7 +173,7 @@
 
       let listingDate = "";
       let kimden = "";
-      let externalId = cleanText(document.querySelector("#classifiedId, .classifiedId"));
+      let externalId = cleanText(document.querySelector("#classifiedId, .classifiedId")).replace(/[^\d]/g, "");
       if (!externalId) {
         const hid = document.querySelector("#classifiedIdValue, #attrClassifiedId");
         if (hid) externalId = (hid.value || "").trim();

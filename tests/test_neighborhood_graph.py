@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from database import Database
+from services.ingest_server import _item_matches_fsbo_filters
 from services.locations import _tr_norm, normalize_neighborhood, parse_location_text
 from services.neighborhood_graph import NeighborhoodGraph, fsbo_opportunity
 
@@ -65,6 +66,72 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
             self.assertEqual(row["sahibinden_city_id"], 43)
             self.assertEqual(row["gross_sqm"], 180)
             self.assertEqual(row["net_sqm"], 150)
+
+    def test_review_detail_syncs_existing_fsbo_and_filters(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Database(Path(td) / "sync.db")
+            url = "https://www.sahibinden.com/ilan/emlak-konut-satilik-987654321/detay"
+            d.upsert_review_listing(
+                {
+                    "url": url,
+                    "external_id": "987654321",
+                    "title": "Zafertepe Satılık 3+1 Daire",
+                    "price": 3200000,
+                    "location_text": "Kütahya / Merkez / Zafertepe",
+                }
+            )
+            fsbo = d.add_fsbo_lead(
+                {
+                    "owner_name": "İlan Sahibi",
+                    "phone": "",
+                    "district": "Kütahya / Merkez / Zafertepe",
+                    "property_type": "Daire",
+                    "price": 3200000,
+                    "listing_url": url,
+                    "external_id": "",
+                }
+            )
+            self.assertEqual(fsbo["phone"], "")
+
+            # Detay + telefon sonradan geldiginde hem updated_items'a dusmeli hem fsbo_leads guncellenmeli
+            res = d.upsert_review_listings_batch(
+                [
+                    {
+                        "url": url,
+                        "external_id": "987654321",
+                        "title": "Zafertepe Satılık 3+1 Daire",
+                        "price": 3150000,
+                        "gross_sqm": 145,
+                        "net_sqm": 125,
+                        "specs_text": "3+1 | Brüt: 145 m² | Net: 125 m²",
+                        "advertiser_name": "Mehmet Bey",
+                        "advertiser_phone": "0555 123 45 67",
+                        "seller_type": "Sahibinden",
+                        "photo_urls": [
+                            "https://i0.shbdn.com/photos/1.jpg",
+                            "https://i0.shbdn.com/photos/2.jpg",
+                        ],
+                    }
+                ]
+            )
+            self.assertEqual(len(res["updated_items"]), 1)
+            self.assertEqual(res["skipped"], 0)
+            updated_fsbo = d.get_fsbo_lead(fsbo["id"])
+            self.assertEqual(updated_fsbo["phone"], "0555 123 45 67")
+            self.assertEqual(updated_fsbo["owner_name"], "Mehmet Bey")
+            self.assertEqual(updated_fsbo["gross_sqm"], 145)
+            self.assertEqual(updated_fsbo["net_sqm"], 125)
+            self.assertEqual(updated_fsbo["price"], 3150000)
+            self.assertEqual(updated_fsbo["external_id"], "987654321")
+            self.assertIn("https://i0.shbdn.com/photos/2.jpg", updated_fsbo["photo_urls_json"])
+
+            # Oda + fiyat filtresi testleri
+            item_31 = {"title": "Merkez Daire", "specs_text": "3+1 | Brüt: 145 m²", "price": 3150000}
+            item_21 = {"title": "Satılık 2+1 Fırsat", "specs_text": "", "price": 2400000}
+            self.assertTrue(_item_matches_fsbo_filters(item_31, rooms_filter="3+1", min_price=3000000, max_price=4000000))
+            self.assertFalse(_item_matches_fsbo_filters(item_21, rooms_filter="3+1", min_price=0, max_price=0))
+            self.assertFalse(_item_matches_fsbo_filters(item_31, rooms_filter="", min_price=0, max_price=3000000))
+            self.assertTrue(_item_matches_fsbo_filters({"title": "Stüdyo Daire", "specs_text": "", "price": 1200000}, rooms_filter="1+0"))
 
 
 if __name__ == "__main__":

@@ -1542,8 +1542,12 @@ class Database:
                         f"UPDATE review_listings SET {set_sql} WHERE id = ?",
                         [*updates.values(), ex["id"]],
                     )
-                    row = conn.execute("SELECT * FROM review_listings WHERE id = ?", (ex["id"],)).fetchone()
-                    return dict(row), False
+                    row = dict(
+                        conn.execute("SELECT * FROM review_listings WHERE id = ?", (ex["id"],)).fetchone()
+                    )
+                    self._sync_review_row_to_fsbo(conn, row)
+                    return row, False
+                self._sync_review_row_to_fsbo(conn, ex)
                 return ex, False
             initial_status = "emlak_ofisi" if self.is_agency_item(data) else "yeni"
             cur = conn.execute(
@@ -1584,19 +1588,162 @@ class Database:
             row = conn.execute("SELECT * FROM review_listings WHERE id = ?", (cur.lastrowid,)).fetchone()
             return dict(row), True
 
+    def _sync_review_row_to_fsbo(self, conn: sqlite3.Connection, rv: Dict[str, Any]) -> bool:
+        """review_listings kaydındaki yeni iletişim/detay bilgilerini eşleşen fsbo_leads satırlarına yansıtır."""
+        import json as _json
+
+        url = str(rv.get("url") or "").strip()
+        ext_id = str(rv.get("external_id") or "").strip()
+        clauses: List[str] = []
+        params: List[Any] = []
+        if url:
+            clauses.append("listing_url = ?")
+            params.append(url)
+        if ext_id:
+            clauses.append("external_id = ?")
+            params.append(ext_id)
+            if len(ext_id) >= 6:
+                clauses.append("listing_url LIKE ?")
+                params.append(f"%{ext_id}%")
+        if not clauses:
+            return False
+
+        matches = conn.execute(
+            f"SELECT * FROM fsbo_leads WHERE {' OR '.join(clauses)}",
+            params,
+        ).fetchall()
+        if not matches:
+            return False
+
+        synced = False
+        adv_phone = str(rv.get("advertiser_phone") or "").strip()
+        adv_name = str(rv.get("advertiser_name") or "").strip()
+        seller_type = str(rv.get("seller_type") or "").strip()
+        specs_text = str(rv.get("specs_text") or "").strip()
+        photo_url = str(rv.get("photo_url") or "").strip()
+        photo_urls_json = str(rv.get("photo_urls_json") or "").strip()
+        gross_sqm = int(rv.get("gross_sqm") or 0)
+        net_sqm = int(rv.get("net_sqm") or 0)
+        price = int(rv.get("price") or 0)
+
+        for row in matches:
+            m = dict(row)
+            f_upd: Dict[str, Any] = {}
+            if adv_phone and adv_phone != (m.get("phone") or ""):
+                f_upd["phone"] = adv_phone
+            if adv_name:
+                if adv_name != (m.get("advertiser_name") or ""):
+                    f_upd["advertiser_name"] = adv_name
+                cur_owner = str(m.get("owner_name") or "").strip()
+                if not cur_owner or tr_norm(cur_owner) in (
+                    "ilan sahibi",
+                    "mulk sahibi",
+                    "sahibinden",
+                    "bilinmiyor",
+                ):
+                    f_upd["owner_name"] = adv_name
+            if ext_id and ext_id != (m.get("external_id") or ""):
+                f_upd["external_id"] = ext_id
+            if seller_type and seller_type != (m.get("seller_type") or ""):
+                f_upd["seller_type"] = seller_type
+            if specs_text and specs_text != (m.get("specs_text") or ""):
+                f_upd["specs_text"] = specs_text
+            if photo_url and photo_url != (m.get("photo_url") or ""):
+                f_upd["photo_url"] = photo_url
+            if photo_urls_json and photo_urls_json not in ("", "[]"):
+                try:
+                    new_cnt = len(_json.loads(photo_urls_json))
+                    old_cnt = len(_json.loads(m.get("photo_urls_json") or "[]"))
+                except Exception:
+                    new_cnt, old_cnt = 1, 0
+                if new_cnt > old_cnt or (not m.get("photo_urls_json") or m.get("photo_urls_json") == "[]"):
+                    f_upd["photo_urls_json"] = photo_urls_json
+            if gross_sqm > 0 and gross_sqm != int(m.get("gross_sqm") or 0):
+                f_upd["gross_sqm"] = gross_sqm
+            if net_sqm > 0 and net_sqm != int(m.get("net_sqm") or 0):
+                f_upd["net_sqm"] = net_sqm
+            if price > 0 and price != int(m.get("price") or 0):
+                f_upd["price"] = price
+
+            if f_upd:
+                set_sql = ", ".join(f"{k} = ?" for k in f_upd)
+                conn.execute(
+                    f"UPDATE fsbo_leads SET {set_sql} WHERE id = ?",
+                    [*f_upd.values(), m["id"]],
+                )
+                synced = True
+        return synced
+
+    def _listing_detail_sig(self, url: str, portal: str, ext_id: str) -> tuple:
+        u = str(url or "").strip()
+        p = str(portal or "sahibinden").strip()
+        eid = str(ext_id or "").strip()
+        with self.connect() as conn:
+            rv = None
+            if eid:
+                rv = conn.execute(
+                    """
+                    SELECT advertiser_name, advertiser_phone, seller_type, specs_text,
+                           location_text, photo_url, photo_urls_json, price, gross_sqm, net_sqm
+                    FROM review_listings WHERE url = ? OR (portal = ? AND external_id = ?)
+                    """,
+                    (u, p, eid),
+                ).fetchone()
+            elif u:
+                rv = conn.execute(
+                    """
+                    SELECT advertiser_name, advertiser_phone, seller_type, specs_text,
+                           location_text, photo_url, photo_urls_json, price, gross_sqm, net_sqm
+                    FROM review_listings WHERE url = ?
+                    """,
+                    (u,),
+                ).fetchone()
+            clauses: List[str] = []
+            params: List[Any] = []
+            if u:
+                clauses.append("listing_url = ?")
+                params.append(u)
+            if eid:
+                clauses.append("external_id = ?")
+                params.append(eid)
+                if len(eid) >= 6:
+                    clauses.append("listing_url LIKE ?")
+                    params.append(f"%{eid}%")
+            fs_rows = (
+                conn.execute(
+                    f"""
+                    SELECT id, owner_name, advertiser_name, phone, seller_type, specs_text,
+                           photo_url, photo_urls_json, price, gross_sqm, net_sqm
+                    FROM fsbo_leads WHERE {' OR '.join(clauses)} ORDER BY id ASC
+                    """,
+                    params,
+                ).fetchall()
+                if clauses
+                else []
+            )
+        return (tuple(rv) if rv else None, tuple(tuple(r) for r in fs_rows))
+
     def upsert_review_listings_batch(self, items: List[Dict[str, Any]]) -> Dict[str, Any]:
         added_items: List[Dict[str, Any]] = []
         updated_items: List[Dict[str, Any]] = []
         skipped = 0
         for item in items:
-            had_contact = bool(
-                str(item.get("advertiser_name") or "").strip()
-                or str(item.get("advertiser_phone") or "").strip()
-            )
+            u = str(item.get("url") or "").strip()
+            p = str(item.get("portal") or "sahibinden").strip()
+            eid = str(item.get("external_id") or "").strip()
+            before_sig = self._listing_detail_sig(u, p, eid)
             row, created = self.upsert_review_listing(item)
             if created:
+                with self.connect() as conn:
+                    self._sync_review_row_to_fsbo(conn, row)
                 added_items.append(row)
-            elif had_contact:
+                continue
+            after_sig = self._listing_detail_sig(
+                row.get("url") or u,
+                row.get("portal") or p,
+                row.get("external_id") or eid,
+            )
+            if before_sig != after_sig:
                 updated_items.append(row)
             else:
                 skipped += 1

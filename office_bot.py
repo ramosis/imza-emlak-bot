@@ -2681,7 +2681,10 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if it.get("assigned_to"):
             ag = db.get_agent(int(it["assigned_to"]))
             assignee = ag["full_name"] if ag else str(it["assigned_to"])
-        kb = InlineKeyboardMarkup(
+        kb_rows = []
+        if str(it.get("url") or "").startswith("http"):
+            kb_rows.append([InlineKeyboardButton("🔗 İlanı Tarayıcıda Aç", url=it["url"])])
+        kb_rows.extend(
             [
                 [
                     InlineKeyboardButton("👀 Ben İnceliyorum", callback_data=f"rev:claim:{rev_id}"),
@@ -2695,7 +2698,14 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 [InlineKeyboardButton("⬅️ İncelenecek İlanlar", callback_data="menu:review")],
             ]
         )
+        kb = InlineKeyboardMarkup(kb_rows)
         seller_badge = f" <i>({it['seller_type']})</i>" if it.get("seller_type") else ""
+        m2_bits = []
+        if it.get("gross_sqm"):
+            m2_bits.append(f"Brüt: {it['gross_sqm']} m²")
+        if it.get("net_sqm"):
+            m2_bits.append(f"Net: {it['net_sqm']} m²")
+        m2_str = f"\n📏 m²: <b>{' / '.join(m2_bits)}</b>" if m2_bits else ""
         await _safe_edit_or_send(
             query,
             f"🔍 <b>İncelenecek İlan #{rev_id}</b> ({it['portal'].capitalize()})\n\n"
@@ -2705,7 +2715,7 @@ async def handle_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             f"💰 Fiyat: <b>{format_price(it['price']) if it.get('price') else '-'}</b>\n"
             f"📍 Konum: {it.get('location_text') or '-'}\n"
             f"🗓 İlan Tarihi: {it.get('listing_date') or '-'}\n"
-            f"📐 Özellik: {it.get('specs_text') or '-'}\n"
+            f"📐 Özellik: {it.get('specs_text') or '-'}{m2_str}\n"
             f"📊 Durum: <b>{rev_labels.get(it['status'], it['status'])}</b> | 👤 İlgilenen: <b>{assignee}</b>\n"
             f"🔗 {it['url']}",
             context=context,

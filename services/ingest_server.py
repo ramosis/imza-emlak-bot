@@ -20,9 +20,49 @@ from config import BASE_DIR, DATA_DIR, MEDIA_DIR, settings
 from database import db
 from services.formatting import format_price
 from services.neighborhood_graph import default_graph
-from services.normalizer import normalize_neighborhood, normalize_property_type, parse_location_text
+from services.normalizer import (
+    normalize_neighborhood,
+    normalize_property_type,
+    parse_location_text,
+    rooms_match,
+    tr_norm,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_rooms_candidate(it: Dict[str, Any]) -> str:
+    for key in ("rooms", "specs_text", "title"):
+        raw = str(it.get(key) or "").strip()
+        if not raw:
+            continue
+        low = tr_norm(raw)
+        if "studyo" in low or "studio" in low or "1+0" in low or "0+1" in low:
+            return "1+0"
+        if "5 ve uzeri" in low or "5+" in low:
+            return "5+"
+        m = re.search(r"(\d+)\s*\+\s*(\d+)", low)
+        if m:
+            return f"{m.group(1)}+{m.group(2)}"
+    return ""
+
+
+def _item_matches_fsbo_filters(
+    it: Dict[str, Any],
+    rooms_filter: str = "",
+    min_price: int = 0,
+    max_price: int = 0,
+) -> bool:
+    price = int(it.get("price") or 0)
+    if min_price > 0 and (price <= 0 or price < min_price):
+        return False
+    if max_price > 0 and (price <= 0 or price > max_price):
+        return False
+    if rooms_filter:
+        cand = _extract_rooms_candidate(it)
+        if not rooms_match(cand, rooms_filter):
+            return False
+    return True
 
 
 def normalize_listing_url(raw_url: str) -> str:
@@ -475,6 +515,22 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 items_out = [x for x in items_out if _matches_focus(x)]
                 if nb_filter:
                     items_out = [x for x in items_out if nb_filter.lower() in (x.get("location_text") or "").lower()]
+                qs_f = parse_qs(urlparse(self.path).query)
+                rooms_filter = ((qs_f.get("rooms") or [""])[0] or "").strip()
+                try:
+                    min_price = int((qs_f.get("min_price") or ["0"])[0] or 0)
+                except ValueError:
+                    min_price = 0
+                try:
+                    max_price = int((qs_f.get("max_price") or ["0"])[0] or 0)
+                except ValueError:
+                    max_price = 0
+                if rooms_filter or min_price > 0 or max_price > 0:
+                    items_out = [
+                        x
+                        for x in items_out
+                        if _item_matches_fsbo_filters(x, rooms_filter, min_price, max_price)
+                    ]
                 if rec_targets and not nb_filter:
                     items_out.sort(key=lambda x: float(x.get("opportunity_score") or 0.0), reverse=True)
                 self._send_json(200, {
@@ -502,6 +558,82 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 recs = default_graph.recommend_fsbo_targets(srcs, claimed)
                 spill = default_graph.demand_spillover(srcs[0], threshold=0.65)
                 self._send_json(200, {"ok": True, "sources": srcs, "recommendations": recs, "spillover": spill})
+            elif path_only == "/api/missing-detail-links":
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                pool: List[Dict[str, Any]] = []
+                seen_urls: set[str] = set()
+                with db.connect() as conn:
+                    fs_rows = conn.execute(
+                        """
+                        SELECT * FROM fsbo_leads
+                        WHERE COALESCE(phone, '') = ''
+                          AND COALESCE(listing_url, '') != ''
+                          AND status NOT IN ('olumsuz', 'portfoye_donustu')
+                        ORDER BY id DESC LIMIT 120
+                        """
+                    ).fetchall()
+                    for r in fs_rows:
+                        d = dict(r)
+                        if db.is_agency_item(d):
+                            continue
+                        u = str(d.get("listing_url") or "").strip()
+                        if not u or u in seen_urls:
+                            continue
+                        seen_urls.add(u)
+                        pool.append(
+                            {
+                                "id": d["id"],
+                                "source": "fsbo",
+                                "url": u,
+                                "external_id": d.get("external_id") or "",
+                                "title": f"{d.get('property_type') or 'İlan'} • {d.get('district') or ('FSBO #' + str(d['id']))}",
+                                "price": int(d.get("price") or 0),
+                                "location_text": d.get("district") or d.get("neighborhood") or "",
+                                "status": d.get("status") or "yeni",
+                                "assigned_to": int(d.get("assigned_to") or 0),
+                            }
+                        )
+                    rv_rows = conn.execute(
+                        """
+                        SELECT * FROM review_listings
+                        WHERE COALESCE(advertiser_phone, '') = ''
+                          AND status IN ('yeni', 'inceleniyor', 'fsbo_aktarildi')
+                        ORDER BY id DESC LIMIT 120
+                        """
+                    ).fetchall()
+                    for r in rv_rows:
+                        d = dict(r)
+                        if db.is_agency_item(d):
+                            continue
+                        u = str(d.get("url") or "").strip()
+                        if not u or u in seen_urls:
+                            continue
+                        seen_urls.add(u)
+                        pool.append(
+                            {
+                                "id": d["id"],
+                                "source": "review",
+                                "url": u,
+                                "external_id": d.get("external_id") or "",
+                                "title": d.get("title") or f"İlan #{d['id']}",
+                                "price": int(d.get("price") or 0),
+                                "location_text": d.get("location_text") or "",
+                                "status": d.get("status") or "yeni",
+                                "assigned_to": int(d.get("assigned_to") or 0),
+                            }
+                        )
+                filtered, _ = db.filter_items_for_agent(
+                    auth_uid, pool, "location_text", {"yeni", "inceleniyor", "ulasilamadi", "tekrar_ara"}
+                )
+                self._send_json(200, {"ok": True, "items": filtered[:60], "count": len(filtered)})
             elif path_only == "/api/requests" or path_only.startswith("/api/requests/"):
                 qs = parse_qs(urlparse(self.path).query)
                 uid_q = int((qs.get("uid") or ["0"])[0] or 0)

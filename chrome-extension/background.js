@@ -82,7 +82,7 @@ async function postReviewItems(items) {
 async function collectOpenDetailTabs(closeAfter) {
   try {
     const tabs = await chrome.tabs.query({ currentWindow: true });
-    const detailTabs = tabs.filter((t) => t.id && isDetailTabUrl(t.url) && t.status === "complete");
+    const detailTabs = tabs.filter((t) => t.id && isDetailTabUrl(t.url));
     if (!detailTabs.length) {
       await setOpenState({ message: "Açık ve yüklenmiş ilan sekmesi bulunamadı.", isError: true });
       return;
