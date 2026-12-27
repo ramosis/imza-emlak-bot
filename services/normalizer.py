@@ -97,7 +97,7 @@ _PROPERTY_TYPE_RULES = [
     ("Arsa", ("arsa", "imarli arsa")),
     ("Dükkan & Mağaza", ("dukkan", "magaza")),
     ("Depo", ("depo", "antrepo")),
-    ("İş Yeri", ("is yeri", "isyeri", "ofis", "buro", "bina")),
+    ("İş Yeri", ("is yeri", "is-yeri", "isyeri", "ofis", "buro", "bina")),
     ("Daire", ("daire", "konut")),
 ]
 
