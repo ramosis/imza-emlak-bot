@@ -395,11 +395,14 @@
             : "";
           const srcLine = presentMode ? "" : `<br/><span style="color:#64748b;">Kaynak: ${srcName}</span>`;
           const distLine = pt.distance_m != null ? ` • ${pt.distance_m} m` : "";
+          const pcLine = (pt.price_change && pt.price_change.prev_price)
+            ? `<br/><span style="color:${pt.price_change.delta_pct < 0 ? "#16a34a" : "#dc2626"};font-weight:700;">${pt.price_change.delta_pct < 0 ? "📉" : "📈"} ${fmtTL(pt.price_change.prev_price)} → ${fmtTL(pt.price_change.current_price)} (${pt.price_change.delta_pct > 0 ? "+" : ""}${pt.price_change.delta_pct}%)</span>`
+            : "";
           m.bindPopup(
             `<b>${esc(presentMode ? (pt.neighborhood + " Emsal") : pt.title)}</b><br/>` +
             `${esc(pt.neighborhood)} • ${pt.sqm} m²${distLine}${pt.price_date ? " • 🗓 " + esc(pt.price_date) : ""}<br/>` +
             `<b>${fmtTL(pt.price)}</b> (${Number(pt.price_per_sqm).toLocaleString("tr-TR")} TL/m², ${sign})` +
-            srcLine + linkHtml
+            pcLine + srcLine + linkHtml
           );
         });
       }
@@ -455,6 +458,9 @@
              ${est.amort_years > 0 ? `<span class="pill">⏱ Amortisman: <b>${est.amort_years} yıl</b></span>` : ""}
            </div>`
         : "";
+      const dropSummaryHtml = est.price_drop_count > 0
+        ? `<div class="pill-row"><span class="pill high">📉 Bölgede fiyatı düşen ${est.price_drop_count} emsal • ort. ${est.avg_drop_pct}%</span></div>`
+        : "";
       const srcPill = presentMode
         ? ""
         : `<span class="pill">👤${sc.fsbo || 0} • 🏢${sc.agency || 0} • 🏠${sc.portfolio || 0}</span>`;
@@ -487,6 +493,7 @@
           ${adjHtml}
         </div>
         ${data.scope_note ? `<div class="muted" style="font-size:11px;color:#fde047;">ℹ️ ${esc(data.scope_note)}</div>` : ""}
+        ${dropSummaryHtml}
         ${rentHtml}
       `;
 
@@ -501,6 +508,9 @@
         const ageTxt = c.age_bucket ? `🏗 ${c.age_bucket} yaş` : "";
         const siteTxt = c.in_site ? "🏢 Site" : "";
         const dateTxt = c.price_date ? `🗓 ${c.price_date}` : "";
+        const pcBadge = (c.price_change && c.price_change.prev_price)
+          ? `<div style="font-size:11px;font-weight:700;color:${c.price_change.delta_pct < 0 ? "#86efac" : "#fca5a5"};">${c.price_change.delta_pct < 0 ? "📉" : "📈"} ${fmtTL(c.price_change.prev_price)} → ${fmtTL(c.price_change.current_price)} (${c.price_change.delta_pct > 0 ? "+" : ""}${c.price_change.delta_pct}%)</div>`
+          : "";
         const titleDisp = presentMode ? `${c.neighborhood || "Kütahya"} • ${c.property_type} ${c.rooms || ""}` : c.title;
         return `
           <div class="comp-item" onclick="focusComparable(${Number(c.lat || 0)}, ${Number(c.lng || 0)}, '${esc(presentMode ? "" : (c.url || ""))}')">
@@ -508,6 +518,7 @@
               <span class="comp-price">${fmtTL(c.price)}</span>
               <span class="comp-m2">${Number(c.price_per_sqm).toLocaleString("tr-TR")} TL/m²</span>
             </div>
+            ${pcBadge}
             <div class="comp-title">${esc(titleDisp)}</div>
             <div class="comp-meta">
               <span>${esc(c.neighborhood || "-")} • ${c.sqm} m² ${c.rooms ? "• " + esc(c.rooms) : ""} ${distTxt}</span>

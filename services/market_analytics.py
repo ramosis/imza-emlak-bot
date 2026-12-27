@@ -808,6 +808,27 @@ def valuate_property(
     )
     selected_ids = {(x["source"], x["id"]) for x in selected}
 
+    # Fiyat geçmişi değişimlerini toplu çek (FSBO + Ofis -> 'fsbo', Portföy -> 'property')
+    fsbo_pc = db_obj.get_price_change_map(
+        "fsbo", [x["id"] for x in pool if x["source"] in ("fsbo", "agency")]
+    )
+    prop_pc = db_obj.get_price_change_map(
+        "property", [x["id"] for x in pool if x["source"] == "portfolio"]
+    )
+
+    def _pc_for(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if item["source"] == "portfolio":
+            return prop_pc.get(item["id"])
+        return fsbo_pc.get(item["id"])
+
+    drop_pcts = [
+        int(pc["delta_pct"])
+        for x in selected
+        for pc in (_pc_for(x),)
+        if pc and int(pc.get("delta_pct") or 0) < 0
+    ]
+    avg_drop_pct = int(round(sum(drop_pcts) / len(drop_pcts))) if drop_pcts else 0
+
     comparables = [
         {
             "id": x["id"],
@@ -820,6 +841,7 @@ def valuate_property(
             "sqm": x["sqm"],
             "price_per_sqm": x["pps"],
             "price_date": x.get("price_date") or "",
+            "price_change": _pc_for(x),
             "age_bucket": x["age_bucket"],
             "in_site": x["in_site"],
             "builder_name": x["builder_name"],
@@ -847,6 +869,7 @@ def valuate_property(
                     "sqm": x["sqm"],
                     "price_per_sqm": x["pps"],
                     "price_date": x.get("price_date") or "",
+                    "price_change": _pc_for(x),
                     "age_bucket": x["age_bucket"],
                     "in_site": x["in_site"],
                     "lat": x["lat"],
@@ -890,6 +913,8 @@ def valuate_property(
             "list_price": _round_price(adj_p75 * eff_sqm),
             "est_rent": est_rent,
             "amort_years": amort_years,
+            "price_drop_count": len(drop_pcts),
+            "avg_drop_pct": avg_drop_pct,
         },
         "adjustments": adjustments,
         "comparables": comparables,

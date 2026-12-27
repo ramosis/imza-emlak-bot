@@ -675,6 +675,9 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         return "kiralik" in blob
                     if focus == "talep_eslesen":
                         return bool(it.get("matched_requests"))
+                    if focus == "fiyat_dusen":
+                        pc = it.get("price_change")
+                        return bool(pc and int(pc.get("delta_pct") or 0) < 0)
                     return True
 
                 nbs = sorted(
@@ -693,6 +696,13 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         it["matched_requests"] = db.match_fsbo_with_requests(
                             it, flex_ratio=0.15, requests_pool=requests_pool
                         )
+
+                if focus == "fiyat_dusen":
+                    all_pc_map = db.get_price_change_map("fsbo", [int(it["id"]) for it in items_out])
+                    for it in items_out:
+                        pc = all_pc_map.get(int(it["id"]))
+                        if pc:
+                            it["price_change"] = pc
 
                 items_out = [x for x in items_out if _matches_focus(x)]
                 if nb_filter:
