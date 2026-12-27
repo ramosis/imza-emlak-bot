@@ -1500,6 +1500,14 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 norm_url = normalize_listing_url(str(raw_item.get("url") or ""))
                 if not norm_url:
                     continue
+                low_u = norm_url.lower()
+                if "sahibinden.com/" in low_u and ("/ilan/" in low_u or "/listing/" in low_u):
+                    if not (
+                        "/ilan/emlak-" in low_u
+                        or "/listing/real-estate-" in low_u
+                        or "/listing/emlak-" in low_u
+                    ):
+                        continue
                 portal, ext_id = extract_portal_and_id(norm_url)
                 c_id = int(raw_item.get("sahibinden_city_id") or 0)
                 t_id = int(raw_item.get("sahibinden_town_id") or 0)

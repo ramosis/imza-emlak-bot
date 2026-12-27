@@ -586,6 +586,12 @@ class PhotoUploadFlowsTests(unittest.TestCase):
                             "description": "Takas olmaz, pazarlik yok.",
                             "seller_type": "Sahibinden",
                         },
+                        {
+                            "url": "https://www.sahibinden.com/ilan/is-ilanlari-tamir-bakim-1358418433/detay",
+                            "title": "İnternet Kurulumu Yapabilen Ekip",
+                            "price": 0,
+                            "seller_type": "Sahibinden",
+                        },
                     ],
                 }
                 req_ing = urllib.request.Request(

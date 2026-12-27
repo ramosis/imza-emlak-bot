@@ -238,6 +238,15 @@
         if (!a) return;
         const url = absUrl(a.getAttribute("href"));
         if (!url || seen.has(url)) return;
+        const lowUrl = url.toLowerCase();
+        if (
+          (lowUrl.includes("/ilan/") || lowUrl.includes("/listing/")) &&
+          !lowUrl.includes("/ilan/emlak-") &&
+          !lowUrl.includes("/listing/real-estate-") &&
+          !lowUrl.includes("/listing/emlak-")
+        ) {
+          return;
+        }
         seen.add(url);
         const title = cleanText(a);
         const price = parseDigits(cleanText(tr.querySelector("td.searchResultsPriceValue")));
@@ -292,7 +301,9 @@
           seller_type: hasStore ? "Emlak Ofisi / Firma" : "",
         });
       });
-    } else if (location.pathname.includes("/ilan/") || location.pathname.includes("/listing/")) {
+    } else if (
+      /^\/(?:ilan\/emlak-|listing\/(?:real-estate|emlak)-)/i.test(location.pathname)
+    ) {
       const mIdPath = location.pathname.match(/-(\d{7,12})(?:\/|$)/);
       const pathExtId = mIdPath ? mIdPath[1] : "";
       if (isPageUnavailable()) {
@@ -551,6 +562,15 @@
         if (!a) return;
         const url = absUrl(a.getAttribute("href"));
         if (!url || seen.has(url)) return;
+        const lowUrl = url.toLowerCase();
+        if (
+          (lowUrl.includes("/ilan/") || lowUrl.includes("/listing/")) &&
+          !lowUrl.includes("/ilan/emlak-") &&
+          !lowUrl.includes("/listing/real-estate-") &&
+          !lowUrl.includes("/listing/emlak-")
+        ) {
+          return;
+        }
         seen.add(url);
         const mId = url.match(/-(\d{6,12})(?:\/|$)/);
         const title = cleanText(card.querySelector(".list-view-title, h3")) || cleanText(a);

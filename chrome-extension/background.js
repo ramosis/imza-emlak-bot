@@ -13,7 +13,13 @@ function normTabUrl(url) {
 
 function isDetailTabUrl(url) {
   const u = (url || "").toLowerCase();
-  if (u.includes("sahibinden.com/ilan/") || u.includes("sahibinden.com/listing/")) return true;
+  if (
+    u.includes("sahibinden.com/ilan/emlak-") ||
+    u.includes("sahibinden.com/listing/real-estate-") ||
+    u.includes("sahibinden.com/listing/emlak-")
+  ) {
+    return true;
+  }
   if (u.includes("hepsiemlak.com/") && /-\d{6,12}(?:\/|$|\?)/.test(u)) return true;
   return false;
 }
