@@ -1000,6 +1000,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     in_site=((qs.get("in_site") or [""])[0] or "").strip(),
                     days=max(0, _pi("days", 90)),
                     source_filter=((qs.get("source") or ["all"])[0] or "all").strip(),
+                    strict_radius=((qs.get("strict_radius") or ["0"])[0] or "0").strip() == "1",
                 )
                 self._send_json(200, res)
             elif path_only == "/api/publish-stats":

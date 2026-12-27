@@ -255,6 +255,10 @@
               </select>
             </label>
           </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:#cbd5e1;cursor:pointer;">
+            <input id="f-strict" type="checkbox" />
+            <span>Sadece seçili yarıçaptaki GPS'li ilanları kullan (mahalleye genişletme)</span>
+          </label>
           <div style="display:flex;gap:8px;align-items:center;">
             <button class="btn gold" id="btn-run" type="button" style="flex:1;">⚡ Değerlemeyi Hesapla</button>
             <button class="btn" id="btn-clear-pin" type="button" title="Harita noktasını sıfırla">↺ Sıfırla</button>
@@ -416,7 +420,8 @@
       lastResult = data;
       const box = document.getElementById("result-box");
       if (!data || !data.has_estimate) {
-        box.innerHTML = `<div class="muted">Bu filtreler için yeterli emsal bulunamadı. Dönemi <b>Tümü</b> veya mülk tipini genişletmeyi deneyin.</div>`;
+        const noteTxt = data && data.scope_note ? `<div class="muted" style="color:#fde047;margin-bottom:4px;">ℹ️ ${esc(data.scope_note)}</div>` : "";
+        box.innerHTML = `${noteTxt}<div class="muted">Bu filtreler için yeterli emsal bulunamadı. Dönemi <b>Tümü</b> yapabilir veya "Sadece seçili yarıçap" kutusunu kaldırabilirsiniz.</div>`;
         document.getElementById("comp-count").textContent = "0";
         document.getElementById("comps-list").innerHTML = `<div class="muted">Emsal yok.</div>`;
         renderMapLayers([]);
@@ -481,6 +486,7 @@
           ${srcPill}
           ${adjHtml}
         </div>
+        ${data.scope_note ? `<div class="muted" style="font-size:11px;color:#fde047;">ℹ️ ${esc(data.scope_note)}</div>` : ""}
         ${rentHtml}
       `;
 
@@ -543,6 +549,7 @@
         in_site: document.getElementById("f-site").value,
         days: document.getElementById("f-days").value,
         source: document.getElementById("f-source").value,
+        strict_radius: document.getElementById("f-strict").checked ? "1" : "0",
       });
       document.getElementById("result-box").innerHTML = `<div class="muted">⏳ Emsaller taranıyor...</div>`;
       try {
@@ -586,7 +593,7 @@
       if (selectedLat && selectedLng) setTargetPoint(selectedLat, selectedLng, true);
       else runValuation();
     });
-    ["f-lt", "f-pt", "f-rooms", "f-age", "f-site", "f-days", "f-nb", "f-source"].forEach((id) => {
+    ["f-lt", "f-pt", "f-rooms", "f-age", "f-site", "f-days", "f-nb", "f-source", "f-strict"].forEach((id) => {
       document.getElementById(id).addEventListener("change", runValuation);
     });
     document.getElementById("f-sqm").addEventListener("input", () => {

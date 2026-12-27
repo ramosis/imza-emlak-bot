@@ -21,6 +21,65 @@ AGE_BUCKET_LABELS = {
     "16+": "16+ Yaş (Eski)",
 }
 
+# Kütahya Merkez mahalle merkez koordinatları (yalnızca haritada tıklanan noktanın
+# hangi mahalleye düştüğünü bulmak için kullanılır; ilanlara sahte GPS pin atılmaz)
+KUTAHYA_NEIGHBORHOOD_CENTERS: Dict[str, Tuple[float, float]] = {
+    "Alipaşa": (39.4235, 29.9835),
+    "Cumhuriyet": (39.4205, 29.9855),
+    "Meydan": (39.4222, 29.9808),
+    "Saray": (39.4200, 29.9785),
+    "Servi": (39.4182, 29.9815),
+    "Balıklı": (39.4170, 29.9840),
+    "Pirler": (39.4158, 29.9780),
+    "Sultaniye": (39.4148, 29.9825),
+    "Mecidiye": (39.4188, 29.9745),
+    "Cedit": (39.4242, 29.9755),
+    "Laleli": (39.4262, 29.9790),
+    "Dumlupınar": (39.4278, 29.9895),
+    "Fatih": (39.4265, 29.9975),
+    "Yenidoğan": (39.4310, 29.9845),
+    "Bahçelievler": (39.4192, 29.9920),
+    "Gaybiefendi": (39.4295, 29.9735),
+    "Yıldırım Beyazıt": (39.4355, 29.9795),
+    "100. Yıl": (39.4165, 29.9965),
+    "75. Yıl": (39.4230, 30.0040),
+    "Fuatpaşa": (39.4335, 29.9985),
+    "Yunusemre": (39.4385, 29.9910),
+    "Vefa": (39.4375, 29.9690),
+    "Maltepe": (39.4135, 29.9900),
+    "Hamidiye": (39.4145, 29.9715),
+    "Osmangazi": (39.4095, 29.9845),
+    "Sultanbağı": (39.4110, 29.9755),
+    "Okmeydanı": (39.4150, 29.9665),
+    "Ziraat": (39.4245, 29.9680),
+    "Zafertepe": (39.4055, 29.9955),
+    "Evliya Çelebi": (39.4360, 30.0110),
+    "Akkent": (39.4465, 29.9640),
+    "Bölücek": (39.4610, 29.9460),
+    "Parmakören": (39.4480, 29.9870),
+    "Hilalkent": (39.4430, 29.9750),
+    "Sporkent": (39.4305, 29.9935),
+    "İnköy": (39.4520, 29.9210),
+    "Yoncalı": (39.4765, 29.8820),
+    "Alayunt": (39.4485, 30.0560),
+    "Çalca": (39.4180, 30.0680),
+    "Organize Sanayi": (39.4390, 30.0620),
+    "Enne": (39.4750, 29.9620),
+    "Bozcahöyük": (39.4920, 29.9550),
+}
+
+
+def _nearest_kutahya_neighborhood(lat: float, lng: float, max_dist_m: int = 3500) -> str:
+    """Haritada tıklanan koordinata en yakın Kütahya mahallesini döndürür."""
+    best_nb = ""
+    best_d = max_dist_m + 1
+    for nb, (clat, clng) in KUTAHYA_NEIGHBORHOOD_CENTERS.items():
+        d = _haversine_m(lat, lng, clat, clng)
+        if d < best_d:
+            best_d = d
+            best_nb = nb
+    return best_nb if best_d <= max_dist_m else ""
+
 
 def classify_age_bucket(raw_age: str) -> str:
     """Bina yaşı metnini 3 standart yaş segmentine ('0-5', '6-15', '16+') indirger."""
@@ -542,6 +601,7 @@ def valuate_property(
     days: int = 90,
     source_filter: str = "all",
     sqm_mode: str = "auto",
+    strict_radius: bool = False,
 ) -> Dict[str, Any]:
     """
     Hızlı Değerleme & Emsal Motoru:
@@ -580,44 +640,68 @@ def valuate_property(
             item["distance_m"] = None
         pool.append(item)
 
-    # Kademeli kapsam seçimi (Yarıçap -> Geniş Yarıçap -> Mahalle -> Kütahya Geneli)
+    # Kademeli kapsam seçimi (Yarıçap -> Tıklanan Mahalle -> Geniş Yarıçap -> Kütahya Geneli)
     selected: List[Dict[str, Any]] = []
     scope = "city"
     scope_label = "Kütahya Geneli"
+    scope_note = ""
     inferred_nb = nb_f
+    in_rad_count = 0
 
     if has_coord:
         with_dist = [x for x in pool if x["distance_m"] is not None]
         with_dist.sort(key=lambda x: x["distance_m"])
         in_rad = [x for x in with_dist if x["distance_m"] <= eff_radius]
-        if len(in_rad) >= 3:
+        in_rad_count = len(in_rad)
+        if strict_radius:
+            selected = in_rad
+            scope = "radius"
+            scope_label = f"Kesin {eff_radius} m yarıçap"
+            if not selected:
+                scope_note = f"{eff_radius} m içinde koordinatlı ilan henüz yok (veritabanında toplam {len(with_dist)} koordinatlı ilan var)."
+        elif len(in_rad) >= 3:
             selected = in_rad
             scope = "radius"
             scope_label = f"{eff_radius} m yarıçap"
         else:
-            exp_r = max(eff_radius * 2, 1500)
-            in_exp = [x for x in with_dist if x["distance_m"] <= exp_r]
-            if len(in_exp) >= 3:
-                selected = in_exp
-                scope = "expanded_radius"
-                scope_label = f"{exp_r} m genişletilmiş yarıçap"
-            elif with_dist and not inferred_nb:
-                for cand in with_dist[:5]:
-                    if cand.get("neighborhood"):
-                        inferred_nb = cand["neighborhood"]
-                        break
+            # Tıklanan noktadan mahalleyi tahmin et (önce en yakın GPS'li ilandan, yoksa Kütahya mahalle merkezlerinden)
+            if not inferred_nb:
+                if with_dist and with_dist[0]["distance_m"] <= eff_radius and with_dist[0].get("neighborhood"):
+                    inferred_nb = with_dist[0]["neighborhood"]
+                else:
+                    inferred_nb = _nearest_kutahya_neighborhood(float(lat), float(lng))
 
-    if not selected and inferred_nb:
+            # Önce tıklanan mahallede yeterli emsal varsa ona odaklan (Kütahya geneline düşmek yerine!)
+            if inferred_nb:
+                in_nb = [x for x in pool if x.get("neighborhood") == inferred_nb]
+                if len(in_nb) >= 2:
+                    selected = in_nb
+                    scope = "neighborhood"
+                    scope_label = f"{inferred_nb} Mahallesi"
+                    scope_note = f"{eff_radius} m çapta {in_rad_count} GPS'li ilan olduğu için otomatik {inferred_nb} Mahallesi emsallerine geçildi."
+
+            if not selected:
+                exp_r = max(eff_radius * 2, 1500)
+                in_exp = [x for x in with_dist if x["distance_m"] <= exp_r]
+                if len(in_exp) >= 3:
+                    selected = in_exp
+                    scope = "expanded_radius"
+                    scope_label = f"{exp_r} m genişletilmiş yarıçap"
+                    scope_note = f"{eff_radius} m çapta {in_rad_count} ilan olduğu için {exp_r} m'ye genişletildi."
+
+    if not selected and not strict_radius and inferred_nb:
         in_nb = [x for x in pool if x.get("neighborhood") == inferred_nb]
         if len(in_nb) >= 2:
             selected = in_nb
             scope = "neighborhood"
             scope_label = f"{inferred_nb} Mahallesi"
 
-    if not selected:
+    if not selected and not strict_radius:
         selected = list(pool)
         scope = "city"
         scope_label = "Kütahya Geneli"
+        if has_coord:
+            scope_note = f"Seçilen bölgede yeterli emsal bulunamadı ({in_rad_count} GPS'li); Kütahya geneli kullanıldı."
 
     # Oda filtresi varsa, yeterli örnek kalıyorsa daralt
     if rooms:
@@ -633,6 +717,7 @@ def valuate_property(
             "has_estimate": False,
             "scope": scope,
             "scope_label": scope_label,
+            "scope_note": scope_note,
             "inferred_neighborhood": inferred_nb,
             "sample_count": 0,
             "confidence": "none",
@@ -786,6 +871,7 @@ def valuate_property(
         "has_estimate": True,
         "scope": scope,
         "scope_label": scope_label,
+        "scope_note": scope_note,
         "inferred_neighborhood": inferred_nb,
         "sample_count": n_cnt,
         "source_counts": {
