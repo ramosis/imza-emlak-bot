@@ -380,6 +380,18 @@
       <option value="4+1">4+1</option>
       <option value="5+">5+</option>
     </select>
+    <select id="mkt-days">
+      <option value="30" data-i18n="days_30">📅 Son 30 Gün</option>
+      <option value="90" selected data-i18n="days_90">📅 Son 90 Gün</option>
+      <option value="180" data-i18n="days_180">📅 Son 6 Ay</option>
+      <option value="0" data-i18n="days_all">📅 Tümü</option>
+    </select>
+    <select id="mkt-source">
+      <option value="all" data-i18n="src_all">Kaynak: Tümü</option>
+      <option value="fsbo" data-i18n="src_fsbo">👤 Sahibinden</option>
+      <option value="agency" data-i18n="src_agency">🏢 Emlak Ofisi</option>
+      <option value="portfolio" data-i18n="src_portfolio">🏠 Portföyümüz</option>
+    </select>
   </div>
 
   <div class="nav-row" id="nav-row">
@@ -459,6 +471,17 @@
         mkt_fair: "📊 Piyasa",
         mkt_amort: "Amortisman",
         mkt_yr: "yıl",
+        days_30: "📅 Son 30 Gün",
+        days_90: "📅 Son 90 Gün",
+        days_180: "📅 Son 6 Ay",
+        days_all: "📅 Tümü",
+        src_all: "Kaynak: Tümü",
+        src_fsbo: "👤 Sahibinden",
+        src_agency: "🏢 Emlak Ofisi",
+        src_portfolio: "🏠 Portföyümüz",
+        price_date_lbl: "Fiyat Tarihi",
+        price_drop_lbl: "📉 Fiyat Düştü",
+        price_rise_lbl: "📈 Fiyat Arttı",
         sub_unreviewed: "🆕 İncelenmemiş",
         sub_recall: "⏰ Yeniden Ara",
         sub_agency: "🏢 Ofis Arşivi",
@@ -687,6 +710,17 @@
         mkt_fair: "📊 Markt",
         mkt_amort: "Rendite",
         mkt_yr: "J.",
+        days_30: "📅 Letzte 30 Tage",
+        days_90: "📅 Letzte 90 Tage",
+        days_180: "📅 Letzte 6 Mon.",
+        days_all: "📅 Alle",
+        src_all: "Quelle: Alle",
+        src_fsbo: "👤 Privat (FSBO)",
+        src_agency: "🏢 Maklerbüros",
+        src_portfolio: "🏠 Unser Portfolio",
+        price_date_lbl: "Preisdatum",
+        price_drop_lbl: "📉 Preis gesenkt",
+        price_rise_lbl: "📈 Preis erhöht",
         sub_unreviewed: "🆕 Ungeprüft",
         sub_recall: "⏰ Wiedervorlage",
         sub_agency: "🏢 Makler-Archiv",
@@ -1309,6 +1343,7 @@
       const m2Line = m2Bits.length ? `<div class="meta">📐 <b>${m2Bits.join(" • ")}</b></div>` : "";
       const fsboHookHtml = renderHookChips(c.hooks, c.builder_name);
       const mktHtml = renderMarketEvalBadge(c.market_eval);
+      const fsboPriceHistHtml = renderPriceChangeBadge(c.price_change, c.price_date);
       const statusTag = `<span class="status-tag">${t("status_prefix")} ${c.status_label || t("unreviewed_pill")}${c.next_call_at ? " • " + c.next_call_at : ""}</span>`;
       const isOff = (c.seller_type || "").toLowerCase().includes("yayında değil");
       const offTag = isOff ? `<span class="off-tag">${t("off_market")}</span>` : "";
@@ -1324,6 +1359,7 @@
               ${skipBtn}
             </div>
             <div class="price">${c.price ? Number(c.price).toLocaleString("tr-TR") + " TL" : t("no_price")}</div>
+            ${fsboPriceHistHtml}
             <div class="title">${c.title}</div>
             <div class="meta">📍 ${c.location_text || "-"} • ${c.specs_text || "-"}</div>
             ${m2Line}
@@ -1653,6 +1689,7 @@
       if (p.builder_name) chips.push(`<span class="spec-chip">🏢 ${esc(p.builder_name)}</span>`);
       const propHookHtml = renderHookChips(p.hooks, "");
       const propMktHtml = clientMode ? "" : renderMarketEvalBadge(p.market_eval);
+      const propPriceHistHtml = clientMode ? "" : renderPriceChangeBadge(p.price_change, p.price_date);
 
       const featItems = String(p.features || "").split(",").map(s => s.trim()).filter(Boolean);
       const featHtml = featItems.length
@@ -1690,6 +1727,7 @@
               ${topBadges}
             </div>
             <div class="price">${p.price ? Number(p.price).toLocaleString("tr-TR") + " " + esc(p.currency || "TL") : t("no_price")}</div>
+            ${propPriceHistHtml}
             <div class="title">${esc(p.title)}</div>
             <div class="meta">📍 ${esc(loc)}</div>
             <div class="spec-chips">${chips.join("")}</div>
@@ -2401,6 +2439,22 @@
       return `<div class="mkt-badge ${mev.band}">${tag} (${sign}) • <b>${pps} TL/m²</b> (${esc(mev.bench_label)}: ${bench} TL/m², n=${mev.sample_count})</div>`;
     }
 
+    function renderPriceChangeBadge(pc, priceDate) {
+      const parts = [];
+      if (pc && pc.prev_price && pc.current_price && pc.prev_price !== pc.current_price) {
+        const isDrop = pc.delta_pct < 0;
+        const lbl = isDrop ? t("price_drop_lbl") : t("price_rise_lbl");
+        const sign = pc.delta_pct > 0 ? `+${pc.delta_pct}%` : `${pc.delta_pct}%`;
+        const cls = isDrop ? "deal" : "high";
+        parts.push(
+          `<div class="mkt-badge ${cls}">${lbl} (${sign}): ${Number(pc.prev_price).toLocaleString("tr-TR")} → <b>${Number(pc.current_price).toLocaleString("tr-TR")} TL</b>${pc.last_updated ? " • " + esc(pc.last_updated) : ""}</div>`
+        );
+      } else if (priceDate) {
+        parts.push(`<div class="meta" style="font-size:11px;opacity:.8;">🗓 ${t("price_date_lbl")}: ${esc(priceDate)}</div>`);
+      }
+      return parts.join("");
+    }
+
     async function loadMarket() {
       const st = document.getElementById("stage");
       st.innerHTML = `<div class="empty">${t("mkt_loading")}</div>`;
@@ -2415,6 +2469,8 @@
         age_bucket: document.getElementById("mkt-age").value,
         in_site: document.getElementById("mkt-site").value,
         rooms: document.getElementById("mkt-rooms").value,
+        days: document.getElementById("mkt-days").value,
+        source: document.getElementById("mkt-source").value,
       });
       const resp = await fetch(`/api/market-index?${qs.toString()}`, { headers: apiHeaders() });
       const data = await resp.json();
@@ -2468,11 +2524,13 @@
       const sitePremTxt = s.site_median_m2 && s.std_median_m2
         ? `${s.site_premium_pct >= 0 ? "+" : ""}${s.site_premium_pct}%`
         : "—";
+      const sc = s.source_counts || {};
+      const srcSub = `👤${sc.fsbo || 0} • 🏢${sc.agency || 0} • 🏠${sc.portfolio || 0}`;
 
       st.innerHTML = `<div class="list-scroll">
         <div class="kpi-grid">
           <div class="kpi"><div class="kpi-num">${Number(s.median_m2 || 0).toLocaleString("tr-TR")}</div><div class="meta">${t("mkt_med_m2")}</div></div>
-          <div class="kpi"><div class="kpi-num">${s.total_samples || 0}</div><div class="meta">${t("mkt_samples")}</div></div>
+          <div class="kpi"><div class="kpi-num">${s.total_samples || 0}</div><div class="meta">${t("mkt_samples")} (${srcSub})</div></div>
           <div class="kpi"><div class="kpi-num">${sitePremTxt}</div><div class="meta">${t("mkt_site_prem")} (${s.site_count || 0} vs ${s.std_count || 0})</div></div>
           <div class="kpi"><div class="kpi-num">${s.mapped_count || 0}</div><div class="meta">${t("mkt_mapped")}</div></div>
         </div>
@@ -2511,7 +2569,7 @@
             const sign = pt.delta_pct > 0 ? `+${pt.delta_pct}%` : `${pt.delta_pct}%`;
             marker.bindPopup(
               `<b>${esc(pt.title)}</b><br/>` +
-              `${esc(pt.neighborhood)} • ${pt.sqm} m²<br/>` +
+              `${esc(pt.neighborhood)} • ${pt.sqm} m²${pt.price_date ? " • 🗓 " + esc(pt.price_date) : ""}<br/>` +
               `<b>${Number(pt.price).toLocaleString("tr-TR")} TL</b> (${Number(pt.price_per_sqm).toLocaleString("tr-TR")} TL/m², ${sign})`
             );
             bounds.push([pt.lat, pt.lng]);
@@ -2580,6 +2638,8 @@
     document.getElementById("mkt-age").addEventListener("change", loadMarket);
     document.getElementById("mkt-site").addEventListener("change", loadMarket);
     document.getElementById("mkt-rooms").addEventListener("change", loadMarket);
+    document.getElementById("mkt-days").addEventListener("change", loadMarket);
+    document.getElementById("mkt-source").addEventListener("change", loadMarket);
     applyMiniAppLang();
     loadCards();
   </script>

@@ -105,10 +105,19 @@ function applySyncedMapToItems(syncedMap) {
   if (changed) renderList();
 }
 
+function isAgencyItem(it) {
+  return (it.seller_type || "").toLowerCase().includes("emlak") || it.archiveState === "agency";
+}
+
 function renderList() {
   const box = document.getElementById("list-box");
   const visible = allItems.filter(passesFilter);
+  const agencyList = allItems.filter(isAgencyItem);
   document.getElementById("count-visible").textContent = String(visible.length);
+  const agCntEl = document.getElementById("count-agency");
+  const agBtnEl = document.getElementById("btn-archive-agencies");
+  if (agCntEl) agCntEl.textContent = String(agencyList.length);
+  if (agBtnEl) agBtnEl.disabled = isMissingMode || agencyList.length === 0;
   document.getElementById("btn-send").disabled = isMissingMode;
   box.innerHTML = "";
 
@@ -457,6 +466,45 @@ document.addEventListener("DOMContentLoaded", async () => {
     setStatus(`📋 ${selected.length} saf ilan linki panoya kopyalandı!`);
   });
 
+  document.getElementById("btn-archive-agencies").addEventListener("click", async () => {
+    if (isMissingMode) return;
+    const agencies = allItems.filter(isAgencyItem);
+    if (!agencies.length) return setStatus("Bu sayfada arşivlenecek emlak ofisi ilanı yok.", true);
+    const cfg = await chrome.storage.local.get(["serverUrl", "apiKey", "telegramUserId"]);
+    const serverUrl = (cfg.serverUrl || DEFAULT_URL).replace(/\/+$/, "");
+    if (!cfg.apiKey) {
+      document.getElementById("settings-panel").classList.remove("hidden");
+      return setStatus("⚠️ Önce ⚙️ Ayarlar'dan API Anahtarını girin.", true);
+    }
+    setStatus(`⏳ ${agencies.length} emlak ofisi ilanı Piyasa Radarı arşivine gönderiliyor...`);
+    try {
+      const payloadItems = agencies.map((x) => ({
+        ...x,
+        seller_type: x.seller_type || "Emlak Ofisi / Firma",
+      }));
+      const resp = await fetch(`${serverUrl}/api/fsbo-ingest`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Api-Key": cfg.apiKey },
+        body: JSON.stringify({
+          telegram_user_id: parseInt(cfg.telegramUserId || "0", 10) || 0,
+          items: payloadItems,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        return setStatus(`❌ Hata: ${data.error || resp.status}`, true);
+      }
+      const parts = [];
+      if (data.agency_added || data.added) parts.push(`${data.agency_added || data.added} ofis ilanı arşivlendi`);
+      if (data.updated) parts.push(`${data.updated} fiyat/detay güncellendi`);
+      if (data.skipped) parts.push(`${data.skipped} zaten güncel`);
+      setStatus(`📊 Piyasa Arşivi: ${parts.join(", ") || "Tamamlandı"} (FSBO aramalarına karışmaz).`);
+      await annotateArchiveStatus(allItems);
+    } catch (err) {
+      setStatus(`❌ Sunucuya ulaşılamadı: ${err.message}`, true);
+    }
+  });
+
   document.getElementById("btn-send").addEventListener("click", async () => {
     if (isMissingMode) return;
     const selected = getSelectedItems(false);
@@ -485,10 +533,12 @@ document.addEventListener("DOMContentLoaded", async () => {
         return setStatus(`❌ Hata: ${data.error || resp.status}`, true);
       }
       const parts = [];
-      if (data.added) parts.push(`${data.added} yeni FSBO`);
+      if (data.fsbo_added) parts.push(`${data.fsbo_added} yeni FSBO`);
+      else if (data.added && !data.agency_added) parts.push(`${data.added} yeni FSBO`);
+      if (data.agency_added) parts.push(`${data.agency_added} ofis arşivi`);
       if (data.updated) parts.push(`${data.updated} güncellendi`);
       if (data.skipped) parts.push(`${data.skipped} zaten güncel`);
-      setStatus(`✅ ${parts.join(", ") || "Tamamlandı"}. Mini App / Bot FSBO'ya bak!`);
+      setStatus(`✅ ${parts.join(", ") || "Tamamlandı"}. Mini App / Bot'a bak!`);
       await annotateArchiveStatus(allItems);
     } catch (err) {
       setStatus(`❌ Sunucuya ulaşılamadı: ${err.message}`, true);

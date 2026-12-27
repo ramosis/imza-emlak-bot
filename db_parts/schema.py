@@ -253,6 +253,16 @@ class SchemaMixin:
                     created_at TEXT NOT NULL,
                     UNIQUE(city, district, neighborhood)
                 );
+
+                CREATE TABLE IF NOT EXISTS listing_price_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    entity_type TEXT NOT NULL,       -- fsbo | property
+                    entity_id INTEGER NOT NULL,
+                    price INTEGER NOT NULL,
+                    recorded_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_price_hist_entity
+                    ON listing_price_history(entity_type, entity_id, id);
                 """
             )
             existing_cols = {
@@ -300,7 +310,12 @@ class SchemaMixin:
                 conn.execute("ALTER TABLE properties ADD COLUMN zoning_status TEXT DEFAULT ''")
             if "builder_name" not in prop_cols:
                 conn.execute("ALTER TABLE properties ADD COLUMN builder_name TEXT DEFAULT ''")
+            if "price_updated_at" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN price_updated_at TEXT DEFAULT ''")
             conn.execute("UPDATE properties SET property_type = 'İş Yeri' WHERE property_type = 'İşyeri'")
+            conn.execute(
+                "UPDATE properties SET price_updated_at = created_at WHERE COALESCE(price_updated_at, '') = ''"
+            )
 
             req_cols = {
                 row["name"]
@@ -385,6 +400,11 @@ class SchemaMixin:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN builder_name TEXT DEFAULT ''")
             if "description" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN description TEXT DEFAULT ''")
+            if "price_updated_at" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN price_updated_at TEXT DEFAULT ''")
+            conn.execute(
+                "UPDATE fsbo_leads SET price_updated_at = created_at WHERE COALESCE(price_updated_at, '') = ''"
+            )
             try:
                 conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_fsbo_external_id ON fsbo_leads(external_id)"
@@ -638,4 +658,92 @@ class SchemaMixin:
                 conn.execute(f"UPDATE fsbo_leads SET {set_sql} WHERE id = ?", [*upd_fields.values(), r["id"]])
                 fixed += 1
         return fixed
+
+    @staticmethod
+    def _record_price_point_conn(
+        conn: sqlite3.Connection,
+        entity_type: str,
+        entity_id: int,
+        price: int,
+        recorded_at: Optional[str] = None,
+    ) -> bool:
+        """Fiyat geçmişine yalnızca fiyat > 0 ve son kayıttan farklıysa yeni nokta ekler."""
+        p_int = int(price or 0)
+        if p_int <= 0 or int(entity_id or 0) <= 0:
+            return False
+        ts = recorded_at or datetime.now().isoformat(timespec="seconds")
+        last = conn.execute(
+            """
+            SELECT price FROM listing_price_history
+            WHERE entity_type = ? AND entity_id = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (entity_type, int(entity_id)),
+        ).fetchone()
+        if last and int(last["price"]) == p_int:
+            return False
+        conn.execute(
+            """
+            INSERT INTO listing_price_history (entity_type, entity_id, price, recorded_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (entity_type, int(entity_id), p_int, ts),
+        )
+        return True
+
+    def get_price_history(
+        self, entity_type: str, entity_id: int, limit: int = 12
+    ) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT price, recorded_at FROM listing_price_history
+                WHERE entity_type = ? AND entity_id = ?
+                ORDER BY id ASC LIMIT ?
+                """,
+                (entity_type, int(entity_id), int(limit)),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_price_change_map(
+        self, entity_type: str, entity_ids: List[int]
+    ) -> Dict[int, Dict[str, Any]]:
+        """Birden fazla kayıt için toplu fiyat değişim özeti döndürür (N+1 önler)."""
+        clean_ids = sorted({int(i) for i in entity_ids if int(i or 0) > 0})
+        if not clean_ids:
+            return {}
+        placeholders = ",".join("?" for _ in clean_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT entity_id, price, recorded_at FROM listing_price_history
+                WHERE entity_type = ? AND entity_id IN ({placeholders})
+                ORDER BY entity_id ASC, id ASC
+                """,
+                [entity_type, *clean_ids],
+            ).fetchall()
+        grouped: Dict[int, List[Dict[str, Any]]] = {}
+        for r in rows:
+            grouped.setdefault(int(r["entity_id"]), []).append(
+                {"price": int(r["price"]), "recorded_at": str(r["recorded_at"] or "")}
+            )
+        out: Dict[int, Dict[str, Any]] = {}
+        for eid, pts in grouped.items():
+            if len(pts) < 2:
+                continue
+            first_p = pts[0]["price"]
+            prev_p = pts[-2]["price"]
+            cur_p = pts[-1]["price"]
+            if prev_p <= 0 or prev_p == cur_p:
+                continue
+            delta_pct = round(((cur_p - prev_p) / float(prev_p)) * 100.0)
+            out[eid] = {
+                "first_price": first_p,
+                "prev_price": prev_p,
+                "current_price": cur_p,
+                "delta_pct": int(delta_pct),
+                "count": len(pts),
+                "last_updated": pts[-1]["recorded_at"][:10],
+            }
+        return out
 

@@ -185,8 +185,14 @@ def normalize_property_type(raw_or_blob: str, default: str = "Daire") -> str:
     norm = tr_norm(raw_or_blob)
     if not norm:
         return default
+    # Emlak ofisinden / bina yaşı gibi ifadelerin yanlışlıkla "İş Yeri" tetiklemesini önle
+    cleaned = re.sub(
+        r"\b(?:emlak|gayrimenkul|yatirim)\s+ofis\w*|\bbina\s+yas\w*",
+        " ",
+        norm,
+    )
     for canonical, keywords in _PROPERTY_TYPE_RULES:
-        if any(kw in norm for kw in keywords):
+        if any(kw in cleaned for kw in keywords):
             return canonical
     return default
 

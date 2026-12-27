@@ -619,6 +619,108 @@ class PhotoUploadFlowsTests(unittest.TestCase):
                 srv.server_close()
             loop.close()
 
+    def test_price_history_time_window_and_agency_archive(self) -> None:
+        from datetime import datetime, timedelta
+        from services.market_analytics import compute_market_index
+
+        # 1. FSBO price drop tracking
+        fsbo_row, created = self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-888001/detay",
+                "title": "Alipaşa 3+1 Satılık",
+                "price": 4500000,
+                "gross_sqm": 130,
+                "net_sqm": 110,
+                "location_text": "Kütahya / Merkez / Alipaşa Mah.",
+                "seller_type": "Sahibinden",
+            }
+        )
+        self.assertTrue(created)
+        self.assertTrue(fsbo_row.get("price_updated_at"))
+
+        # Price drops to 4.05M (-10%)
+        fsbo_row2, created2 = self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-888001/detay",
+                "title": "Alipaşa 3+1 Satılık",
+                "price": 4050000,
+                "gross_sqm": 130,
+                "net_sqm": 110,
+                "location_text": "Kütahya / Merkez / Alipaşa Mah.",
+                "seller_type": "Sahibinden",
+            }
+        )
+        self.assertFalse(created2)
+        hist = self.db.get_price_history("fsbo", fsbo_row2["id"])
+        self.assertEqual([h["price"] for h in hist], [4500000, 4050000])
+        cmap = self.db.get_price_change_map("fsbo", [fsbo_row2["id"]])
+        self.assertEqual(cmap[fsbo_row2["id"]]["delta_pct"], -10)
+        self.assertEqual(cmap[fsbo_row2["id"]]["prev_price"], 4500000)
+
+        # 2. Portfolio price update tracking
+        prop = self.db.add_property(
+            {
+                "listing_type": "satilik",
+                "property_type": "Daire",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Zafertepe",
+                "title": "Portföy 3+1",
+                "rooms": "3+1",
+                "net_sqm": 100,
+                "price": 4000000,
+            }
+        )
+        self.db.update_property_field(prop["id"], "price", 3600000)
+        pcmap = self.db.get_price_change_map("property", [prop["id"]])
+        self.assertEqual(pcmap[prop["id"]]["delta_pct"], -10)
+
+        # 3. Agency listing archived to emlak_ofisi (excluded from FSBO calls, included in Market Radar)
+        ag_row, _ = self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-888002/detay",
+                "title": "Alipaşa Emlak Ofisinden 3+1",
+                "price": 5000000,
+                "gross_sqm": 120,
+                "net_sqm": 100,
+                "location_text": "Kütahya / Merkez / Alipaşa Mah.",
+                "seller_type": "Emlak Ofisi / Firma",
+            }
+        )
+        self.assertEqual(ag_row["status"], "emlak_ofisi")
+        fsbo_open = self.db.list_fsbo_leads(status="yeni", exclude_agency=True, limit=50)
+        self.assertFalse(any(x["id"] == ag_row["id"] for x in fsbo_open))
+
+        # 4. Stale listing (120 days old) excluded when days=30, included when days=0
+        stale_row, _ = self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-888003/detay",
+                "title": "Eski Tarihli Alipaşa Daire",
+                "price": 1500000,
+                "gross_sqm": 120,
+                "net_sqm": 100,
+                "location_text": "Kütahya / Merkez / Alipaşa Mah.",
+                "seller_type": "Sahibinden",
+            }
+        )
+        old_iso = (datetime.now() - timedelta(days=120)).isoformat(timespec="seconds")
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE fsbo_leads SET price_updated_at = ?, created_at = ? WHERE id = ?",
+                (old_iso, old_iso, stale_row["id"]),
+            )
+
+        idx_30 = compute_market_index(self.db, listing_type="satilik", property_type="Daire", days=30)
+        idx_all = compute_market_index(self.db, listing_type="satilik", property_type="Daire", days=0)
+        idx_ag = compute_market_index(
+            self.db, listing_type="satilik", property_type="Daire", days=30, source_filter="agency"
+        )
+        self.assertEqual(idx_30["summary"]["total_samples"], 3)
+        self.assertEqual(idx_all["summary"]["total_samples"], 4)
+        self.assertEqual(idx_30["summary"]["source_counts"], {"fsbo": 1, "agency": 1, "portfolio": 1})
+        self.assertEqual(idx_ag["summary"]["total_samples"], 1)
+        self.assertEqual(idx_ag["summary"]["median_m2"], 50000)
+
 
 
 

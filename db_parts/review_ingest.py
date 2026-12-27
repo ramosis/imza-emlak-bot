@@ -229,8 +229,16 @@ class ReviewIngestMixin:
                     updates["photo_url"] = cover_url
 
                 price_in = int(data.get("price") or 0)
-                if price_in > 0 and price_in != int(ex.get("price") or 0):
-                    updates["price"] = price_in
+                old_price = int(ex.get("price") or 0)
+                price_changed = False
+                if price_in > 0:
+                    if price_in != old_price:
+                        updates["price"] = price_in
+                        updates["price_updated_at"] = now
+                        price_changed = True
+                    elif (ex.get("price_updated_at") or "")[:10] != now[:10]:
+                        # İlan bugün tekrar doğrulandı; fiyatın güncellik tarihini tazele
+                        updates["price_updated_at"] = now
 
                 for num_field in (
                     "gross_sqm",
@@ -279,6 +287,11 @@ class ReviewIngestMixin:
                         f"UPDATE fsbo_leads SET {set_sql} WHERE id = ?",
                         [*updates.values(), ex["id"]],
                     )
+                    if price_changed:
+                        if old_price > 0:
+                            old_ts = str(ex.get("price_updated_at") or ex.get("created_at") or now)
+                            self._record_price_point_conn(conn, "fsbo", int(ex["id"]), old_price, old_ts)
+                        self._record_price_point_conn(conn, "fsbo", int(ex["id"]), price_in, now)
                     row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (ex["id"],)).fetchone()
                     return dict(row), False
                 return ex, False
@@ -298,12 +311,12 @@ class ReviewIngestMixin:
                 """
                 INSERT INTO fsbo_leads (
                     created_by, assigned_to, title, owner_name, phone, district, neighborhood, neighborhood_std,
-                    property_type, price, gross_sqm, net_sqm, listing_url, portal, listing_date,
+                    property_type, price, price_updated_at, gross_sqm, net_sqm, listing_url, portal, listing_date,
                     sahibinden_city_id, sahibinden_town_id, sahibinden_neighborhood_id,
                     lat, lng, building_age, in_site, builder_name, description,
                     photo_url, photo_urls_json, external_id, specs_text, advertiser_name, seller_type,
                     next_call_at, status, notes, reminded, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
                 """,
                 (
                     created_by,
@@ -316,6 +329,7 @@ class ReviewIngestMixin:
                     nb_std,
                     inferred_ptype,
                     int(data.get("price") or 0),
+                    now,
                     int(data.get("gross_sqm") or 0),
                     int(data.get("net_sqm") or 0),
                     url,
@@ -341,7 +355,9 @@ class ReviewIngestMixin:
                     now,
                 ),
             )
-            row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (cur.lastrowid,)).fetchone()
+            new_id = int(cur.lastrowid)
+            self._record_price_point_conn(conn, "fsbo", new_id, int(data.get("price") or 0), now)
+            row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (new_id,)).fetchone()
             return dict(row), True
 
     def _fsbo_detail_sig(self, url: str, ext_id: str) -> Optional[tuple]:

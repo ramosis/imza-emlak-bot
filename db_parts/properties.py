@@ -49,11 +49,11 @@ class PropertiesMixin:
                     code, listing_type, property_type, city, district, neighborhood,
                     title, rooms, area_sqm, gross_sqm, net_sqm, floor,
                     dues, building_age, heating, ada_no, parsel_no, zoning_status, builder_name,
-                    price, currency, features,
+                    price, price_updated_at, currency, features,
                     description, owner_name, owner_phone, owner_notes,
                     eids_code, portal_url, lat, lng,
                     status, created_by, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     code,
@@ -76,6 +76,7 @@ class PropertiesMixin:
                     str(data.get("zoning_status", "") or "").strip()[:50],
                     builder_val,
                     int(data.get("price", 0) or 0),
+                    now,
                     data.get("currency", "TL"),
                     data.get("features", ""),
                     data.get("description", ""),
@@ -92,6 +93,9 @@ class PropertiesMixin:
                 ),
             )
             prop_id = cur.lastrowid
+            self._record_price_point_conn(
+                conn, "property", int(prop_id), int(data.get("price", 0) or 0), now
+            )
             row = conn.execute("SELECT * FROM properties WHERE id = ?", (prop_id,)).fetchone()
             return dict(row)
 
@@ -282,7 +286,24 @@ class PropertiesMixin:
         elif field == "listing_type":
             value = normalize_listing_type(str(value or "")) or str(value or "satilik")
         with self.connect() as conn:
-            conn.execute(f"UPDATE properties SET {field} = ? WHERE id = ?", (value, property_id))
+            if field == "price":
+                now = datetime.now().isoformat(timespec="seconds")
+                new_p = int(value or 0)
+                old_row = conn.execute(
+                    "SELECT price, price_updated_at, created_at FROM properties WHERE id = ?",
+                    (property_id,),
+                ).fetchone()
+                if old_row and int(old_row["price"] or 0) > 0 and int(old_row["price"] or 0) != new_p:
+                    old_ts = str(old_row["price_updated_at"] or old_row["created_at"] or now)
+                    self._record_price_point_conn(conn, "property", property_id, int(old_row["price"]), old_ts)
+                conn.execute(
+                    "UPDATE properties SET price = ?, price_updated_at = ? WHERE id = ?",
+                    (new_p, now, property_id),
+                )
+                if new_p > 0:
+                    self._record_price_point_conn(conn, "property", property_id, new_p, now)
+            else:
+                conn.execute(f"UPDATE properties SET {field} = ? WHERE id = ?", (value, property_id))
 
     def update_property_fields(self, property_id: int, patch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         for k, v in patch.items():

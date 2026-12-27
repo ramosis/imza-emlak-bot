@@ -488,11 +488,17 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
 
                 enriched = []
                 mkt_bench = {} if client_mode else build_market_benchmarks(db)
+                prop_price_changes = (
+                    {}
+                    if client_mode
+                    else db.get_price_change_map("property", [int(p["id"]) for p in page_props])
+                )
                 for p in page_props:
                     media = db.get_property_media(p["id"])
                     photos = [m for m in media if m.get("media_type") == "photo"]
                     videos = [m for m in media if m.get("media_type") == "video"]
                     p_copy = dict(p)
+                    p_copy["price_date"] = str(p.get("price_updated_at") or p.get("created_at") or "")[:10]
                     if client_mode:
                         for secret_k in ("owner_name", "owner_phone", "owner_notes", "eids_code", "portal_url", "lat", "lng"):
                             p_copy.pop(secret_k, None)
@@ -500,6 +506,9 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         mev = evaluate_item_vs_market(p_copy, mkt_bench)
                         if mev:
                             p_copy["market_eval"] = mev
+                        pc = prop_price_changes.get(int(p["id"]))
+                        if pc:
+                            p_copy["price_change"] = pc
                     p_copy["hooks"] = extract_listing_hooks(p_copy, include_internal=False)["hooks"][:6]
                     p_copy["media_count"] = len(media)
                     p_copy["video_count"] = len(videos)
@@ -576,6 +585,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "advertiser_name": x.get("advertiser_name") or x.get("owner_name") or "",
                         "advertiser_phone": x.get("phone") or "",
                         "listing_date": x.get("listing_date") or (x.get("next_call_at") or "")[:10],
+                        "price_date": str(x.get("price_updated_at") or x.get("created_at") or "")[:10],
                         "next_call_at": (x.get("next_call_at") or "")[:10],
                         "url": x.get("listing_url") or "",
                         "lat": float(x.get("lat") or 0),
@@ -700,6 +710,14 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                             it, flex_ratio=0.15, requests_pool=requests_pool
                         )
 
+                if page_items:
+                    fsbo_price_changes = db.get_price_change_map(
+                        "fsbo", [int(it["id"]) for it in page_items]
+                    )
+                    for it in page_items:
+                        pc = fsbo_price_changes.get(int(it["id"]))
+                        if pc:
+                            it["price_change"] = pc
                 for it in page_items:
                     it.pop("_hook_keys", None)
 
@@ -888,6 +906,11 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 site_q = ((qs.get("in_site") or [""])[0] or "").strip()
                 rooms_q = ((qs.get("rooms") or [""])[0] or "").strip()
                 sqm_q = ((qs.get("sqm_mode") or ["auto"])[0] or "auto").strip()
+                src_q = ((qs.get("source") or ["all"])[0] or "all").strip()
+                try:
+                    days_q = int((qs.get("days") or ["90"])[0] or 90)
+                except ValueError:
+                    days_q = 90
                 res = compute_market_index(
                     db,
                     listing_type=lt_q,
@@ -896,6 +919,8 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     in_site=site_q,
                     rooms=rooms_q,
                     sqm_mode=sqm_q,
+                    days=max(0, days_q),
+                    source_filter=src_q,
                 )
                 self._send_json(200, {"ok": True, "lang": db.get_agent_lang(auth_uid), **res})
             elif path_only == "/api/publish-stats":
@@ -1530,11 +1555,15 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     loop,
                 )
 
+            agency_added = sum(1 for x in res["added_items"] if db.is_agency_item(x))
+            fsbo_added = len(res["added_items"]) - agency_added
             self._send_json(
                 200,
                 {
                     "ok": True,
                     "added": len(res["added_items"]),
+                    "fsbo_added": fsbo_added,
+                    "agency_added": agency_added,
                     "updated": len(res["updated_items"]),
                     "skipped": res["skipped"],
                 },

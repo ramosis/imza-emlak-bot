@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 from statistics import median
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -89,7 +90,26 @@ def _valid_pps(pps: float, lt: str) -> bool:
     return 4_000.0 <= pps <= 300_000.0
 
 
-def _collect_market_rows(db_obj: Any, sqm_mode: str = "auto") -> List[Dict[str, Any]]:
+def _is_agency_row(row: Dict[str, Any]) -> bool:
+    st = str(row.get("status") or "").lower()
+    if st == "emlak_ofisi":
+        return True
+    stype = str(row.get("seller_type") or "").lower()
+    return any(k in stype for k in ("emlak", "ofis", "firma", "mağaza", "magaza"))
+
+
+def _collect_market_rows(
+    db_obj: Any,
+    sqm_mode: str = "auto",
+    days: int = 0,
+    source_filter: str = "all",
+) -> List[Dict[str, Any]]:
+    cutoff_iso = (
+        (datetime.now() - timedelta(days=int(days))).isoformat(timespec="seconds")
+        if int(days or 0) > 0
+        else ""
+    )
+    src_f = str(source_filter or "all").strip().lower()
     rows: List[Dict[str, Any]] = []
     with db_obj.connect() as conn:
         prop_rows = conn.execute(
@@ -101,6 +121,11 @@ def _collect_market_rows(db_obj: Any, sqm_mode: str = "auto") -> List[Dict[str, 
 
     for r in prop_rows:
         d = dict(r)
+        if src_f not in ("", "all", "portfolio"):
+            continue
+        price_ts = str(d.get("price_updated_at") or d.get("created_at") or "").strip()
+        if cutoff_iso and price_ts and price_ts < cutoff_iso:
+            continue
         sqm = _extract_effective_sqm(d, sqm_mode)
         if sqm < 15:
             continue
@@ -121,6 +146,7 @@ def _collect_market_rows(db_obj: Any, sqm_mode: str = "auto") -> List[Dict[str, 
                 "listing_type": lt,
                 "rooms": _extract_rooms_from_row(d),
                 "price": int(d["price"]),
+                "price_date": price_ts[:10],
                 "sqm": sqm,
                 "pps": round(pps),
                 "age_bucket": _extract_age_from_row(d),
@@ -135,6 +161,12 @@ def _collect_market_rows(db_obj: Any, sqm_mode: str = "auto") -> List[Dict[str, 
 
     for r in fsbo_rows:
         d = dict(r)
+        row_src = "agency" if _is_agency_row(d) else "fsbo"
+        if src_f not in ("", "all", row_src):
+            continue
+        price_ts = str(d.get("price_updated_at") or d.get("created_at") or "").strip()
+        if cutoff_iso and price_ts and price_ts < cutoff_iso:
+            continue
         sqm = _extract_effective_sqm(d, sqm_mode)
         if sqm < 15:
             continue
@@ -153,13 +185,14 @@ def _collect_market_rows(db_obj: Any, sqm_mode: str = "auto") -> List[Dict[str, 
         rows.append(
             {
                 "id": int(d["id"]),
-                "source": "fsbo",
-                "title": d.get("title") or d.get("owner_name") or "FSBO",
+                "source": row_src,
+                "title": d.get("title") or d.get("owner_name") or ("Ofis İlanı" if row_src == "agency" else "FSBO"),
                 "neighborhood": nb,
                 "property_type": pt,
                 "listing_type": lt,
                 "rooms": _extract_rooms_from_row(d),
                 "price": int(d["price"]),
+                "price_date": price_ts[:10],
                 "sqm": sqm,
                 "pps": round(pps),
                 "age_bucket": _extract_age_from_row(d),
@@ -174,12 +207,17 @@ def _collect_market_rows(db_obj: Any, sqm_mode: str = "auto") -> List[Dict[str, 
     return rows
 
 
-def build_market_benchmarks(db_obj: Any, sqm_mode: str = "auto") -> Dict[Tuple[str, ...], Tuple[int, int]]:
+def build_market_benchmarks(
+    db_obj: Any, sqm_mode: str = "auto", days: int = 90
+) -> Dict[Tuple[str, ...], Tuple[int, int]]:
     """
     Her (listing_type, property_type, neighborhood, age_bucket) ve genel (listing_type, property_type, neighborhood)
     kümesi için (medyan_tl_m2, örneklem_sayısı) haritası üretir.
+    Varsayılan 90 günlük pencereyle güncel fiyatları esas alır.
     """
-    rows = _collect_market_rows(db_obj, sqm_mode=sqm_mode)
+    rows = _collect_market_rows(db_obj, sqm_mode=sqm_mode, days=days)
+    if not rows and days > 0:
+        rows = _collect_market_rows(db_obj, sqm_mode=sqm_mode, days=0)
     buckets: Dict[Tuple[str, ...], List[int]] = {}
     for row in rows:
         nb = row["neighborhood"]
@@ -253,9 +291,13 @@ def compute_market_index(
     in_site: str = "",
     rooms: str = "",
     sqm_mode: str = "auto",
+    days: int = 0,
+    source_filter: str = "all",
 ) -> Dict[str, Any]:
-    """Kütahya Piyasa Radarı: mahalle, bina yaşı, site/sosyal imkan, müteahhit ve harita kırılımları."""
-    all_rows = _collect_market_rows(db_obj, sqm_mode=sqm_mode)
+    """Kütahya Piyasa Radarı: mahalle, bina yaşı, site/sosyal imkan, müteahhit, dönem ve kaynak kırılımları."""
+    all_rows = _collect_market_rows(
+        db_obj, sqm_mode=sqm_mode, days=days, source_filter=source_filter
+    )
     lt_f = normalize_listing_type(listing_type) if listing_type else ""
     pt_f = normalize_property_type(property_type) if property_type and tr_norm(property_type) != "tumu" else ""
 
@@ -403,6 +445,7 @@ def compute_market_index(
                     "property_type": r["property_type"],
                     "listing_type": r["listing_type"],
                     "price": r["price"],
+                    "price_date": r.get("price_date") or "",
                     "sqm": r["sqm"],
                     "price_per_sqm": r["pps"],
                     "age_bucket": r["age_bucket"],
@@ -417,6 +460,12 @@ def compute_market_index(
             if len(map_points) >= 250:
                 break
 
+    src_counts = {
+        "fsbo": sum(1 for r in filtered if r["source"] == "fsbo"),
+        "agency": sum(1 for r in filtered if r["source"] == "agency"),
+        "portfolio": sum(1 for r in filtered if r["source"] == "portfolio"),
+    }
+
     return {
         "filters": {
             "listing_type": lt_f or "all",
@@ -424,9 +473,13 @@ def compute_market_index(
             "age_bucket": age_bucket,
             "in_site": in_site,
             "rooms": rooms,
+            "days": int(days or 0),
+            "source": str(source_filter or "all"),
         },
         "summary": {
             "total_samples": len(filtered),
+            "source_counts": src_counts,
+            "days": int(days or 0),
             "median_m2": global_med,
             "avg_m2": int(round(sum(all_pps) / len(all_pps))) if all_pps else 0,
             "min_m2": min(all_pps) if all_pps else 0,
