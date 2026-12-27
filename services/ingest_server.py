@@ -392,6 +392,10 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 except ValueError:
                     limit_req = 25
                 limit_req = max(0, min(100, limit_req))
+                try:
+                    offset_req = max(0, int((qs.get("offset") or ["0"])[0] or 0))
+                except ValueError:
+                    offset_req = 0
                 exclude_raw = ((qs.get("exclude_ids") or [""])[0] or "").strip()
                 exclude_ids = {
                     int(tok.strip())
@@ -421,9 +425,14 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     props = [p for p in props if rooms_match(str(p.get("rooms") or ""), rooms_f)]
 
                 total_matching = len(props)
-                remaining_props = [p for p in props if int(p["id"]) not in exclude_ids] if exclude_ids else props
-                page_props = remaining_props[:limit_req] if limit_req > 0 else remaining_props
-                has_more = bool(limit_req > 0 and len(remaining_props) > len(page_props))
+                if exclude_ids:
+                    remaining_props = [p for p in props if int(p["id"]) not in exclude_ids]
+                    page_props = remaining_props[:limit_req] if limit_req > 0 else remaining_props
+                    has_more = bool(limit_req > 0 and len(remaining_props) > len(page_props))
+                else:
+                    sliced_props = props[offset_req:] if offset_req > 0 else props
+                    page_props = sliced_props[:limit_req] if limit_req > 0 else sliced_props
+                    has_more = bool(limit_req > 0 and (offset_req + len(page_props)) < total_matching)
 
                 enriched = []
                 for p in page_props:
@@ -445,6 +454,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     {
                         "ok": True,
                         "items": enriched,
+                        "offset": offset_req,
                         "total": total_matching,
                         "has_more": has_more,
                         "lang": lang,
@@ -470,6 +480,10 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 except ValueError:
                     limit_req = 25
                 limit_req = max(5, min(100, limit_req))
+                try:
+                    offset_req = max(0, int((qs.get("offset") or ["0"])[0] or 0))
+                except ValueError:
+                    offset_req = 0
                 exclude_raw = ((qs.get("exclude_ids") or [""])[0] or "").strip()
                 exclude_ids = {
                     int(tok.strip())
@@ -592,9 +606,13 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     items_out.sort(key=lambda x: float(x.get("opportunity_score") or 0.0), reverse=True)
 
                 total_matching = len(items_out)
-                remaining_items = [x for x in items_out if int(x["id"]) not in exclude_ids] if exclude_ids else items_out
-                page_items = remaining_items[:limit_req]
-                has_more = len(remaining_items) > len(page_items)
+                if exclude_ids:
+                    remaining_items = [x for x in items_out if int(x["id"]) not in exclude_ids]
+                    page_items = remaining_items[:limit_req]
+                    has_more = len(remaining_items) > len(page_items)
+                else:
+                    page_items = items_out[offset_req : offset_req + limit_req]
+                    has_more = (offset_req + len(page_items)) < total_matching
 
                 if focus != "talep_eslesen" and page_items:
                     if requests_pool is None:
@@ -607,6 +625,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 self._send_json(200, {
                     "ok": True,
                     "items": page_items,
+                    "offset": offset_req,
                     "total": total_matching,
                     "has_more": has_more,
                     "lang": lang,

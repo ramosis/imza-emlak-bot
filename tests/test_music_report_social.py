@@ -276,6 +276,89 @@ class MusicReportSocialTests(unittest.TestCase):
                 srv.server_close()
             loop.close()
 
+    def test_bidirectional_offset_pagination_http(self) -> None:
+        uid = 9223865643
+        self.db.upsert_agent_request(uid, "Admin Test", "05550000000")
+        self.db.set_agent_status(uid, "approved")
+        for i in range(12):
+            self.db.add_fsbo_lead(
+                {
+                    "listing_url": f"https://www.sahibinden.com/ilan/emlak-konut-satilik-{2000 + i}/detay",
+                    "district": "Kütahya / Merkez / Alipaşa Mah.",
+                    "title": f"FSBO İlan {i + 1}",
+                    "owner_name": f"Sahip {i + 1}",
+                    "phone": f"05000001{i:03d}",
+                    "property_type": "Daire",
+                    "price": 3000000 + i * 50000,
+                    "status": "yeni",
+                }
+            )
+        for j in range(7):
+            self.db.add_property(
+                {
+                    "listing_type": "satilik",
+                    "property_type": "Daire",
+                    "city": "Kütahya",
+                    "district": "Merkez",
+                    "neighborhood": "Alipaşa",
+                    "title": f"Portföy {j + 1}",
+                    "price": 4000000 + j * 100000,
+                    "created_by": uid,
+                }
+            )
+        loop = asyncio.new_event_loop()
+        srv = None
+        try:
+            with (
+                patch.object(ingest_server, "db", self.db),
+                patch.object(config.settings, "ingest_api_key", "test-secret-key"),
+                patch.object(config.settings, "ingest_port", 0),
+                patch.object(config.settings, "admin_ids", (uid,)),
+            ):
+                srv = ingest_server.start_ingest_server(None, loop)
+                port = srv.server_address[1]
+
+                # FSBO tail slice: offset=7&limit=5 out of 12 (items 8..12)
+                req1 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/swipe-cards?uid={uid}&tab=cards&limit=5&offset=7",
+                    headers={"X-Api-Key": "test-secret-key"},
+                )
+                with urllib.request.urlopen(req1, timeout=5) as r1:
+                    d1 = json.loads(r1.read().decode("utf-8"))
+                self.assertEqual(d1["total"], 12)
+                self.assertEqual(d1["offset"], 7)
+                self.assertEqual(len(d1["items"]), 5)
+                self.assertFalse(d1["has_more"])
+
+                # FSBO head slice: offset=0&limit=5 has_more=True
+                req2 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/swipe-cards?uid={uid}&tab=cards&limit=5&offset=0",
+                    headers={"X-Api-Key": "test-secret-key"},
+                )
+                with urllib.request.urlopen(req2, timeout=5) as r2:
+                    d2 = json.loads(r2.read().decode("utf-8"))
+                self.assertEqual(d2["total"], 12)
+                self.assertEqual(len(d2["items"]), 5)
+                self.assertTrue(d2["has_more"])
+                self.assertTrue(set(x["id"] for x in d1["items"]).isdisjoint(x["id"] for x in d2["items"]))
+
+                # Listings slice: offset=5&limit=5 out of 7 (2 items left at tail)
+                req3 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/listings?uid={uid}&status=aktif&limit=5&offset=5",
+                    headers={"X-Api-Key": "test-secret-key"},
+                )
+                with urllib.request.urlopen(req3, timeout=5) as r3:
+                    d3 = json.loads(r3.read().decode("utf-8"))
+                self.assertEqual(d3["total"], 7)
+                self.assertEqual(d3["offset"], 5)
+                self.assertEqual(len(d3["items"]), 2)
+                self.assertFalse(d3["has_more"])
+        finally:
+            if srv:
+                srv.shutdown()
+                srv.server_close()
+            loop.close()
+
 
 if __name__ == "__main__":
     unittest.main()

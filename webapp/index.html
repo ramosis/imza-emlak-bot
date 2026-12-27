@@ -477,6 +477,7 @@
         weekly_props: "Portföy",
         weekly_sold: "Satış",
         weekly_reqs: "Talep",
+        btn_load_more: "➕ Daha Fazla Yükle",
         photo_tasks_empty: "Bekleyen fotoğraf görevi yok."
       },
       de: {
@@ -645,6 +646,7 @@
         weekly_props: "Objekte",
         weekly_sold: "Verkauft",
         weekly_reqs: "Gesuche",
+        btn_load_more: "➕ Mehr laden",
         photo_tasks_empty: "Keine offenen Foto-Aufgaben."
       }
     };
@@ -657,7 +659,11 @@
     let totalMatching = 0;
     let hasMore = false;
     let isFetchingMore = false;
+    let fsboFetchPromise = null;
     let deckGen = 0;
+    let fsboDir = 1;
+    let propDir = 1;
+    let propFetchPromise = null;
     let uiLang = "tr";
     let currentHub = "fsbo";
     let fsboSub = "cards";
@@ -792,7 +798,7 @@
       loadCards();
     }
 
-    function buildFsboQuery(excludeIds = "") {
+    function buildFsboQuery(offset = 0) {
       const nb = document.getElementById("nb-select").value;
       const rooms = document.getElementById("rooms-filter").value;
       const minP = document.getElementById("min-price").value.trim();
@@ -806,15 +812,68 @@
         min_price: minP,
         max_price: maxP,
         limit: String(BATCH_SIZE),
+        offset: String(Math.max(0, offset)),
       });
-      if (excludeIds) qs.set("exclude_ids", excludeIds);
       return { qs, nb };
+    }
+
+    function placeBatchIntoDeck(deck, items, reqOffset, serverTotal) {
+      const targetLen = Math.max(Number(serverTotal || 0), reqOffset + items.length, deck.length);
+      while (deck.length < targetLen) deck.push(null);
+      if (serverTotal >= 0 && deck.length > serverTotal) {
+        while (deck.length > serverTotal && deck[deck.length - 1] === null) deck.pop();
+      }
+      const byId = new Map();
+      for (let i = 0; i < deck.length; i++) {
+        if (deck[i] && deck[i].id != null) byId.set(deck[i].id, i);
+      }
+      items.forEach((it, j) => {
+        const pos = reqOffset + j;
+        while (deck.length <= pos) deck.push(null);
+        const prev = byId.get(it.id);
+        if (prev !== undefined && prev !== pos) {
+          deck[prev] = null;
+        }
+        deck[pos] = it;
+        byId.set(it.id, pos);
+      });
+      return deck.some(x => x === null);
+    }
+
+    function computeSliceOffset(deckLen, targetIdx, dir) {
+      if (dir < 0) return Math.max(0, targetIdx - BATCH_SIZE + 1);
+      return Math.max(0, Math.min(targetIdx, Math.max(0, deckLen - 1)));
+    }
+
+    function findMissingNear(deck, curIdx, dir) {
+      const len = deck.length;
+      if (!len) return null;
+      const stepDir = dir < 0 ? -1 : 1;
+      for (let s = 1; s <= PREFETCH_THRESHOLD; s++) {
+        const cand = ((curIdx + s * stepDir) % len + len) % len;
+        if (!deck[cand]) {
+          return { targetIdx: cand, offset: computeSliceOffset(len, cand, stepDir) };
+        }
+      }
+      return null;
+    }
+
+    function nearestLoadedIndex(deck, preferredIdx) {
+      if (!deck.length) return 0;
+      const clamped = Math.max(0, Math.min(preferredIdx, deck.length - 1));
+      if (deck[clamped]) return clamped;
+      for (let d = 1; d < deck.length; d++) {
+        if (clamped - d >= 0 && deck[clamped - d]) return clamped - d;
+        if (clamped + d < deck.length && deck[clamped + d]) return clamped + d;
+      }
+      return 0;
     }
 
     async function loadCards() {
       const gen = ++deckGen;
       isFetchingMore = false;
-      const { qs, nb } = buildFsboQuery("");
+      fsboDir = 1;
+      const { qs, nb } = buildFsboQuery(0);
       const resp = await fetch(`/api/swipe-cards?${qs.toString()}`, {
         headers: apiHeaders()
       });
@@ -824,9 +883,11 @@
         uiLang = data.lang;
         applyMiniAppLang();
       }
-      cards = data.items || [];
-      totalMatching = Number(data.total ?? cards.length);
-      hasMore = Boolean(data.has_more);
+      const incoming = data.items || [];
+      const srvTotal = Number(data.total ?? incoming.length);
+      cards = new Array(Math.max(srvTotal, incoming.length)).fill(null);
+      hasMore = placeBatchIntoDeck(cards, incoming, 0, srvTotal);
+      totalMatching = cards.length;
       idx = 0;
       photoIdx = 0;
       const sel = document.getElementById("nb-select");
@@ -841,56 +902,50 @@
       renderCard();
     }
 
-    async function prefetchMoreCards(advanceAfter = false) {
-      if (!hasMore || isFetchingMore || currentHub !== "fsbo") return false;
+    async function fetchFsboSlice(offset, targetIdx) {
+      if (currentHub !== "fsbo") return false;
+      if (fsboFetchPromise) {
+        await fsboFetchPromise;
+        if (targetIdx != null && cards[targetIdx]) return true;
+      }
       isFetchingMore = true;
       const gen = deckGen;
-      const excludeIds = cards.map(c => c.id).join(",");
-      let added = 0;
-      try {
-        const { qs } = buildFsboQuery(excludeIds);
-        const resp = await fetch(`/api/swipe-cards?${qs.toString()}`, {
-          headers: apiHeaders()
-        });
-        const data = await resp.json();
-        if (gen !== deckGen) return false;
-        const incoming = data.items || [];
-        const seen = new Set(cards.map(c => c.id));
-        incoming.forEach(it => {
-          if (!seen.has(it.id)) {
-            seen.add(it.id);
-            cards.push(it);
-            added++;
-          }
-        });
-        hasMore = Boolean(data.has_more);
-        if (typeof data.total === "number") {
-          totalMatching = Math.max(cards.length, data.total);
+      fsboFetchPromise = (async () => {
+        try {
+          const { qs } = buildFsboQuery(offset);
+          const resp = await fetch(`/api/swipe-cards?${qs.toString()}`, {
+            headers: apiHeaders()
+          });
+          const data = await resp.json();
+          if (gen !== deckGen) return false;
+          const incoming = data.items || [];
+          const srvTotal = Number(data.total ?? cards.length);
+          const actualOffset = Number(data.offset ?? offset);
+          hasMore = placeBatchIntoDeck(cards, incoming, actualOffset, srvTotal);
+          totalMatching = cards.length;
+          return incoming.length > 0;
+        } catch {
+          return false;
+        } finally {
+          isFetchingMore = false;
+          fsboFetchPromise = null;
         }
-        updateCounter();
-        if (advanceAfter && added > 0) {
-          idx += 1;
-          photoIdx = 0;
-          renderCard();
-        }
-        return added > 0;
-      } catch {
-        return false;
-      } finally {
-        isFetchingMore = false;
-      }
+      })();
+      return fsboFetchPromise;
     }
 
-    function maybePrefetchMore() {
+    function maybePrefetchMore(dir = fsboDir) {
       if (!hasMore || isFetchingMore || currentHub !== "fsbo") return;
-      if ((cards.length - 1 - idx) <= PREFETCH_THRESHOLD) {
-        prefetchMoreCards(false);
+      const miss = findMissingNear(cards, idx, dir);
+      if (miss) {
+        fetchFsboSlice(miss.offset, miss.targetIdx);
       }
     }
 
     function preloadNextPhoto() {
       if (cards.length <= 1 && !hasMore) return;
-      const nextIdx = (idx + 1 < cards.length) ? idx + 1 : 0;
+      const stepDir = fsboDir < 0 ? -1 : 1;
+      const nextIdx = ((idx + stepDir) % cards.length + cards.length) % cards.length;
       const nextCard = cards[nextIdx];
       if (!nextCard || nextIdx === idx) return;
       const nextPhotos = (nextCard.photo_urls && nextCard.photo_urls.length)
@@ -922,25 +977,28 @@
     }
 
     async function moveCard(delta) {
+      const stepDir = delta < 0 ? -1 : 1;
       if (currentHub === "listings" && listingsView === "cards") {
         if (!propCards.length) return;
-        if (delta > 0 && propIdx + 1 >= propCards.length && propHasMore) {
-          if (!propFetching) await prefetchMorePropCards(true);
-          return;
+        propDir = stepDir;
+        const targetIdx = ((propIdx + stepDir) % propCards.length + propCards.length) % propCards.length;
+        if (!propCards[targetIdx]) {
+          const offset = computeSliceOffset(propCards.length, targetIdx, stepDir);
+          await fetchPropSlice(offset, targetIdx);
         }
-        propIdx = (propIdx + delta + propCards.length) % propCards.length;
+        propIdx = propCards[targetIdx] ? targetIdx : nearestLoadedIndex(propCards, targetIdx);
         propPhotoIdx = 0;
         renderPropCard();
         return;
       }
       if (!cards.length) return;
-      if (delta > 0 && idx + 1 >= cards.length && hasMore) {
-        if (!isFetchingMore) {
-          await prefetchMoreCards(true);
-        }
-        return;
+      fsboDir = stepDir;
+      const targetIdx = ((idx + stepDir) % cards.length + cards.length) % cards.length;
+      if (!cards[targetIdx]) {
+        const offset = computeSliceOffset(cards.length, targetIdx, stepDir);
+        await fetchFsboSlice(offset, targetIdx);
       }
-      idx = (idx + delta + cards.length) % cards.length;
+      idx = cards[targetIdx] ? targetIdx : nearestLoadedIndex(cards, targetIdx);
       photoIdx = 0;
       renderCard();
     }
@@ -962,19 +1020,33 @@
       renderCard();
     }
 
-    function renderCard() {
+    async function renderCard() {
       const st = document.getElementById("stage");
       if (!cards.length) {
         updateCounter();
         st.innerHTML = `<div class="empty">${t("empty_cards")}</div>`;
         return;
       }
-      if (idx >= cards.length) idx = 0;
+      if (idx >= cards.length) idx = Math.max(0, cards.length - 1);
+      if (!cards[idx]) {
+        const offset = computeSliceOffset(cards.length, idx, fsboDir);
+        await fetchFsboSlice(offset, idx);
+        if (!cards.length) {
+          updateCounter();
+          st.innerHTML = `<div class="empty">${t("empty_cards")}</div>`;
+          return;
+        }
+        if (!cards[idx]) idx = nearestLoadedIndex(cards, idx);
+      }
       updateCounter();
-      maybePrefetchMore();
+      maybePrefetchMore(fsboDir);
       preloadNextPhoto();
 
       const c = cards[idx];
+      if (!c) {
+        st.innerHTML = `<div class="empty">${t("empty_cards")}</div>`;
+        return;
+      }
       const photos = (c.photo_urls && c.photo_urls.length) ? c.photo_urls : (c.photo_url ? [c.photo_url] : []);
       if (photoIdx >= photos.length) photoIdx = 0;
       const curPhoto = photos[photoIdx] || "";
@@ -1034,12 +1106,14 @@
     async function act(action, days = 1) {
       if (!cards.length) return;
       const c = cards[idx];
+      if (!c) return;
       const noteEl = document.getElementById("note-input");
       const note = noteEl ? noteEl.value.trim() : "";
       if (noteEl) noteEl.value = "";
       cards.splice(idx, 1);
-      totalMatching = Math.max(cards.length, totalMatching - 1);
-      if (idx >= cards.length) idx = 0;
+      totalMatching = cards.length;
+      hasMore = cards.some(x => x === null);
+      if (idx >= cards.length) idx = Math.max(0, cards.length - 1);
       photoIdx = 0;
       renderCard();
       await fetch("/api/swipe-action", {
@@ -1047,10 +1121,7 @@
         headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ id: c.id, source: c.source || "review", action, days, note, telegram_user_id: parseInt(uid, 10) || 0 })
       });
-      if (!cards.length && hasMore) {
-        await prefetchMoreCards(false);
-        renderCard();
-      } else if (!cards.length && fsboSub === "cards") {
+      if (!cards.length && fsboSub === "cards") {
         document.getElementById("nb-select").value = "";
         await loadCards();
       }
@@ -1130,7 +1201,7 @@
       loadListings();
     }
 
-    function buildListingsQuery(excludeIds = "") {
+    function buildListingsQuery(offset = 0, limitOverride = BATCH_SIZE) {
       const q = clientMode ? document.getElementById("client-q").value.trim() : document.getElementById("q-search").value.trim();
       const status = clientMode ? "aktif" : document.getElementById("st-filter").value;
       const lt = clientMode ? clientLt : document.getElementById("lt-filter").value;
@@ -1139,32 +1210,36 @@
         status,
         q,
         listing_type: lt,
-        limit: String(BATCH_SIZE),
+        limit: String(limitOverride),
+        offset: String(Math.max(0, offset)),
         client_mode: clientMode ? "1" : "0",
       });
-      if (excludeIds) qs.set("exclude_ids", excludeIds);
       return qs;
     }
 
     async function loadListings(pinPropId = 0) {
       const gen = ++propDeckGen;
       propFetching = false;
+      propDir = 1;
       syncNavChrome();
       const st = document.getElementById("stage");
       st.innerHTML = `<div class="empty">${t("listings_loading")}</div>`;
-      const resp = await fetch(`/api/listings?${buildListingsQuery("").toString()}`, { headers: apiHeaders() });
+      const lim = pinPropId > 0 ? 0 : BATCH_SIZE;
+      const resp = await fetch(`/api/listings?${buildListingsQuery(0, lim).toString()}`, { headers: apiHeaders() });
       const data = await resp.json();
       if (gen !== propDeckGen) return;
       if (data.lang && data.lang !== uiLang) {
         uiLang = data.lang;
         applyMiniAppLang();
       }
-      propCards = data.items || [];
-      propTotal = Number(data.total ?? propCards.length);
-      propHasMore = Boolean(data.has_more);
+      const incoming = data.items || [];
+      const srvTotal = Number(data.total ?? incoming.length);
+      propCards = new Array(Math.max(srvTotal, incoming.length)).fill(null);
+      propHasMore = placeBatchIntoDeck(propCards, incoming, 0, srvTotal);
+      propTotal = propCards.length;
       propIdx = 0;
       if (pinPropId) {
-        const foundIdx = propCards.findIndex(x => Number(x.id) === Number(pinPropId));
+        const foundIdx = propCards.findIndex(x => x && Number(x.id) === Number(pinPropId));
         if (foundIdx >= 0) propIdx = foundIdx;
       }
       propPhotoIdx = 0;
@@ -1175,38 +1250,40 @@
       }
     }
 
-    async function prefetchMorePropCards(advanceAfter = false) {
-      if (!propHasMore || propFetching || currentHub !== "listings" || listingsView !== "cards") return false;
+    async function fetchPropSlice(offset, targetIdx) {
+      if (currentHub !== "listings") return false;
+      if (propFetchPromise) {
+        await propFetchPromise;
+        if (targetIdx != null && propCards[targetIdx]) return true;
+      }
       propFetching = true;
       const gen = propDeckGen;
-      const excludeIds = propCards.map(p => p.id).join(",");
-      let added = 0;
-      try {
-        const resp = await fetch(`/api/listings?${buildListingsQuery(excludeIds).toString()}`, { headers: apiHeaders() });
-        const data = await resp.json();
-        if (gen !== propDeckGen) return false;
-        const seen = new Set(propCards.map(p => p.id));
-        (data.items || []).forEach(it => {
-          if (!seen.has(it.id)) {
-            seen.add(it.id);
-            propCards.push(it);
-            added++;
-          }
-        });
-        propHasMore = Boolean(data.has_more);
-        if (typeof data.total === "number") propTotal = Math.max(propCards.length, data.total);
-        updateCounter();
-        if (advanceAfter && added > 0) {
-          propIdx += 1;
-          propPhotoIdx = 0;
-          renderPropCard();
+      propFetchPromise = (async () => {
+        try {
+          const resp = await fetch(`/api/listings?${buildListingsQuery(offset, BATCH_SIZE).toString()}`, { headers: apiHeaders() });
+          const data = await resp.json();
+          if (gen !== propDeckGen) return false;
+          const incoming = data.items || [];
+          const srvTotal = Number(data.total ?? propCards.length);
+          const actualOffset = Number(data.offset ?? offset);
+          propHasMore = placeBatchIntoDeck(propCards, incoming, actualOffset, srvTotal);
+          propTotal = propCards.length;
+          return incoming.length > 0;
+        } catch {
+          return false;
+        } finally {
+          propFetching = false;
+          propFetchPromise = null;
         }
-        return added > 0;
-      } catch {
-        return false;
-      } finally {
-        propFetching = false;
-      }
+      })();
+      return propFetchPromise;
+    }
+
+    async function loadMoreListingsList() {
+      const firstNull = propCards.findIndex(x => x === null);
+      if (firstNull < 0) return;
+      await fetchPropSlice(firstNull);
+      renderListingsList();
     }
 
     function openListingCardAt(index) {
@@ -1217,8 +1294,9 @@
 
     function renderListingsList() {
       const st = document.getElementById("stage");
-      if (!propCards.length) { st.innerHTML = `<div class="empty">${t("listings_empty")}</div>`; return; }
-      const html = propCards.map((p, i) => {
+      const loaded = propCards.map((p, i) => ({ p, i })).filter(x => Boolean(x.p));
+      if (!loaded.length) { st.innerHTML = `<div class="empty">${t("listings_empty")}</div>`; return; }
+      const html = loaded.map(({ p, i }) => {
         const m2Txt = (p.gross_sqm || p.net_sqm)
           ? `${t("gross")} ${p.gross_sqm || '-'} / ${t("net")} ${p.net_sqm || '-'} m²`
           : (p.area_sqm ? `${p.area_sqm} m²` : '-');
@@ -1233,26 +1311,45 @@
           <button class="nav-btn" type="button" onclick="event.stopPropagation();openListingDetail(${p.id})">✏️</button>
         </div>`;
       }).join("");
-      st.innerHTML = `<div class="list-scroll">${html}</div>`;
+      const moreBtn = propHasMore
+        ? `<button class="nav-btn" type="button" style="width:100%;margin-top:6px;" onclick="loadMoreListingsList()">${t("btn_load_more")}</button>`
+        : "";
+      st.innerHTML = `<div class="list-scroll">${html}${moreBtn}</div>`;
     }
 
-    function renderPropCard() {
+    async function renderPropCard() {
       const st = document.getElementById("stage");
       updateCounter();
       if (!propCards.length) {
         st.innerHTML = `<div class="empty">${t("empty_props_cards")}</div>`;
         return;
       }
-      if (propIdx >= propCards.length) propIdx = 0;
-      if (propHasMore && !propFetching && (propCards.length - 1 - propIdx) <= PREFETCH_THRESHOLD) {
-        prefetchMorePropCards(false);
+      if (propIdx >= propCards.length) propIdx = Math.max(0, propCards.length - 1);
+      if (!propCards[propIdx]) {
+        const offset = computeSliceOffset(propCards.length, propIdx, propDir);
+        await fetchPropSlice(offset);
+        if (!propCards.length) {
+          st.innerHTML = `<div class="empty">${t("empty_props_cards")}</div>`;
+          return;
+        }
+        if (!propCards[propIdx]) propIdx = nearestLoadedIndex(propCards, propIdx);
+      }
+      updateCounter();
+      if (propHasMore && !propFetching) {
+        const miss = findMissingNear(propCards, propIdx, propDir);
+        if (miss) fetchPropSlice(miss.offset);
       }
       if (propCards.length > 1) {
-        const nxt = propCards[(propIdx + 1) % propCards.length];
+        const pStep = propDir < 0 ? -1 : 1;
+        const nxt = propCards[((propIdx + pStep) % propCards.length + propCards.length) % propCards.length];
         const nPh = (nxt && nxt.photo_urls && nxt.photo_urls[0]) || (nxt && nxt.cover_url) || "";
         if (nPh) { const pre = new Image(); pre.src = nPh; }
       }
       const p = propCards[propIdx];
+      if (!p) {
+        st.innerHTML = `<div class="empty">${t("empty_props_cards")}</div>`;
+        return;
+      }
       const photos = (p.photo_urls && p.photo_urls.length) ? p.photo_urls : (p.cover_url ? [p.cover_url] : []);
       const labels = p.photo_labels || [];
       if (propPhotoIdx >= photos.length) propPhotoIdx = 0;
