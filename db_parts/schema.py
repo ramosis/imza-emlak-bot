@@ -131,6 +131,7 @@ class SchemaMixin:
                     role TEXT DEFAULT 'agent',           -- admin | agent
                     status TEXT DEFAULT 'pending',       -- pending | approved | revoked
                     assigned_regions TEXT DEFAULT '',
+                    lang TEXT DEFAULT 'tr',
                     created_at TEXT NOT NULL
                 );
 
@@ -291,6 +292,8 @@ class SchemaMixin:
             }
             if "assigned_regions" not in agent_cols:
                 conn.execute("ALTER TABLE agents ADD COLUMN assigned_regions TEXT DEFAULT ''")
+            if "lang" not in agent_cols:
+                conn.execute("ALTER TABLE agents ADD COLUMN lang TEXT DEFAULT 'tr'")
 
             fsbo_cols = {
                 row["name"]

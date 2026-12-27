@@ -100,32 +100,29 @@ class FsboPublishMixin:
         limit: int = 100,
     ) -> List[Dict[str, Any]]:
         now = datetime.now().isoformat(timespec="seconds")
+        limit_sql = " LIMIT ?" if limit and limit > 0 else ""
+        params: List[Any] = []
+        if only_due:
+            sql = (
+                "SELECT * FROM fsbo_leads "
+                "WHERE status NOT IN ('portfoye_donustu', 'emlak_ofisi', 'olumsuz', 'yayinda_degil') "
+                "  AND next_call_at != '' "
+                "  AND next_call_at <= ? "
+                "ORDER BY next_call_at ASC"
+            )
+            params.append(now)
+        elif status:
+            sql = "SELECT * FROM fsbo_leads WHERE status = ? ORDER BY id DESC"
+            params.append(status)
+        elif exclude_agency:
+            sql = "SELECT * FROM fsbo_leads WHERE status NOT IN ('emlak_ofisi', 'yayinda_degil') ORDER BY id DESC"
+        else:
+            sql = "SELECT * FROM fsbo_leads ORDER BY id DESC"
+        if limit_sql:
+            sql += limit_sql
+            params.append(limit)
         with self.connect() as conn:
-            if only_due:
-                rows = conn.execute(
-                    """
-                    SELECT * FROM fsbo_leads
-                    WHERE status NOT IN ('portfoye_donustu', 'emlak_ofisi', 'olumsuz', 'yayinda_degil')
-                      AND next_call_at != ''
-                      AND next_call_at <= ?
-                    ORDER BY next_call_at ASC LIMIT ?
-                    """,
-                    (now, limit),
-                ).fetchall()
-            elif status:
-                rows = conn.execute(
-                    "SELECT * FROM fsbo_leads WHERE status = ? ORDER BY id DESC LIMIT ?",
-                    (status, limit),
-                ).fetchall()
-            elif exclude_agency:
-                rows = conn.execute(
-                    "SELECT * FROM fsbo_leads WHERE status NOT IN ('emlak_ofisi', 'yayinda_degil') ORDER BY id DESC LIMIT ?",
-                    (limit,),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT * FROM fsbo_leads ORDER BY id DESC LIMIT ?", (limit,)
-                ).fetchall()
+            rows = conn.execute(sql, params).fetchall()
             return [dict(r) for r in rows]
 
     def list_fsbo_leads_by_statuses(
@@ -135,10 +132,14 @@ class FsboPublishMixin:
             return []
         placeholders = ",".join("?" for _ in statuses)
         order_sql = "CASE WHEN next_call_at = '' THEN '9999' ELSE next_call_at END ASC, id DESC" if order_by_call else "id DESC"
+        limit_sql = " LIMIT ?" if limit and limit > 0 else ""
+        params: List[Any] = [*statuses]
+        if limit_sql:
+            params.append(limit)
         with self.connect() as conn:
             rows = conn.execute(
-                f"SELECT * FROM fsbo_leads WHERE status IN ({placeholders}) ORDER BY {order_sql} LIMIT ?",
-                [*statuses, limit],
+                f"SELECT * FROM fsbo_leads WHERE status IN ({placeholders}) ORDER BY {order_sql}{limit_sql}",
+                params,
             ).fetchall()
             return [dict(r) for r in rows]
 
@@ -212,7 +213,12 @@ class FsboPublishMixin:
                     (status, next_call_at, fsbo_id),
                 )
 
-    def match_fsbo_with_requests(self, item: Dict[str, Any], flex_ratio: float = BUDGET_FLEXIBILITY) -> List[Dict[str, Any]]:
+    def match_fsbo_with_requests(
+        self,
+        item: Dict[str, Any],
+        flex_ratio: float = BUDGET_FLEXIBILITY,
+        requests_pool: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[Dict[str, Any]]:
         """FSBO ilanını açık müşteri talepleriyle (+%15 fiyat esnekliği ile) karşılaştırır."""
         blob = f"{item.get('title', '')} {item.get('url', '')} {item.get('listing_url', '')} {item.get('specs_text', '')}"
         item_price = int(item.get("price") or 0)
@@ -224,7 +230,8 @@ class FsboPublishMixin:
         item_rooms = item.get("specs_text") or item.get("title") or ""
 
         matches: List[Dict[str, Any]] = []
-        for req in self.list_client_requests(limit=80):
+        pool = requests_pool if requests_pool is not None else self.list_client_requests(limit=80)
+        for req in pool:
             req_type = tr_norm(str(req.get("listing_type") or ""))
             if item_type and req_type and item_type != req_type:
                 continue

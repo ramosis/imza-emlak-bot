@@ -218,6 +218,32 @@ class RequestsAgentsMixin:
                 "UPDATE agents SET status = ? WHERE telegram_user_id = ?", (status, user_id)
             )
 
+    def get_agent_lang(self, user_id: int) -> str:
+        if not user_id:
+            return "tr"
+        ag = self.get_agent(int(user_id))
+        val = ((ag or {}).get("lang") or "tr").strip().lower()
+        return val if val in ("tr", "de") else "tr"
+
+    def set_agent_lang(self, user_id: int, lang: str) -> str:
+        norm = "de" if (lang or "").strip().lower() == "de" else "tr"
+        uid = int(user_id)
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE agents SET lang = ? WHERE telegram_user_id = ?",
+                (norm, uid),
+            )
+            if cur.rowcount == 0:
+                role = "admin" if uid in settings.admin_ids else "agent"
+                status = "approved" if (uid in settings.admin_ids or uid in settings.agent_ids) else "pending"
+                conn.execute(
+                    "INSERT INTO agents (telegram_user_id, full_name, phone, role, status, lang, created_at) "
+                    "VALUES (?, ?, '', ?, ?, ?, ?)",
+                    (uid, f"Danışman {uid}", role, status, norm, now),
+                )
+        return norm
+
     @staticmethod
     def _tr_norm(text: str) -> str:
         t = (text or "").strip().lower()

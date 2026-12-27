@@ -11,26 +11,31 @@ from database import db
 from office.ui import (
     _extract_nb_label,
     _get_mini_app_url,
+    _kb_for,
+    _lang_for,
     _safe_edit_or_send,
     _send_card_with_optional_photo,
 )
 from services.formatting import format_price
-from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, reminder_iso_from_days
+from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, fsbo_status_label, reminder_iso_from_days
+from services.i18n import ui_t
 from services.ingest_server import _get_item_photo_urls, build_fsbo_channel_caption
 
 logger = logging.getLogger(__name__)
 
 
-def _format_fsbo_sqm(l: Dict[str, Any]) -> str:
+def _format_fsbo_sqm(l: Dict[str, Any], lang: str = "tr") -> str:
     bits = []
     if l.get("gross_sqm"):
-        bits.append(f"Brüt: {l['gross_sqm']} m²")
+        bits.append(f"{ui_t(lang, 'Brüt', 'Brutto')}: {l['gross_sqm']} m²")
     if l.get("net_sqm"):
-        bits.append(f"Net: {l['net_sqm']} m²")
+        bits.append(f"{ui_t(lang, 'Net', 'Netto')}: {l['net_sqm']} m²")
     return " / ".join(bits)
 
 
 async def handle_fsbo_callbacks(query, data: str, update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    uid_cur = query.from_user.id
+    lang = _lang_for(uid_cur)
     if data.startswith("chfsbo:"):
         _, action, fid_s = data.split(":")
         fid = int(fid_s)
@@ -70,27 +75,30 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
                 [[InlineKeyboardButton("📞 Bilgileri Tekrar Getir", callback_data=f"chfsbo:call:{fid}")]]
             )
             await _edit_channel_post(f"📞 <b>Arıyor: {agent_name}</b>", reply_kb=re_kb)
-            call_kb = InlineKeyboardMarkup(
-                [
+            call_kb = _kb_for(
+                uid,
+                InlineKeyboardMarkup(
                     [
-                        InlineKeyboardButton("✅ Görüşüldü (+15g)", callback_data=f"fsbo:rem:{fid}:15"),
-                        InlineKeyboardButton("⏰ +25 Gün", callback_data=f"fsbo:rem:{fid}:25"),
-                    ],
-                    [
-                        InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:fsbo:{fid}"),
-                        InlineKeyboardButton("🚫 Olumsuz", callback_data=f"fsbo:st:{fid}:olumsuz"),
-                    ],
-                    [InlineKeyboardButton("💬 İtiraz Kartları", callback_data="fsbo:scripts")],
-                ]
+                        [
+                            InlineKeyboardButton("✅ Görüşüldü (+15g)", callback_data=f"fsbo:rem:{fid}:15"),
+                            InlineKeyboardButton("⏰ +25 Gün", callback_data=f"fsbo:rem:{fid}:25"),
+                        ],
+                        [
+                            InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:fsbo:{fid}"),
+                            InlineKeyboardButton("🚫 Olumsuz", callback_data=f"fsbo:st:{fid}:olumsuz"),
+                        ],
+                        [InlineKeyboardButton("💬 İtiraz Kartları", callback_data="fsbo:scripts")],
+                    ]
+                ),
             )
-            sqm_str = _format_fsbo_sqm(it)
+            sqm_str = _format_fsbo_sqm(it, lang=lang)
             call_text = (
-                f"📞 <b>ARAMA KARTI — FSBO #{fid}</b>\n\n"
+                f"{ui_t(lang, f'📞 <b>ARAMA KARTI — FSBO #{fid}</b>', f'📞 <b>ANRUFKARTE — FSBO #{fid}</b>')}\n\n"
                 f"📌 <b>{it.get('title') or it['owner_name']}</b>\n"
-                f"👤 İlan Sahibi: <b>{it.get('advertiser_name') or it['owner_name'] or '-'}</b>\n"
-                f"📱 Telefon: <code>{it.get('phone') or '-'}</code>\n"
-                f"💰 Fiyat: <b>{format_price(it['price']) if it.get('price') else '-'}</b>\n"
-                f"📍 Konum: {it.get('district') or '-'}\n"
+                f"👤 {ui_t(lang, 'İlan Sahibi', 'Anbieter')}: <b>{it.get('advertiser_name') or it['owner_name'] or '-'}</b>\n"
+                f"📱 {ui_t(lang, 'Telefon', 'Telefon')}: <code>{it.get('phone') or '-'}</code>\n"
+                f"💰 {ui_t(lang, 'Fiyat', 'Preis')}: <b>{format_price(it['price']) if it.get('price') else '-'}</b>\n"
+                f"📍 {ui_t(lang, 'Konum', 'Lage')}: {it.get('district') or '-'}\n"
                 + (f"📏 {sqm_str}\n" if sqm_str else "")
                 + (f"📐 {it.get('specs_text')}\n" if it.get("specs_text") else "")
                 + (f"🔗 {it['listing_url']}\n\n" if it.get("listing_url") else "\n")
@@ -117,16 +125,16 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
             return True
 
     if data == "menu:fsbo":
-        raw_due = db.list_fsbo_leads(only_due=True, limit=80)
+        raw_due = db.list_fsbo_leads(only_due=True, limit=0)
         due, _ = db.filter_items_for_agent(
-            query.from_user.id,
+            uid_cur,
             raw_due,
             loc_field="district",
             unfinished_statuses={"yeni", "ulasilamadi", "tekrar_ara", "randevu"},
         )
-        raw_new = db.list_fsbo_leads(status="yeni", exclude_agency=True, limit=250)
+        raw_new = db.list_fsbo_leads(status="yeni", exclude_agency=True, limit=0)
         unrev, _ = db.filter_items_for_agent(
-            query.from_user.id,
+            uid_cur,
             [x for x in raw_new if not db.is_agency_item(x)],
             loc_field="district",
             unfinished_statuses={"yeni"},
@@ -147,14 +155,20 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
                 InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home"),
             ],
         ]
-        mini_url = _get_mini_app_url(query.from_user.id)
+        mini_url = _get_mini_app_url(uid_cur)
         if mini_url:
             rows.insert(0, [InlineKeyboardButton("🚀 Mini App: FSBO Kartları", web_app=WebAppInfo(url=mini_url))])
         await _safe_edit_or_send(
             query,
-            "📞 <b>FSBO & Takip CRM</b>\n\n"
-            "• Tarayıcıdan ve sohbetten gelen tüm ilanlar doğrudan <b>🆕 İncelenmemiş FSBO</b> havuzuna gelir.\n"
-            "• Emlak ofisleri otomatik olarak <b>🏢 Ofis Arşivi</b>ne ayrılır.",
+            ui_t(
+                lang,
+                "📞 <b>FSBO & Takip CRM</b>\n\n"
+                "• Tarayıcıdan ve sohbetten gelen tüm ilanlar doğrudan <b>🆕 İncelenmemiş FSBO</b> havuzuna gelir.\n"
+                "• Emlak ofisleri otomatik olarak <b>🏢 Ofis Arşivi</b>ne ayrılır.",
+                "📞 <b>FSBO & Wiedervorlage-CRM</b>\n\n"
+                "• Alle Inserate aus Browser und Chat landen direkt im <b>🆕 Ungeprüfte FSBO</b>-Pool.\n"
+                "• Maklerbüros werden automatisch im <b>🏢 Makler-Archiv</b> abgelegt.",
+            ),
             context=context,
             reply_markup=InlineKeyboardMarkup(rows),
             parse_mode=ParseMode.HTML,
@@ -162,14 +176,14 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         return True
 
     if data == "fsbo:nb_list":
-        raw_leads = db.list_fsbo_leads(only_due=False, exclude_agency=True, limit=250)
+        raw_leads = db.list_fsbo_leads(only_due=False, exclude_agency=True, limit=0)
         open_leads = [
             l for l in raw_leads
             if l.get("status") not in ("portfoye_donustu", "olumsuz", "emlak_ofisi", "yayinda_degil")
             and not db.is_agency_item(l)
         ]
         allowed, reg_info = db.filter_items_for_agent(
-            query.from_user.id,
+            uid_cur,
             open_leads,
             loc_field="district",
             unfinished_statuses={"yeni", "ulasilamadi", "tekrar_ara", "randevu"},
@@ -181,7 +195,7 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         if not groups:
             await _safe_edit_or_send(
                 query,
-                "📞 Bölgenizde aranacak açık FSBO kaydı bulunmuyor.",
+                ui_t(lang, "📞 Bölgenizde aranacak açık FSBO kaydı bulunmuyor.", "📞 Keine offenen FSBO-Einträge in Ihrem Gebiet."),
                 context=context,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ FSBO Menüsü", callback_data="menu:fsbo")]]),
             )
@@ -195,10 +209,18 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         rows.append([InlineKeyboardButton("⬅️ FSBO Menüsü", callback_data="menu:fsbo")])
         reg_note = ""
         if reg_info["my_regions"]:
-            reg_note = f"\n📍 <i>Bölgeniz: {', '.join(reg_info['my_regions'])}</i>"
+            reg_note = ui_t(
+                lang,
+                f"\n📍 <i>Bölgeniz: {', '.join(reg_info['my_regions'])}</i>",
+                f"\n📍 <i>Ihr Gebiet: {', '.join(reg_info['my_regions'])}</i>",
+            )
         await _safe_edit_or_send(
             query,
-            f"🏘 <b>FSBO Arama — Mahalle Seçin</b>{reg_note}\n\nHangi mahalledeki ilanları tek tek inceleyip aramak istersiniz?",
+            ui_t(
+                lang,
+                f"🏘 <b>FSBO Arama — Mahalle Seçin</b>{reg_note}\n\nHangi mahalledeki ilanları tek tek inceleyip aramak istersiniz?",
+                f"🏘 <b>FSBO-Akquise — Stadtteil wählen</b>{reg_note}\n\nWelchen Stadtteil möchten Sie nacheinander durchgehen?",
+            ),
             context=context,
             reply_markup=InlineKeyboardMarkup(rows),
             parse_mode=ParseMode.HTML,
@@ -214,30 +236,35 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
                 it = db.get_fsbo_lead(fid)
                 if it:
                     db.upsert_fsbo_ingest({**it, "url": it.get("listing_url") or "", "seller_type": "Emlak Ofisi / Firma"})
-            db.update_fsbo_lead_action(fid, new_st, "", assigned_to=query.from_user.id)
+            db.update_fsbo_lead_action(fid, new_st, "", assigned_to=uid_cur)
             pos += 1
         elif data.startswith("fsbo:wrem:"):
             _, _, fid_s, days_s, nb_idx_s, pos_s = parts
             fid, days, nb_idx, pos = int(fid_s), int(days_s), int(nb_idx_s), int(pos_s)
             st_val = "ulasilamadi" if days in (1, 3) else ("gorusuldu" if days == 15 else "tekrar_ara")
-            db.update_fsbo_lead_action(fid, st_val, reminder_iso_from_days(days), assigned_to=query.from_user.id)
+            db.update_fsbo_lead_action(fid, st_val, reminder_iso_from_days(days), assigned_to=uid_cur)
             pos += 1
         else:
             nb_idx, pos = int(parts[2]), int(parts[3])
 
         nb_names = context.user_data.get("fsbo_nbs", [])
         if not (0 <= nb_idx < len(nb_names)):
-            await _safe_edit_or_send(query, "Mahalle listesi yenilendi.", context=context, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏘 Mahalle Seç", callback_data="fsbo:nb_list")]]))
+            await _safe_edit_or_send(
+                query,
+                ui_t(lang, "Mahalle listesi yenilendi.", "Stadtteilliste aktualisiert."),
+                context=context,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏘 Mahalle Seç", callback_data="fsbo:nb_list")]]),
+            )
             return True
         nb_name = nb_names[nb_idx]
-        raw_leads = db.list_fsbo_leads(only_due=False, exclude_agency=True, limit=250)
+        raw_leads = db.list_fsbo_leads(only_due=False, exclude_agency=True, limit=0)
         open_leads = [
             l for l in raw_leads
             if l.get("status") not in ("portfoye_donustu", "olumsuz", "emlak_ofisi", "yayinda_degil")
             and not db.is_agency_item(l)
         ]
         allowed, _ = db.filter_items_for_agent(
-            query.from_user.id,
+            uid_cur,
             open_leads,
             loc_field="district",
             unfinished_statuses={"yeni", "ulasilamadi", "tekrar_ara", "randevu"},
@@ -246,7 +273,11 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         if not nb_leads:
             await _safe_edit_or_send(
                 query,
-                f"🎉 <b>{nb_name}</b> mahallesindeki tüm açık FSBO aramaları tamamlandı!",
+                ui_t(
+                    lang,
+                    f"🎉 <b>{nb_name}</b> mahallesindeki tüm açık FSBO aramaları tamamlandı!",
+                    f"🎉 Alle offenen FSBO-Einträge in <b>{nb_name}</b> abgeschlossen!",
+                ),
                 context=context,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏘 Diğer Mahalleler", callback_data="fsbo:nb_list")]]),
                 parse_mode=ParseMode.HTML,
@@ -261,33 +292,36 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         nav_row.append(InlineKeyboardButton(f"{pos + 1} / {len(nb_leads)}", callback_data="noop"))
         if pos + 1 < len(nb_leads):
             nav_row.append(InlineKeyboardButton("Sonraki ➡️", callback_data=f"fsbo:walk:{nb_idx}:{pos + 1}"))
-        kb = InlineKeyboardMarkup(
-            [
+        kb = _kb_for(
+            uid_cur,
+            InlineKeyboardMarkup(
                 [
-                    InlineKeyboardButton("✅ Görüşüldü", callback_data=f"fsbo:wrem:{fid}:15:{nb_idx}:{pos}"),
-                    InlineKeyboardButton("📵 Ulaşılamadı", callback_data=f"fsbo:wrem:{fid}:3:{nb_idx}:{pos}"),
-                ],
-                [
-                    InlineKeyboardButton("⏰ +25 Gün Takip", callback_data=f"fsbo:wrem:{fid}:25:{nb_idx}:{pos}"),
-                    InlineKeyboardButton("🚫 Olumsuz", callback_data=f"fsbo:wst:{fid}:olumsuz:{nb_idx}:{pos}"),
-                ],
-                [
-                    InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:fsbo:{fid}"),
-                    InlineKeyboardButton("🏢 Ofis Arşivi", callback_data=f"fsbo:wst:{fid}:emlak_ofisi:{nb_idx}:{pos}"),
-                ],
-                nav_row,
-                [
-                    InlineKeyboardButton("💬 İtiraz", callback_data="fsbo:scripts"),
-                    InlineKeyboardButton("🏘 Mahalleler", callback_data="fsbo:nb_list"),
-                ],
-            ]
+                    [
+                        InlineKeyboardButton("✅ Görüşüldü", callback_data=f"fsbo:wrem:{fid}:15:{nb_idx}:{pos}"),
+                        InlineKeyboardButton("📵 Ulaşılamadı", callback_data=f"fsbo:wrem:{fid}:3:{nb_idx}:{pos}"),
+                    ],
+                    [
+                        InlineKeyboardButton("⏰ +25 Gün Takip", callback_data=f"fsbo:wrem:{fid}:25:{nb_idx}:{pos}"),
+                        InlineKeyboardButton("🚫 Olumsuz", callback_data=f"fsbo:wst:{fid}:olumsuz:{nb_idx}:{pos}"),
+                    ],
+                    [
+                        InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:fsbo:{fid}"),
+                        InlineKeyboardButton("🏢 Ofis Arşivi", callback_data=f"fsbo:wst:{fid}:emlak_ofisi:{nb_idx}:{pos}"),
+                    ],
+                    nav_row,
+                    [
+                        InlineKeyboardButton("💬 İtiraz", callback_data="fsbo:scripts"),
+                        InlineKeyboardButton("🏘 Mahalleler", callback_data="fsbo:nb_list"),
+                    ],
+                ]
+            ),
         )
         photos = _get_item_photo_urls(l)
-        sqm_str = _format_fsbo_sqm(l)
+        sqm_str = _format_fsbo_sqm(l, lang=lang)
         photo_note = f" | 📷 {len(photos)} foto" if len(photos) > 1 else ""
         title = l.get("title") or l["owner_name"]
         adv = l.get("advertiser_name") or l["owner_name"] or "-"
-        off_note = "🔴 <i>İlan yayından kalkmış (arama fırsatı)</i>\n" if l.get("seller_type") == "Yayında Değil" else ""
+        off_note = ui_t(lang, "🔴 <i>İlan yayından kalkmış (arama fırsatı)</i>\n", "🔴 <i>Inserat offline (Akquise-Chance)</i>\n") if l.get("seller_type") == "Yayında Değil" else ""
         caption = (
             f"🏘 <b>{nb_name}</b> — FSBO <b>{pos + 1}/{len(nb_leads)}</b>{photo_note}\n\n"
             f"📌 <b>{title}</b>\n"
@@ -295,7 +329,7 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
             + f"👤 <b>{adv}</b> | 📞 <code>{l['phone'] or '-'}</code>\n"
             f"🏠 {l['property_type']} | 💰 <b>{format_price(l['price']) if l['price'] else '-'}</b>\n"
             + (f"📏 {sqm_str}\n" if sqm_str else "")
-            + f"📊 {FSBO_STATUS_LABELS.get(l['status'], l['status'])}\n"
+            + f"📊 {fsbo_status_label(l['status'], lang)}\n"
             + (f"🔗 {l['listing_url']}" if l.get("listing_url") else f"📍 {l.get('district', '-')}")
         )
         await _send_card_with_optional_photo(query.message.chat_id, context, photos[0] if photos else "", caption, kb)
@@ -308,12 +342,12 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
             reg_info = {"my_regions": []}
         else:
             if data == "fsbo:unreviewed":
-                raw_leads = db.list_fsbo_leads(status="yeni", exclude_agency=True, limit=120)
+                raw_leads = db.list_fsbo_leads(status="yeni", exclude_agency=True, limit=0)
             else:
-                raw_leads = db.list_fsbo_leads(only_due=only_due, exclude_agency=True, limit=100)
+                raw_leads = db.list_fsbo_leads(only_due=only_due, exclude_agency=True, limit=0)
             raw_leads = [x for x in raw_leads if not db.is_agency_item(x)]
             leads, reg_info = db.filter_items_for_agent(
-                query.from_user.id,
+                uid_cur,
                 raw_leads,
                 loc_field="district",
                 unfinished_statuses={"yeni", "ulasilamadi", "tekrar_ara", "randevu"},
@@ -321,10 +355,10 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         leads = leads[:20]
         if not leads:
             empty_msgs = {
-                "fsbo:unreviewed": "🆕 İncelenmemiş yeni FSBO ilanı kalmadı!",
-                "fsbo:due": "⏰ Bugün aranacak zamanı gelen FSBO kaydı yok!",
-                "fsbo:agency": "🏢 Emlak ofisi arşivinde kayıt yok.",
-                "fsbo:all": "📋 Görüntülenecek FSBO kaydı yok.",
+                "fsbo:unreviewed": ui_t(lang, "🆕 İncelenmemiş yeni FSBO ilanı kalmadı!", "🆕 Keine ungeprüften FSBO-Inserate mehr!"),
+                "fsbo:due": ui_t(lang, "⏰ Bugün aranacak zamanı gelen FSBO kaydı yok!", "⏰ Heute keine fälligen FSBO-Rückrufe!"),
+                "fsbo:agency": ui_t(lang, "🏢 Emlak ofisi arşivinde kayıt yok.", "🏢 Keine Einträge im Makler-Archiv."),
+                "fsbo:all": ui_t(lang, "📋 Görüntülenecek FSBO kaydı yok.", "📋 Keine FSBO-Einträge vorhanden."),
             }
             await _safe_edit_or_send(
                 query,
@@ -344,20 +378,20 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         ]
         buttons.append([InlineKeyboardButton("⬅️ FSBO Menüsü", callback_data="menu:fsbo")])
         titles = {
-            "fsbo:unreviewed": f"🆕 <b>İncelenmemiş FSBO'lar ({len(leads)})</b>",
-            "fsbo:due": f"⏰ <b>Bugün Aranacaklar ({len(leads)})</b>",
-            "fsbo:agency": f"🏢 <b>Emlak Ofisi Arşivi ({len(leads)})</b>",
-            "fsbo:all": f"📋 <b>Tüm FSBO Kayıtları ({len(leads)})</b>",
+            "fsbo:unreviewed": ui_t(lang, f"🆕 <b>İncelenmemiş FSBO'lar ({len(leads)})</b>", f"🆕 <b>Ungeprüfte FSBOs ({len(leads)})</b>"),
+            "fsbo:due": ui_t(lang, f"⏰ <b>Bugün Aranacaklar ({len(leads)})</b>", f"⏰ <b>Heute fällig ({len(leads)})</b>"),
+            "fsbo:agency": ui_t(lang, f"🏢 <b>Emlak Ofisi Arşivi ({len(leads)})</b>", f"🏢 <b>Makler-Archiv ({len(leads)})</b>"),
+            "fsbo:all": ui_t(lang, f"📋 <b>Tüm FSBO Kayıtları ({len(leads)})</b>", f"📋 <b>Alle FSBO-Einträge ({len(leads)})</b>"),
         }
         title = titles[data]
         if reg_info.get("my_regions"):
-            title += f"\n<i>📍 Bölgeniz: {', '.join(reg_info['my_regions'])}</i>"
+            title += ui_t(lang, f"\n<i>📍 Bölgeniz: {', '.join(reg_info['my_regions'])}</i>", f"\n<i>📍 Ihr Gebiet: {', '.join(reg_info['my_regions'])}</i>")
         await _safe_edit_or_send(query, title, context=context, reply_markup=InlineKeyboardMarkup(buttons), parse_mode=ParseMode.HTML)
         return True
 
     if data.startswith("fsbo:claim:"):
         fid = int(data.split(":")[2])
-        db.assign_fsbo_lead(fid, query.from_user.id)
+        db.assign_fsbo_lead(fid, uid_cur)
         data = f"fsbo:view:{fid}"
 
     if data.startswith("fsbo:restore:"):
@@ -365,7 +399,7 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         it = db.get_fsbo_lead(fid)
         if it:
             db.upsert_fsbo_ingest({**it, "url": it.get("listing_url") or "", "seller_type": "Sahibinden"})
-            db.update_fsbo_lead_action(fid, "yeni", "", assigned_to=query.from_user.id)
+            db.update_fsbo_lead_action(fid, "yeni", "", assigned_to=uid_cur)
         data = f"fsbo:view:{fid}"
 
     if data.startswith("fsbo:to_agency:"):
@@ -373,10 +407,10 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         it = db.get_fsbo_lead(fid)
         if it:
             db.upsert_fsbo_ingest({**it, "url": it.get("listing_url") or "", "seller_type": "Emlak Ofisi / Firma"})
-            db.update_fsbo_lead_action(fid, "emlak_ofisi", "", assigned_to=query.from_user.id)
+            db.update_fsbo_lead_action(fid, "emlak_ofisi", "", assigned_to=uid_cur)
         await _safe_edit_or_send(
             query,
-            "🏢 Kayıt <b>Emlak Ofisi Arşivi</b>ne taşındı.",
+            ui_t(lang, "🏢 Kayıt <b>Emlak Ofisi Arşivi</b>ne taşındı.", "🏢 Eintrag ins <b>Makler-Archiv</b> verschoben."),
             context=context,
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ FSBO Menüsü", callback_data="menu:fsbo")]]),
             parse_mode=ParseMode.HTML,
@@ -389,7 +423,7 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         if not l:
             await _safe_edit_or_send(
                 query,
-                "FSBO kaydı bulunamadı.",
+                ui_t(lang, "FSBO kaydı bulunamadı.", "FSBO-Eintrag nicht gefunden."),
                 context=context,
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ FSBO Menüsü", callback_data="menu:fsbo")]]),
             )
@@ -399,7 +433,7 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
             ag = db.get_agent(assigned_id)
             owner_lbl = ag["full_name"] if ag else str(assigned_id)
         else:
-            owner_lbl = "🔓 Ortak Havuz"
+            owner_lbl = ui_t(lang, "🔓 Ortak Havuz", "🔓 Offener Pool")
         rows: List[List[InlineKeyboardButton]] = []
         if l.get("status") == "emlak_ofisi":
             rows.append([InlineKeyboardButton("↩️ FSBO'ya Geri Al", callback_data=f"fsbo:restore:{fid}")])
@@ -430,9 +464,9 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
                 InlineKeyboardButton("⬅️ FSBO", callback_data="menu:fsbo"),
             ]
         )
-        sqm_str = _format_fsbo_sqm(l)
+        sqm_str = _format_fsbo_sqm(l, lang=lang)
         photos = _get_item_photo_urls(l)
-        off_note = "🔴 <i>İlan yayından kalkmış (arama fırsatı)</i>\n" if l.get("seller_type") == "Yayında Değil" else ""
+        off_note = ui_t(lang, "🔴 <i>İlan yayından kalkmış (arama fırsatı)</i>\n", "🔴 <i>Inserat offline (Akquise-Chance)</i>\n") if l.get("seller_type") == "Yayında Değil" else ""
         await _safe_edit_or_send(
             query,
             f"📞 <b>FSBO #{fid}</b>\n\n"
@@ -441,8 +475,12 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
             + f"👤 <b>{l.get('advertiser_name') or l['owner_name']}</b> | 📞 <code>{l['phone'] or '-'}</code>\n"
             f"🏠 {l['property_type']} | 💰 <b>{format_price(l['price']) if l['price'] else '-'}</b>\n"
             + (f"📏 {sqm_str} | 📷 {len(photos)} foto\n" if sqm_str or photos else "")
-            + f"📊 {FSBO_STATUS_LABELS.get(l['status'], l['status'])} | 🎯 {owner_lbl}\n"
-            f"⏰ Takip: <b>{l['next_call_at'][:10] if l['next_call_at'] else 'Yok'}</b>\n"
+            + f"📊 {fsbo_status_label(l['status'], lang)} | 🎯 {owner_lbl}\n"
+            + ui_t(
+                lang,
+                f"⏰ Takip: <b>{l['next_call_at'][:10] if l['next_call_at'] else 'Yok'}</b>\n",
+                f"⏰ Wiedervorlage: <b>{l['next_call_at'][:10] if l['next_call_at'] else 'Keine'}</b>\n",
+            )
             + (f"🔗 {l['listing_url']}" if l.get("listing_url") else f"📍 {l.get('district', '-')}"),
             context=context,
             reply_markup=InlineKeyboardMarkup(rows),
@@ -455,10 +493,14 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
         fid, days = int(fid_s), int(days_s)
         iso = reminder_iso_from_days(days)
         st = "gorusuldu" if days == 15 else "tekrar_ara"
-        db.update_fsbo_lead_action(fid, st, iso, assigned_to=query.from_user.id)
+        db.update_fsbo_lead_action(fid, st, iso, assigned_to=uid_cur)
         await _safe_edit_or_send(
             query,
-            f"⏰ Hatırlatma <b>{days} gün sonraya ({iso[:10]})</b> kuruldu!",
+            ui_t(
+                lang,
+                f"⏰ Hatırlatma <b>{days} gün sonraya ({iso[:10]})</b> kuruldu!",
+                f"⏰ Erinnerung auf <b>+{days} Tage ({iso[:10]})</b> gesetzt!",
+            ),
             context=context,
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Kayda Dön", callback_data=f"fsbo:view:{fid}")]]),
             parse_mode=ParseMode.HTML,
@@ -468,10 +510,14 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
     if data.startswith("fsbo:st:"):
         _, _, fid_s, new_st = data.split(":")
         fid = int(fid_s)
-        db.update_fsbo_lead_action(fid, new_st, "" if new_st == "olumsuz" else reminder_iso_from_days(1), assigned_to=query.from_user.id)
+        db.update_fsbo_lead_action(fid, new_st, "" if new_st == "olumsuz" else reminder_iso_from_days(1), assigned_to=uid_cur)
         await _safe_edit_or_send(
             query,
-            f"✅ Durum <b>{FSBO_STATUS_LABELS.get(new_st, new_st)}</b> olarak güncellendi!",
+            ui_t(
+                lang,
+                f"✅ Durum <b>{fsbo_status_label(new_st, lang)}</b> olarak güncellendi!",
+                f"✅ Status auf <b>{fsbo_status_label(new_st, lang)}</b> aktualisiert!",
+            ),
             context=context,
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Kayda Dön", callback_data=f"fsbo:view:{fid}")]]),
             parse_mode=ParseMode.HTML,
@@ -488,7 +534,12 @@ async def handle_fsbo_callbacks(query, data: str, update: Update, context: Conte
                 [InlineKeyboardButton("⬅️ FSBO", callback_data="menu:fsbo")],
             ]
         )
-        await _safe_edit_or_send(query, "💬 Hangi itiraz / senaryo kartını açmak istersiniz?", context=context, reply_markup=kb)
+        await _safe_edit_or_send(
+            query,
+            ui_t(lang, "💬 Hangi itiraz / senaryo kartını açmak istersiniz?", "💬 Welchen Gesprächsleitfaden möchten Sie öffnen?"),
+            context=context,
+            reply_markup=kb,
+        )
         return True
 
     if data.startswith("fsbo:sc:"):

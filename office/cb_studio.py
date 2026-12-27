@@ -30,6 +30,7 @@ from services.archive import (
 from services.content_generator import generate_social_pack
 from services.formatting import format_price, format_property_card, listing_label, parse_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, reminder_iso_from_days
+from services.i18n import ui_t
 from services.ingest_server import (
     _get_item_photo_urls,
     build_review_channel_caption,
@@ -61,12 +62,16 @@ logger = logging.getLogger(__name__)
 from office.ui import (
     EXCLUDED_QUICK_REELS_ROOMS,
     QUICK_ROOM_TAGS,
+    _kb_for,
+    _lang_for,
     _reels_picker_keyboard,
     _safe_edit_or_send,
     _track_msg,
 )
 
 async def handle_studio_callbacks(query, data: str, update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    uid = query.from_user.id
+    lang = _lang_for(uid)
     if data.startswith("prop:images:"):
         prop_id = int(data.split(":")[2])
         prop = db.get_property(prop_id)
@@ -434,9 +439,16 @@ async def handle_studio_callbacks(query, data: str, update: Update, context: Con
         db.delete_media(mid)
         await context.bot.send_message(
             chat_id=query.message.chat_id,
-            text="🗑 Medya portföyden silindi.",
-            reply_markup=InlineKeyboardMarkup(
-                [[InlineKeyboardButton("⬅️ Medya Yönetimine Dön", callback_data=f"prop:media_mgr:{prop_id}")]]
+            text=ui_t(
+                lang,
+                "🗑 Medya portföyden silindi.",
+                "🗑 Medium aus dem Objekt gelöscht.",
+            ),
+            reply_markup=_kb_for(
+                uid,
+                InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("⬅️ Medya Yönetimine Dön", callback_data=f"prop:media_mgr:{prop_id}")]]
+                ),
             ),
         )
         return True
@@ -456,8 +468,8 @@ async def handle_studio_callbacks(query, data: str, update: Update, context: Con
         rows.append([InlineKeyboardButton("⬅️ Geri", callback_data=f"prop:media_mgr:{prop_id}")])
         await context.bot.send_message(
             chat_id=query.message.chat_id,
-            text="🏷 Bu kare için yeni oda etiketini seçin:",
-            reply_markup=InlineKeyboardMarkup(rows),
+            text=ui_t(lang, "🏷 Bu kare için yeni oda etiketini seçin:", "🏷 Neues Raum-Label für diese Aufnahme wählen:"),
+            reply_markup=_kb_for(uid, InlineKeyboardMarkup(rows)),
         )
         return True
 
@@ -467,9 +479,16 @@ async def handle_studio_callbacks(query, data: str, update: Update, context: Con
         new_tag = QUICK_ROOM_TAGS[tag_idx] if 0 <= tag_idx < len(QUICK_ROOM_TAGS) else "Genel"
         db.update_media_room(mid, new_tag)
         await query.edit_message_text(
-            f"✅ Oda etiketi <b>{new_tag}</b> olarak güncellendi!",
-            reply_markup=InlineKeyboardMarkup(
-                [[InlineKeyboardButton("⬅️ Medya Yönetimine Dön", callback_data=f"prop:media_mgr:{prop_id}")]]
+            ui_t(
+                lang,
+                f"✅ Oda etiketi <b>{new_tag}</b> olarak güncellendi!",
+                f"✅ Raum-Label auf <b>{new_tag}</b> aktualisiert!",
+            ),
+            reply_markup=_kb_for(
+                uid,
+                InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("⬅️ Medya Yönetimine Dön", callback_data=f"prop:media_mgr:{prop_id}")]]
+                ),
             ),
             parse_mode=ParseMode.HTML,
         )
@@ -564,9 +583,14 @@ async def handle_studio_callbacks(query, data: str, update: Update, context: Con
             return True
         context.user_data[f"rpick_{prop_id}"] = []
         await query.edit_message_text(
-            "🎯 <b>Reels Fotoğraf Seçimi & Sıralama</b>\n\n"
-            "Videoda görünmesini istediğiniz kareleri <b>istediğiniz sırayla</b> tıklayın (1️⃣, 2️⃣, 3️⃣...):",
-            reply_markup=_reels_picker_keyboard(prop_id, photos, []),
+            ui_t(
+                lang,
+                "🎯 <b>Reels Fotoğraf Seçimi & Sıralama</b>\n\n"
+                "Videoda görünmesini istediğiniz kareleri <b>istediğiniz sırayla</b> tıklayın (1️⃣, 2️⃣, 3️⃣...):",
+                "🎯 <b>Reels-Fotoauswahl & Reihenfolge</b>\n\n"
+                "Tippen Sie die gewünschten Fotos in Ihrer <b>gewünschten Reihenfolge</b> an (1️⃣, 2️⃣, 3️⃣...):",
+            ),
+            reply_markup=_reels_picker_keyboard(prop_id, photos, [], lang=lang),
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -581,7 +605,7 @@ async def handle_studio_callbacks(query, data: str, update: Update, context: Con
             selected.append(mid)
         media = db.get_property_media(prop_id)
         photos = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
-        await query.edit_message_reply_markup(reply_markup=_reels_picker_keyboard(prop_id, photos, selected))
+        await query.edit_message_reply_markup(reply_markup=_reels_picker_keyboard(prop_id, photos, selected, lang=lang))
         return True
 
     if data.startswith("rpick:clear:"):
@@ -589,7 +613,7 @@ async def handle_studio_callbacks(query, data: str, update: Update, context: Con
         context.user_data[f"rpick_{prop_id}"] = []
         media = db.get_property_media(prop_id)
         photos = [m for m in media if m["media_type"] == "photo" and has_media_source(m)]
-        await query.edit_message_reply_markup(reply_markup=_reels_picker_keyboard(prop_id, photos, []))
+        await query.edit_message_reply_markup(reply_markup=_reels_picker_keyboard(prop_id, photos, [], lang=lang))
         return True
 
     if data.startswith("rpick:go:"):

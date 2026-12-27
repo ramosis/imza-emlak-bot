@@ -16,10 +16,17 @@ STATUS_LABELS = {
     "pasif": "⚪ Pasif",
 }
 
+STATUS_LABELS_DE = {
+    "aktif": "🟢 Aktiv",
+    "opsiyonlu": "🟡 Reserviert",
+    "satildi": "🔴 Verkauft / Vermietet",
+    "pasif": "⚪ Inaktiv",
+}
 
-def format_price(price: int, currency: str = "TL") -> str:
+
+def format_price(price: int, currency: str = "TL", lang: str = "tr") -> str:
     if not price:
-        return "Fiyat Sorunuz"
+        return "Preis auf Anfrage" if lang == "de" else "Fiyat Sorunuz"
     formatted = f"{int(price):,}".replace(",", ".")
     return f"{formatted} {currency}"
 
@@ -52,9 +59,10 @@ def listing_label(listing_type: str, lang: str = "tr") -> str:
     )
 
 
-def format_property_card(prop: Dict[str, Any], include_owner: bool = False) -> str:
-    badge = listing_label(prop["listing_type"])
-    status = STATUS_LABELS.get(prop.get("status", "aktif"), prop.get("status", ""))
+def format_property_card(prop: Dict[str, Any], include_owner: bool = False, lang: str = "tr") -> str:
+    badge = listing_label(prop["listing_type"], lang=lang)
+    st_table = STATUS_LABELS_DE if lang == "de" else STATUS_LABELS
+    status = st_table.get(prop.get("status", "aktif"), prop.get("status", ""))
     location = prop.get("district", "")
     if prop.get("neighborhood"):
         location = f"{location} / {prop['neighborhood']}"
@@ -65,7 +73,7 @@ def format_property_card(prop: Dict[str, Any], include_owner: bool = False) -> s
         f"🏠 <b>{prop['code']} | {badge} {prop.get('property_type', 'Daire')}</b>",
         f"📌 <b>{prop['title']}</b>",
         f"📍 {location}",
-        f"💰 <b>{format_price(prop['price'], prop.get('currency', 'TL'))}</b>",
+        f"💰 <b>{format_price(prop['price'], prop.get('currency', 'TL'), lang=lang)}</b>",
     ]
 
     specs = []
@@ -76,9 +84,11 @@ def format_property_card(prop: Dict[str, Any], include_owner: bool = False) -> s
     if gross_m2 or net_m2:
         m2_parts = []
         if gross_m2:
-            m2_parts.append(f"Brüt {gross_m2} m²")
+            brut_lbl = "Brutto" if lang == "de" else "Brüt"
+            m2_parts.append(f"{brut_lbl} {gross_m2} m²")
         if net_m2:
-            m2_parts.append(f"Net {net_m2} m²")
+            net_lbl = "Netto" if lang == "de" else "Net"
+            m2_parts.append(f"{net_lbl} {net_m2} m²")
         specs.append("📐 " + " / ".join(m2_parts))
     elif prop.get("area_sqm"):
         specs.append(f"📐 {prop['area_sqm']} m²")
@@ -88,28 +98,36 @@ def format_property_card(prop: Dict[str, Any], include_owner: bool = False) -> s
         lines.append(" | ".join(specs))
 
     if prop.get("features"):
-        lines.append(f"✨ Özellikler: {prop['features']}")
+        feat_lbl = "Ausstattung" if lang == "de" else "Özellikler"
+        lines.append(f"✨ {feat_lbl}: {prop['features']}")
     if prop.get("description"):
         lines.append(f"📝 {prop['description']}")
     if prop.get("eids_code"):
-        lines.append(f"🛡 EİDS / İlan No: {prop['eids_code']}")
+        eids_lbl = "EİDS / Inserat-Nr." if lang == "de" else "EİDS / İlan No"
+        lines.append(f"🛡 {eids_lbl}: {prop['eids_code']}")
     if prop.get("portal_url"):
-        lines.append(f"🔗 Doğrulanmış İlan: {prop['portal_url']}")
+        ver_lbl = "Verifiziertes Inserat" if lang == "de" else "Doğrulanmış İlan"
+        lines.append(f"🔗 {ver_lbl}: {prop['portal_url']}")
 
     if include_owner:
-        lines.append(f"\n📊 Durum: {status}")
+        st_lbl = "Status" if lang == "de" else "Durum"
+        lines.append(f"\n📊 {st_lbl}: {status}")
         owner_parts = []
         if prop.get("owner_name"):
             owner_parts.append(prop["owner_name"])
         if prop.get("owner_phone"):
             owner_parts.append(prop["owner_phone"])
         if owner_parts:
-            lines.append(f"🔒 <b>Mal Sahibi:</b> {' - '.join(owner_parts)}")
+            own_lbl = "Eigentümer" if lang == "de" else "Mal Sahibi"
+            lines.append(f"🔒 <b>{own_lbl}:</b> {' - '.join(owner_parts)}")
         if prop.get("owner_notes"):
-            lines.append(f"🔒 <b>İç Not:</b> {prop['owner_notes']}")
+            note_lbl = "Interne Notiz" if lang == "de" else "İç Not"
+            lines.append(f"🔒 <b>{note_lbl}:</b> {prop['owner_notes']}")
         if prop.get("lat") and prop.get("lng"):
+            pin_lbl = "Standort-Pin" if lang == "de" else "Konum Pin"
+            maps_lbl = "In Google Maps öffnen" if lang == "de" else "Google Haritalar'da Aç"
             lines.append(
-                f"📍 <b>Konum Pin:</b> <a href=\"https://maps.google.com/?q={prop['lat']},{prop['lng']}\">Google Haritalar'da Aç</a>"
+                f"📍 <b>{pin_lbl}:</b> <a href=\"https://maps.google.com/?q={prop['lat']},{prop['lng']}\">{maps_lbl}</a>"
             )
 
     return "\n".join(lines)

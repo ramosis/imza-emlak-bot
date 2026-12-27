@@ -19,7 +19,7 @@ from telegram.constants import ParseMode
 from config import BASE_DIR, DATA_DIR, MEDIA_DIR, settings
 from database import db
 from services.formatting import format_price
-from services.fsbo_scripts import FSBO_STATUS_LABELS
+from services.fsbo_scripts import FSBO_STATUS_LABELS, fsbo_status_label
 from services.neighborhood_graph import default_graph
 from services.normalizer import (
     clean_listing_photo_urls,
@@ -441,19 +441,32 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     self._send_json(403, {"ok": False, "error": "agent_not_approved"})
                     return
                 uid = auth_uid
+                lang = db.get_agent_lang(uid)
                 nb_filter = ((qs.get("nb") or [""])[0] or "").strip()
                 tab = ((qs.get("tab") or ["cards"])[0] or "cards").strip()
                 focus = ((qs.get("focus") or ["all"])[0] or "all").strip()
+                try:
+                    limit_req = int((qs.get("limit") or ["25"])[0] or 25)
+                except ValueError:
+                    limit_req = 25
+                limit_req = max(5, min(100, limit_req))
+                exclude_raw = ((qs.get("exclude_ids") or [""])[0] or "").strip()
+                exclude_ids = {
+                    int(tok.strip())
+                    for tok in exclude_raw.split(",")
+                    if tok.strip().isdigit()
+                }
 
                 def _to_fsbo_card(x: Dict[str, Any], src_name: str) -> Dict[str, Any]:
                     photos = _get_item_photo_urls(x)
                     st = x.get("status") or "yeni"
+                    fallback_title = "FSBO-Inserat" if lang == "de" else "FSBO İlanı"
                     return {
                         "id": x["id"],
                         "source": src_name,
                         "status": st,
-                        "status_label": FSBO_STATUS_LABELS.get(st, st),
-                        "title": x.get("title") or x.get("owner_name") or "FSBO İlanı",
+                        "status_label": fsbo_status_label(st, lang),
+                        "title": x.get("title") or x.get("owner_name") or fallback_title,
                         "price": x.get("price") or 0,
                         "gross_sqm": x.get("gross_sqm") or 0,
                         "net_sqm": x.get("net_sqm") or 0,
@@ -473,7 +486,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 if tab == "recall":
                     raw_leads = db.list_fsbo_leads_by_statuses(
                         ["ulasilamadi", "tekrar_ara", "gorusuldu", "randevu"],
-                        limit=200,
+                        limit=0,
                         order_by_call=True,
                     )
                     allowed, meta = db.filter_items_for_agent(
@@ -481,30 +494,28 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     )
                     items_out = [_to_fsbo_card(x, "recall") for x in allowed]
                 elif tab == "agency":
-                    raw_agency = db.list_fsbo_leads(status="emlak_ofisi", exclude_agency=False, limit=120)
+                    raw_agency = db.list_fsbo_leads(status="emlak_ofisi", exclude_agency=False, limit=0)
                     items_out = [_to_fsbo_card(x, "agency") for x in raw_agency]
                     meta = {"restricted_to_own": False}
                 else:
                     # İncelenmemiş FSBO kartı = yeni kart (yeni statusündeki açık kayıtlar)
-                    raw_new = db.list_fsbo_leads(status="yeni", exclude_agency=True, limit=250)
+                    raw_new = db.list_fsbo_leads(status="yeni", exclude_agency=True, limit=0)
                     non_agency = [x for x in raw_new if not db.is_agency_item(x)]
                     allowed, meta = db.filter_items_for_agent(uid, non_agency, "district", {"yeni"})
                     items_out = [_to_fsbo_card(x, "fsbo") for x in allowed]
-
-                for it in items_out:
-                    it["matched_requests"] = db.match_fsbo_with_requests(it, flex_ratio=0.15)
 
                 own_regs = db.get_agent_regions(uid)
                 claimed_regs = db.get_other_agents_regions(uid) if not db.is_admin(uid) else []
                 rec_targets = default_graph.recommend_fsbo_targets(own_regs, claimed_regs) if own_regs else []
                 opp_map = {r["target"]: r for r in rec_targets}
-                for it in items_out:
-                    parsed_loc = parse_location_text(str(it.get("location_text") or ""))
-                    nb_std = normalize_neighborhood(it.get("neighborhood_std") or parsed_loc.get("neighborhood") or "")
-                    opp = opp_map.get(nb_std)
-                    if opp:
-                        it["opportunity_score"] = opp["score"]
-                        it["opportunity_reasons"] = opp.get("reasons") or []
+                if opp_map:
+                    for it in items_out:
+                        parsed_loc = parse_location_text(str(it.get("location_text") or ""))
+                        nb_std = normalize_neighborhood(it.get("neighborhood_std") or parsed_loc.get("neighborhood") or "")
+                        opp = opp_map.get(nb_std)
+                        if opp:
+                            it["opportunity_score"] = opp["score"]
+                            it["opportunity_reasons"] = opp.get("reasons") or []
 
                 def _matches_focus(it: Dict[str, Any]) -> bool:
                     if focus == "all":
@@ -530,17 +541,25 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     }
                 )
                 nbs = [n for n in nbs if n]
+
+                requests_pool: Optional[List[Dict[str, Any]]] = None
+                if focus == "talep_eslesen":
+                    requests_pool = db.list_client_requests(limit=500)
+                    for it in items_out:
+                        it["matched_requests"] = db.match_fsbo_with_requests(
+                            it, flex_ratio=0.15, requests_pool=requests_pool
+                        )
+
                 items_out = [x for x in items_out if _matches_focus(x)]
                 if nb_filter:
                     items_out = [x for x in items_out if nb_filter.lower() in (x.get("location_text") or "").lower()]
-                qs_f = parse_qs(urlparse(self.path).query)
-                rooms_filter = ((qs_f.get("rooms") or [""])[0] or "").strip()
+                rooms_filter = ((qs.get("rooms") or [""])[0] or "").strip()
                 try:
-                    min_price = int((qs_f.get("min_price") or ["0"])[0] or 0)
+                    min_price = int((qs.get("min_price") or ["0"])[0] or 0)
                 except ValueError:
                     min_price = 0
                 try:
-                    max_price = int((qs_f.get("max_price") or ["0"])[0] or 0)
+                    max_price = int((qs.get("max_price") or ["0"])[0] or 0)
                 except ValueError:
                     max_price = 0
                 if rooms_filter or min_price > 0 or max_price > 0:
@@ -551,9 +570,26 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     ]
                 if rec_targets and not nb_filter:
                     items_out.sort(key=lambda x: float(x.get("opportunity_score") or 0.0), reverse=True)
+
+                total_matching = len(items_out)
+                remaining_items = [x for x in items_out if int(x["id"]) not in exclude_ids] if exclude_ids else items_out
+                page_items = remaining_items[:limit_req]
+                has_more = len(remaining_items) > len(page_items)
+
+                if focus != "talep_eslesen" and page_items:
+                    if requests_pool is None:
+                        requests_pool = db.list_client_requests(limit=500)
+                    for it in page_items:
+                        it["matched_requests"] = db.match_fsbo_with_requests(
+                            it, flex_ratio=0.15, requests_pool=requests_pool
+                        )
+
                 self._send_json(200, {
                     "ok": True,
-                    "items": items_out[:50],
+                    "items": page_items,
+                    "total": total_matching,
+                    "has_more": has_more,
+                    "lang": lang,
                     "neighborhoods": nbs,
                     "restricted_to_own": bool(meta.get("restricted_to_own")),
                     "recommended_targets": rec_targets[:5],
@@ -711,6 +747,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "photo_tasks": tasks[:20],
                         "is_admin": db.is_admin(auth_uid),
                         "my_regions": db.get_agent_regions(auth_uid),
+                        "lang": db.get_agent_lang(auth_uid),
                     },
                 )
             elif path_only == "/api/publish-stats":

@@ -16,6 +16,24 @@ FSBO_STATUS_LABELS: Dict[str, str] = {
     "portfoye_donustu": "✅ Portföye Dönüştü",
 }
 
+FSBO_STATUS_LABELS_DE: Dict[str, str] = {
+    "yeni": "🆕 Ungeprüft",
+    "ulasilamadi": "📵 Nicht erreicht",
+    "tekrar_ara": "🔁 Wiedervorlage",
+    "gorusuldu": "✅ Kontaktiert",
+    "olumsuz": "🚫 Abgelehnt (Selbstverkauf)",
+    "eski_musteri": "🗂 Bestandskunde / Wartend",
+    "randevu": "📅 Termin vereinbart",
+    "emlak_ofisi": "🏢 Maklerbüro-Archiv",
+    "yayinda_degil": "🔴 Inserat offline",
+    "portfoye_donustu": "✅ In Bestand übernommen",
+}
+
+
+def fsbo_status_label(status: str, lang: str = "tr") -> str:
+    table = FSBO_STATUS_LABELS_DE if lang == "de" else FSBO_STATUS_LABELS
+    return table.get(status, status)
+
 OBJECTION_CARDS: Dict[str, str] = {
     "no_agency": (
         "💬 <b>İTİRAZ: \"Emlakçıyla çalışmıyorum\"</b>\n\n"

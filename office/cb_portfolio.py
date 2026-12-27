@@ -30,6 +30,7 @@ from services.archive import (
 from services.content_generator import generate_social_pack
 from services.formatting import format_price, format_property_card, listing_label, parse_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, reminder_iso_from_days
+from services.i18n import ui_t
 from services.ingest_server import (
     _get_item_photo_urls,
     build_review_channel_caption,
@@ -60,6 +61,8 @@ from services.telegram_media import cleanup_paths, download_media_to_temp, has_m
 logger = logging.getLogger(__name__)
 from office.ui import (
     _clear_chat_history,
+    _kb_for,
+    _lang_for,
     _main_menu_keyboard,
     _property_actions_keyboard,
     _safe_edit_or_send,
@@ -68,6 +71,8 @@ from office.ui import (
 )
 
 async def handle_portfolio_callbacks(query, data: str, update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    uid = query.from_user.id
+    lang = _lang_for(uid)
     if data == "menu:home":
         await cmd_start(update, context)
         return True
@@ -77,11 +82,12 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
         await _clear_chat_history(context.bot, chat_id, context, last_message_id=query.message.message_id)
         fresh = await context.bot.send_message(
             chat_id=chat_id,
-            text=(
-                f"🧹 Sohbet temizlendi!\n\n"
-                f"🏢 <b>{settings.office_name} — Ofis Danışman Paneli</b>"
+            text=ui_t(
+                lang,
+                f"🧹 Sohbet temizlendi!\n\n🏢 <b>{settings.office_name} — Ofis Danışman Paneli</b>",
+                f"🧹 Chat geleert!\n\n🏢 <b>{settings.office_name} — Berater-Panel</b>",
             ),
-            reply_markup=_main_menu_keyboard(query.from_user.id),
+            reply_markup=_main_menu_keyboard(uid),
             parse_mode=ParseMode.HTML,
         )
         _track_msg(context, fresh.message_id)
@@ -113,10 +119,20 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
                 ]
             )
         buttons.append([InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")])
-        title_map = {"aktif": "🟢 Aktif", "opsiyonlu": "🟡 Opsiyonlu", "satildi": "🔴 Satılan", "pasif": "⚪ Pasif", "all": "📋 Tüm"}
+        title_map = {
+            "aktif": ui_t(lang, "🟢 Aktif", "🟢 Aktiv"),
+            "opsiyonlu": ui_t(lang, "🟡 Opsiyonlu", "🟡 Reserviert"),
+            "satildi": ui_t(lang, "🔴 Satılan", "🔴 Verkauft"),
+            "pasif": ui_t(lang, "⚪ Pasif", "⚪ Inaktiv"),
+            "all": ui_t(lang, "📋 Tüm", "📋 Alle"),
+        }
         await query.edit_message_text(
-            f"📋 <b>{title_map.get(status_filter, status_filter)} Portföyler ({len(props)})</b>\nFiltre seçin veya detayı açın:",
-            reply_markup=InlineKeyboardMarkup(buttons),
+            ui_t(
+                lang,
+                f"📋 <b>{title_map.get(status_filter, status_filter)} Portföyler ({len(props)})</b>\nFiltre seçin veya detayı açın:",
+                f"📋 <b>{title_map.get(status_filter, status_filter)} Objekte ({len(props)})</b>\nFilter wählen oder Details öffnen:",
+            ),
+            reply_markup=_kb_for(uid, InlineKeyboardMarkup(buttons)),
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -124,30 +140,40 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
     if data == "menu:list_reqs":
         reqs = db.list_client_requests(limit=20)
         if not reqs:
-            kb = InlineKeyboardMarkup(
-                [
-                    [InlineKeyboardButton("➕ Yeni Müşteri Talebi Ekle", callback_data="menu:add_req")],
-                    [InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")],
-                ]
+            kb = _kb_for(
+                uid,
+                InlineKeyboardMarkup(
+                    [
+                        [InlineKeyboardButton("➕ Yeni Müşteri Talebi Ekle", callback_data="menu:add_req")],
+                        [InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")],
+                    ]
+                ),
             )
-            await query.edit_message_text("🎯 Henüz aktif müşteri talebi yok.", reply_markup=kb)
+            await query.edit_message_text(
+                ui_t(lang, "🎯 Henüz aktif müşteri talebi yok.", "🎯 Noch keine offenen Suchaufträge."),
+                reply_markup=kb,
+            )
             return True
         buttons = [[InlineKeyboardButton("➕ Yeni Müşteri Talebi Ekle", callback_data="menu:add_req")]]
         for r in reqs:
-            budget = format_price(r["max_price"]) if r["max_price"] else "Sınırsız"
+            budget = format_price(r["max_price"], lang=lang) if r["max_price"] else ui_t(lang, "Sınırsız", "Unbegrenzt")
             ptype = r.get("property_type") or ""
             buttons.append(
                 [
                     InlineKeyboardButton(
-                        f"👤 {r['client_name']} • {listing_label(r['listing_type'])} {ptype} • {budget}",
+                        f"👤 {r['client_name']} • {listing_label(r['listing_type'], lang=lang)} {ptype} • {budget}",
                         callback_data=f"req:view:{r['id']}",
                     )
                 ]
             )
         buttons.append([InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")])
         await query.edit_message_text(
-            f"🎯 <b>Açık Müşteri Talepleri ({len(reqs)})</b>\nDetay, eşleşme veya kapatmak için tıklayın:",
-            reply_markup=InlineKeyboardMarkup(buttons),
+            ui_t(
+                lang,
+                f"🎯 <b>Açık Müşteri Talepleri ({len(reqs)})</b>\nDetay, eşleşme veya kapatmak için tıklayın:",
+                f"🎯 <b>Offene Suchaufträge ({len(reqs)})</b>\nFür Details, Treffer oder Abschluss antippen:",
+            ),
+            reply_markup=_kb_for(uid, InlineKeyboardMarkup(buttons)),
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -156,25 +182,27 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
         req_id = int(data.split(":")[2])
         r = db.get_client_request(req_id)
         if not r or not r.get("active"):
-            await query.edit_message_text("Bu talep bulunamadı veya kapatılmış.", reply_markup=_main_menu_keyboard(query.from_user.id))
+            await query.edit_message_text(
+                ui_t(lang, "Bu talep bulunamadı veya kapatılmış.", "Suchauftrag nicht gefunden oder bereits geschlossen."),
+                reply_markup=_main_menu_keyboard(uid),
+            )
             return True
-        uid = query.from_user.id
         can_close = db.is_admin(uid) or (r.get("created_by") and int(r["created_by"]) == uid)
         rows = [[InlineKeyboardButton("🏠 Uyan Portföyleri Gör", callback_data=f"req:matches:{req_id}")]]
         if can_close:
             rows.append([InlineKeyboardButton("✅ Talebi Kapat", callback_data=f"req:close:{req_id}")])
         rows.append([InlineKeyboardButton("⬅️ Açık Talepler", callback_data="menu:list_reqs")])
-        loc = " / ".join(p for p in [r.get("city"), r.get("district"), r.get("neighborhood")] if p) or "Farketmez"
-        budget = format_price(r["max_price"]) if r["max_price"] else "Sınırsız"
-        src = "🤖 Müşteri Botu" if r["source"] == "customer_bot" else "🏢 Ofis"
+        loc = " / ".join(p for p in [r.get("city"), r.get("district"), r.get("neighborhood")] if p) or ui_t(lang, "Farketmez", "Beliebig")
+        budget = format_price(r["max_price"], lang=lang) if r["max_price"] else ui_t(lang, "Sınırsız", "Unbegrenzt")
+        src = ui_t(lang, "🤖 Müşteri Botu", "🤖 Kunden-Bot") if r["source"] == "customer_bot" else ui_t(lang, "🏢 Ofis", "🏢 Büro")
         await query.edit_message_text(
-            f"🎯 <b>Müşteri Talebi #{req_id}</b> [{src}]\n\n"
-            f"👤 <b>{r['client_name']}</b>\n"
+            ui_t(lang, f"🎯 <b>Müşteri Talebi #{req_id}</b> [{src}]", f"🎯 <b>Suchauftrag #{req_id}</b> [{src}]")
+            + f"\n\n👤 <b>{r['client_name']}</b>\n"
             f"📞 {r['phone'] or '-'}\n"
-            f"🏷 {listing_label(r['listing_type'])} {r.get('property_type') or 'Farketmez'}\n"
-            f"📍 {loc} | 🛏 {r['rooms'] or 'Farketmez'}\n"
-            f"💰 Maks. Bütçe: <b>{budget}</b>",
-            reply_markup=InlineKeyboardMarkup(rows),
+            f"🏷 {listing_label(r['listing_type'], lang=lang)} {r.get('property_type') or ui_t(lang, 'Farketmez', 'Beliebig')}\n"
+            f"📍 {loc} | 🛏 {r['rooms'] or ui_t(lang, 'Farketmez', 'Beliebig')}\n"
+            f"💰 {ui_t(lang, 'Maks. Bütçe', 'Max. Budget')}: <b>{budget}</b>",
+            reply_markup=_kb_for(uid, InlineKeyboardMarkup(rows)),
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -188,7 +216,7 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
         if not props:
             await context.bot.send_message(
                 chat_id=query.message.chat_id,
-                text="🏠 Şu an bu talebe uyan aktif portföy bulunamadı.",
+                text=ui_t(lang, "🏠 Şu an bu talebe uyan aktif portföy bulunamadı.", "🏠 Derzeit keine passenden aktiven Objekte."),
             )
             return True
         buttons = [
@@ -202,8 +230,12 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
         ]
         buttons.append([InlineKeyboardButton("⬅️ Talebe Dön", callback_data=f"req:view:{req_id}")])
         await query.edit_message_text(
-            f"🏠 <b>{r['client_name']}</b> talebine uyan {len(props)} portföy:",
-            reply_markup=InlineKeyboardMarkup(buttons),
+            ui_t(
+                lang,
+                f"🏠 <b>{r['client_name']}</b> talebine uyan {len(props)} portföy:",
+                f"🏠 {len(props)} passende Objekte für <b>{r['client_name']}</b>:",
+            ),
+            reply_markup=_kb_for(uid, InlineKeyboardMarkup(buttons)),
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -211,19 +243,22 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
     if data.startswith("req:close:"):
         req_id = int(data.split(":")[2])
         r = db.get_client_request(req_id)
-        uid = query.from_user.id
         if not r:
             return True
         if not (db.is_admin(uid) or (r.get("created_by") and int(r["created_by"]) == uid)):
             await context.bot.send_message(
                 chat_id=query.message.chat_id,
-                text="⛔ Bu talebi sadece kaydeden danışman veya yönetici kapatabilir.",
+                text=ui_t(
+                    lang,
+                    "⛔ Bu talebi sadece kaydeden danışman veya yönetici kapatabilir.",
+                    "⛔ Nur der Ersteller oder ein Admin kann diesen Suchauftrag schließen.",
+                ),
             )
             return True
         db.close_client_request(req_id)
         await query.edit_message_text(
-            f"✅ <b>{r['client_name']}</b> talebi kapatıldı.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Açık Talepler", callback_data="menu:list_reqs")]]),
+            ui_t(lang, f"✅ <b>{r['client_name']}</b> talebi kapatıldı.", f"✅ Suchauftrag von <b>{r['client_name']}</b> geschlossen."),
+            reply_markup=_kb_for(uid, InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Açık Talepler", callback_data="menu:list_reqs")]])),
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -233,14 +268,14 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
         leads = db.list_seller_leads(only_open=True, limit=20)
         if not leads:
             await query.edit_message_text(
-                "🤝 Şu an açık satıcı/kiralayan başvurusu yok.",
-                reply_markup=_main_menu_keyboard(query.from_user.id),
+                ui_t(lang, "🤝 Şu an açık satıcı/kiralayan başvurusu yok.", "🤝 Derzeit keine offenen Eigentümer-Anfragen."),
+                reply_markup=_main_menu_keyboard(uid),
             )
             return True
         buttons = [
             [
                 InlineKeyboardButton(
-                    f"🤝 {l['name']} | {listing_label(l['listing_type'])} | {l['district'] or '-'}",
+                    f"🤝 {l['name']} | {listing_label(l['listing_type'], lang=lang)} | {l['district'] or '-'}",
                     callback_data=f"slead:view:{l['id']}",
                 )
             ]
@@ -248,8 +283,12 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
         ]
         buttons.append([InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")])
         await query.edit_message_text(
-            f"🤝 <b>Satıcı / Kiralayan Başvuruları ({len(leads)})</b>\nDetay için seçin:",
-            reply_markup=InlineKeyboardMarkup(buttons),
+            ui_t(
+                lang,
+                f"🤝 <b>Satıcı / Kiralayan Başvuruları ({len(leads)})</b>\nDetay için seçin:",
+                f"🤝 <b>Eigentümer-Anfragen ({len(leads)})</b>\nFür Details auswählen:",
+            ),
+            reply_markup=_kb_for(uid, InlineKeyboardMarkup(buttons)),
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -259,18 +298,21 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
         l = db.get_seller_lead(lead_id)
         if not l:
             return True
-        kb = InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:slead:{lead_id}")],
-                [InlineKeyboardButton("✅ Arandı / Başvuruyu Kapat", callback_data=f"slead:close:{lead_id}")],
-                [InlineKeyboardButton("⬅️ Başvurular", callback_data="menu:seller_leads")],
-            ]
+        kb = _kb_for(
+            uid,
+            InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:slead:{lead_id}")],
+                    [InlineKeyboardButton("✅ Arandı / Başvuruyu Kapat", callback_data=f"slead:close:{lead_id}")],
+                    [InlineKeyboardButton("⬅️ Başvurular", callback_data="menu:seller_leads")],
+                ]
+            ),
         )
         await query.edit_message_text(
-            f"🤝 <b>Satıcı / Kiralayan Başvurusu #{lead_id}</b>\n\n"
-            f"👤 <b>{l['name']}</b>\n"
+            ui_t(lang, f"🤝 <b>Satıcı / Kiralayan Başvurusu #{lead_id}</b>", f"🤝 <b>Eigentümer-Anfrage #{lead_id}</b>")
+            + f"\n\n👤 <b>{l['name']}</b>\n"
             f"📞 {l['phone'] or '-'}\n"
-            f"🏷 {listing_label(l['listing_type'])} | 📍 {l['district'] or '-'}\n"
+            f"🏷 {listing_label(l['listing_type'], lang=lang)} | 📍 {l['district'] or '-'}\n"
             f"📝 {l['details'] or '-'}\n"
             f"🕒 {l['created_at'][:16].replace('T', ' ')}",
             reply_markup=kb,
@@ -282,8 +324,8 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
         lead_id = int(data.split(":")[2])
         db.update_seller_lead_status(lead_id, "kapali")
         await query.edit_message_text(
-            "✅ Başvuru kapatıldı.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Başvurular", callback_data="menu:seller_leads")]]),
+            ui_t(lang, "✅ Başvuru kapatıldı.", "✅ Anfrage geschlossen."),
+            reply_markup=_kb_for(uid, InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Başvurular", callback_data="menu:seller_leads")]])),
         )
         return True
 
@@ -292,20 +334,20 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
         prop_id = int(data.split(":")[2])
         prop = db.get_property(prop_id)
         if not prop:
-            await _safe_edit_or_send(query, "Portföy bulunamadı.", context=context, reply_markup=_main_menu_keyboard(query.from_user.id))
+            await _safe_edit_or_send(query, ui_t(lang, "Portföy bulunamadı.", "Objekt nicht gefunden."), context=context, reply_markup=_main_menu_keyboard(uid))
             return True
         media = db.get_property_media(prop_id)
         cover_rows = [m for m in media if m.get("is_cover")]
-        cover_label = (cover_rows[0].get("room_label") or "Genel") if cover_rows else ("İlk Kare" if media else "Yok")
+        cover_label = (cover_rows[0].get("room_label") or ui_t(lang, "Genel", "Allgemein")) if cover_rows else (ui_t(lang, "İlk Kare", "Erstes Bild") if media else ui_t(lang, "Yok", "Keine"))
         card = (
-            f"{format_property_card(prop, include_owner=True)}\n\n"
-            f"📸 Medya: <b>{len(media)}</b> | ⭐ Kapak: <b>{cover_label}</b>"
+            f"{format_property_card(prop, include_owner=True, lang=lang)}\n\n"
+            + ui_t(lang, f"📸 Medya: <b>{len(media)}</b> | ⭐ Kapak: <b>{cover_label}</b>", f"📸 Medien: <b>{len(media)}</b> | ⭐ Titelbild: <b>{cover_label}</b>")
         )
         await _safe_edit_or_send(
             query,
             card,
             context=context,
-            reply_markup=_property_actions_keyboard(prop_id, query.from_user.id),
+            reply_markup=_property_actions_keyboard(prop_id, uid),
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -558,20 +600,26 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
 
     if data.startswith("prop:status_menu:"):
         prop_id = int(data.split(":")[2])
-        kb = InlineKeyboardMarkup(
-            [
+        kb = _kb_for(
+            uid,
+            InlineKeyboardMarkup(
                 [
-                    InlineKeyboardButton("🟢 Aktif", callback_data=f"prop:set_status:{prop_id}:aktif"),
-                    InlineKeyboardButton("🟡 Opsiyonlu", callback_data=f"prop:set_status:{prop_id}:opsiyonlu"),
-                ],
-                [
-                    InlineKeyboardButton("🔴 Satıldı/Kiralandı", callback_data=f"prop:set_status:{prop_id}:satildi"),
-                    InlineKeyboardButton("⚪ Pasif", callback_data=f"prop:set_status:{prop_id}:pasif"),
-                ],
-                [InlineKeyboardButton("⬅️ Geri", callback_data=f"prop:view:{prop_id}")],
-            ]
+                    [
+                        InlineKeyboardButton("🟢 Aktif", callback_data=f"prop:set_status:{prop_id}:aktif"),
+                        InlineKeyboardButton("🟡 Opsiyonlu", callback_data=f"prop:set_status:{prop_id}:opsiyonlu"),
+                    ],
+                    [
+                        InlineKeyboardButton("🔴 Satıldı/Kiralandı", callback_data=f"prop:set_status:{prop_id}:satildi"),
+                        InlineKeyboardButton("⚪ Pasif", callback_data=f"prop:set_status:{prop_id}:pasif"),
+                    ],
+                    [InlineKeyboardButton("⬅️ Geri", callback_data=f"prop:view:{prop_id}")],
+                ]
+            ),
         )
-        await query.edit_message_text("Yeni portföy durumunu seçin:", reply_markup=kb)
+        await query.edit_message_text(
+            ui_t(lang, "Yeni portföy durumunu seçin:", "Neuen Objektstatus wählen:"),
+            reply_markup=kb,
+        )
         return True
 
     if data.startswith("prop:set_status:"):
@@ -580,16 +628,16 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
         db.update_property_status(prop_id, new_status)
         prop = db.get_property(prop_id)
         if prop:
-            kb = _property_actions_keyboard(prop_id, query.from_user.id)
+            kb = _property_actions_keyboard(prop_id, uid)
             if new_status == "satildi":
                 sold_btn = InlineKeyboardButton(
                     '🏆 "SATILDI / KİRALANDI" Paylaşım Kartı Üret',
                     callback_data=f"img:sold:{prop_id}:editorial_dark",
                 )
-                kb = InlineKeyboardMarkup([[sold_btn], *kb.inline_keyboard])
+                kb = _kb_for(uid, InlineKeyboardMarkup([[sold_btn], *kb.inline_keyboard]))
             await _safe_edit_or_send(
                 query,
-                format_property_card(prop, include_owner=True),
+                format_property_card(prop, include_owner=True, lang=lang),
                 context=context,
                 reply_markup=kb,
                 parse_mode=ParseMode.HTML,

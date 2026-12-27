@@ -30,6 +30,7 @@ from services.archive import (
 from services.content_generator import generate_social_pack
 from services.formatting import format_price, format_property_card, listing_label, parse_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, reminder_iso_from_days
+from services.i18n import matches_reply_btn, reply_btn_regex, ui_t
 from services.ingest_server import (
     _get_item_photo_urls,
     build_review_channel_caption,
@@ -101,6 +102,8 @@ from office.ui import (
     SEARCH_QUERY,
     _get_mini_app_url,
     _is_authorized,
+    _kb_for,
+    _lang_for,
     _main_menu_keyboard,
     _track_incoming_middleware,
     cancel_conv,
@@ -199,14 +202,15 @@ async def handle_quick_url(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     uid = update.effective_user.id
     if not _is_authorized(uid):
         return
+    lang = _lang_for(uid)
     txt = update.message.text.strip()
-    if txt == "🏠 Ana Menü":
+    if matches_reply_btn(txt, "🏠 Ana Menü"):
         await cmd_start(update, context)
         return
-    if txt == "➕ Portföy Ekle":
+    if matches_reply_btn(txt, "➕ Portföy Ekle"):
         await add_prop_start(update, context)
         return
-    if txt == "📋 Portföyler":
+    if matches_reply_btn(txt, "📋 Portföyler"):
         props = db.list_properties(status="aktif", limit=15)
         btns = [
             [
@@ -219,12 +223,12 @@ async def handle_quick_url(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         ]
         btns.append([InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")])
         await update.message.reply_text(
-            f"📋 <b>🟢 Aktif Portföyler ({len(props)})</b>",
-            reply_markup=InlineKeyboardMarkup(btns),
+            ui_t(lang, f"📋 <b>🟢 Aktif Portföyler ({len(props)})</b>", f"📋 <b>🟢 Aktive Objekte ({len(props)})</b>"),
+            reply_markup=_kb_for(uid, InlineKeyboardMarkup(btns)),
             parse_mode=ParseMode.HTML,
         )
         return
-    if txt in ("🏘 Mahalle FSBO", "📞 FSBO"):
+    if matches_reply_btn(txt, "📞 FSBO") or txt == "🏘 Mahalle FSBO":
         rows = [
             [InlineKeyboardButton("🆕 İncelenmemiş FSBO'lar", callback_data="fsbo:unreviewed")],
             [InlineKeyboardButton("🏘 Mahalle Mahalle Ara", callback_data="fsbo:nb_list")],
@@ -236,27 +240,36 @@ async def handle_quick_url(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         mini_url = _get_mini_app_url(uid)
         if mini_url:
             rows.insert(0, [InlineKeyboardButton("🚀 Mini App: FSBO Kartları", web_app=WebAppInfo(url=mini_url))])
-        kb = InlineKeyboardMarkup(rows)
+        kb = _kb_for(uid, InlineKeyboardMarkup(rows))
         await update.message.reply_text(
-            "📞 <b>FSBO Arama & Takip</b>\n\n"
-            "• İncelenmemiş ilanlar doğrudan FSBO havuzuna düşer.\n"
-            "• Telefon/fotoğraf açtıkça eklentiden otomatik güncellenir.",
+            ui_t(
+                lang,
+                "📞 <b>FSBO Arama & Takip</b>\n\n"
+                "• İncelenmemiş ilanlar doğrudan FSBO havuzuna düşer.\n"
+                "• Telefon/fotoğraf açtıkça eklentiden otomatik güncellenir.",
+                "📞 <b>FSBO-Akquise & Wiedervorlage</b>\n\n"
+                "• Ungeprüfte Inserate landen direkt im FSBO-Pool.\n"
+                "• Telefonnummer & Fotos werden über die Chrome-Erweiterung automatisch ergänzt.",
+            ),
             reply_markup=kb,
             parse_mode=ParseMode.HTML,
         )
         return
-    if txt in ("📸 Fotoğraf Görevleri", "📸 Foto Görevleri"):
+    if matches_reply_btn(txt, "📸 Foto Görevleri") or txt == "📸 Fotoğraf Görevleri":
         tasks = db.list_photo_tasks(uid)
         if not tasks:
-            await update.message.reply_text("✅ Bekleyen fotoğraf ekleme görevi yok!", reply_markup=_main_menu_keyboard(uid))
+            await update.message.reply_text(
+                ui_t(lang, "✅ Bekleyen fotoğraf ekleme görevi yok!", "✅ Keine offenen Foto-Aufgaben!"),
+                reply_markup=_main_menu_keyboard(uid),
+            )
             return
         rows = [
             [InlineKeyboardButton(f"📸 {t['property_code']} — {t['property_title'][:28]}", callback_data=f"prop:view:{t['property_id']}")]
             for t in tasks[:20]
         ]
         await update.message.reply_text(
-            f"📸 <b>Fotoğraf Bekleyen Portföyler ({len(tasks)})</b>",
-            reply_markup=InlineKeyboardMarkup(rows),
+            ui_t(lang, f"📸 <b>Fotoğraf Bekleyen Portföyler ({len(tasks)})</b>", f"📸 <b>Objekte ohne Fotos ({len(tasks)})</b>"),
+            reply_markup=_kb_for(uid, InlineKeyboardMarkup(rows)),
             parse_mode=ParseMode.HTML,
         )
         return
@@ -280,15 +293,22 @@ async def handle_quick_url(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             "added_by": uid,
         }
     )
-    tag = "🆕 <b>FSBO Kaydı Eklendi!</b>" if created else "ℹ️ <b>Bu ilan zaten FSBO havuzunda kayıtlı:</b>"
-    kb = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("📞 FSBO Kartını Aç", callback_data=f"fsbo:view:{item['id']}")],
+    tag = (
+        ui_t(lang, "🆕 <b>FSBO Kaydı Eklendi!</b>", "🆕 <b>FSBO-Eintrag hinzugefügt!</b>")
+        if created
+        else ui_t(lang, "ℹ️ <b>Bu ilan zaten FSBO havuzunda kayıtlı:</b>", "ℹ️ <b>Dieses Inserat ist bereits im FSBO-Pool:</b>")
+    )
+    kb = _kb_for(
+        uid,
+        InlineKeyboardMarkup(
             [
-                InlineKeyboardButton("⏰ +25 Gün Hatırlat", callback_data=f"fsbo:rem:{item['id']}:25"),
-                InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:fsbo:{item['id']}"),
-            ],
-        ]
+                [InlineKeyboardButton("📞 FSBO Kartını Aç", callback_data=f"fsbo:view:{item['id']}")],
+                [
+                    InlineKeyboardButton("⏰ +25 Gün Hatırlat", callback_data=f"fsbo:rem:{item['id']}:25"),
+                    InlineKeyboardButton("➕ Portföye Çevir", callback_data=f"convert:fsbo:{item['id']}"),
+                ],
+            ]
+        ),
     )
     if created and settings.review_channel_id and not db.is_agency_item(item):
         await post_review_item_to_channel(context.bot, item)
@@ -311,7 +331,7 @@ def build_office_app() -> Application:
         entry_points=[
             CallbackQueryHandler(add_prop_start, pattern="^menu:add_prop$"),
             CallbackQueryHandler(convert_lead_to_prop_start, pattern="^convert:(slead|fsbo|rev):"),
-            MessageHandler(filters.Regex("^➕ Portföy Ekle$"), add_prop_start),
+            MessageHandler(filters.Regex(reply_btn_regex("➕ Portföy Ekle")), add_prop_start),
             CommandHandler("ekle", add_prop_start),
         ],
         states={

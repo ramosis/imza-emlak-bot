@@ -30,6 +30,7 @@ from services.archive import (
 from services.content_generator import generate_social_pack
 from services.formatting import format_price, format_property_card, listing_label, parse_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, reminder_iso_from_days
+from services.i18n import ui_t
 from services.ingest_server import (
     _get_item_photo_urls,
     build_review_channel_caption,
@@ -65,6 +66,8 @@ from office.ui import (
     P_LISTING_TYPE,
     _cancel_kb,
     _is_authorized,
+    _kb_for,
+    _lang_for,
     _main_menu_keyboard,
     _property_actions_keyboard,
     _track_msg,
@@ -75,21 +78,33 @@ from office.ui import (
 async def custom_reels_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
+    uid = query.from_user.id
+    lang = _lang_for(uid)
     prop_id = int(query.data.split(":")[2])
     context.user_data["custom_reels_prop_id"] = prop_id
     context.user_data["custom_reels_items"] = []
 
-    kb = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("🎬 Gönderdiklerimle Reels Üret", callback_data="creels:go")],
-            [InlineKeyboardButton("❌ İptal", callback_data="cancel")],
-        ]
+    kb = _kb_for(
+        uid,
+        InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🎬 Gönderdiklerimle Reels Üret", callback_data="creels:go")],
+                [InlineKeyboardButton("❌ İptal", callback_data="cancel")],
+            ]
+        ),
     )
     await query.edit_message_text(
-        "📹 <b>Özel Reels Üretimi</b>\n\n"
-        "Portföy fotoğraflarından bağımsız olarak, sadece bu Reels videosunda kullanmak istediğiniz "
-        "<b>fotoğrafları (istediğiniz sırayla)</b> veya <b>1 adet ham videoyu</b> şimdi gönderin.\n\n"
-        "Bitince aşağıdaki butona basın:",
+        ui_t(
+            lang,
+            "📹 <b>Özel Reels Üretimi</b>\n\n"
+            "Portföy fotoğraflarından bağımsız olarak, sadece bu Reels videosunda kullanmak istediğiniz "
+            "<b>fotoğrafları (istediğiniz sırayla)</b> veya <b>1 adet ham videoyu</b> şimdi gönderin.\n\n"
+            "Bitince aşağıdaki butona basın:",
+            "📹 <b>Benutzerdefinierte Reels-Erstellung</b>\n\n"
+            "Senden Sie jetzt unabhängig von den Objektfotos die gewünschten <b>Fotos (in Wunschreihenfolge)</b> "
+            "oder <b>1 Rohvideo</b> für dieses Reel.\n\n"
+            "Danach unten tippen:",
+        ),
         reply_markup=kb,
         parse_mode=ParseMode.HTML,
     )
@@ -97,6 +112,8 @@ async def custom_reels_start(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 async def custom_reels_receive(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    uid = update.effective_user.id if update.effective_user else 0
+    lang = _lang_for(uid)
     items: List[Dict[str, str]] = context.user_data.setdefault("custom_reels_items", [])
     if update.message.photo:
         items.append({"type": "photo", "file_id": update.message.photo[-1].file_id})
@@ -105,14 +122,21 @@ async def custom_reels_receive(update: Update, context: ContextTypes.DEFAULT_TYP
     else:
         return CUSTOM_REELS_MEDIA
 
-    kb = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton(f"🎬 Reels Üret ({len(items)} medya)", callback_data="creels:go")],
-            [InlineKeyboardButton("❌ İptal", callback_data="cancel")],
-        ]
+    kb = _kb_for(
+        uid,
+        InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton(f"🎬 Reels Üret ({len(items)} medya)", callback_data="creels:go")],
+                [InlineKeyboardButton("❌ İptal", callback_data="cancel")],
+            ]
+        ),
     )
     await update.message.reply_text(
-        f"📥 Reels medyası alındı ({len(items)}). Sırayla eklemeye devam edebilir veya üretebilirsiniz:",
+        ui_t(
+            lang,
+            f"📥 Reels medyası alındı ({len(items)}). Sırayla eklemeye devam edebilir veya üretebilirsiniz:",
+            f"📥 Medium erhalten ({len(items)}). Weitere hinzufügen oder jetzt erstellen:",
+        ),
         reply_markup=kb,
     )
     return CUSTOM_REELS_MEDIA
@@ -121,15 +145,22 @@ async def custom_reels_receive(update: Update, context: ContextTypes.DEFAULT_TYP
 async def custom_reels_go(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
+    uid = query.from_user.id
+    lang = _lang_for(uid)
     prop_id = context.user_data.pop("custom_reels_prop_id", 0)
     items: List[Dict[str, str]] = context.user_data.pop("custom_reels_items", [])
     prop = db.get_property(prop_id)
 
     if not prop or not items:
-        await query.edit_message_text("⚠️ En az 1 fotoğraf veya video göndermelisiniz.", reply_markup=_main_menu_keyboard())
+        await query.edit_message_text(
+            ui_t(lang, "⚠️ En az 1 fotoğraf veya video göndermelisiniz.", "⚠️ Mindestens 1 Foto oder Video senden."),
+            reply_markup=_main_menu_keyboard(uid),
+        )
         return ConversationHandler.END
 
-    status_msg = await query.edit_message_text("🎬 Özel Reels videosu hazırlanıyor... (10-25 saniye sürebilir)")
+    status_msg = await query.edit_message_text(
+        ui_t(lang, "🎬 Özel Reels videosu hazırlanıyor... (10-25 saniye sürebilir)", "🎬 Reels-Video wird erstellt... (10–25 Sek.)")
+    )
     tmp_dir = Path(tempfile.mkdtemp(prefix="creels_in_"))
     out_video = None
     try:
@@ -176,16 +207,27 @@ async def custom_reels_go(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 async def add_more_media_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
+    uid = query.from_user.id
+    lang = _lang_for(uid)
     prop_id = int(query.data.split(":")[2])
     context.user_data["add_more_prop_id"] = prop_id
     context.user_data["add_more_count"] = 0
-    kb = InlineKeyboardMarkup(
-        [[InlineKeyboardButton("✅ Yüklemeyi Bitir", callback_data=f"mm:add_done:{prop_id}")]]
+    kb = _kb_for(
+        uid,
+        InlineKeyboardMarkup(
+            [[InlineKeyboardButton("✅ Yüklemeyi Bitir", callback_data=f"mm:add_done:{prop_id}")]]
+        ),
     )
     await query.edit_message_text(
-        "➕ <b>Portföye Yeni Medya Ekle</b>\n\n"
-        "Eklemek istediğiniz fotoğraf veya videoları şimdi peş peşe gönderin.\n"
-        "Bitince aşağıdaki butona basın:",
+        ui_t(
+            lang,
+            "➕ <b>Portföye Yeni Medya Ekle</b>\n\n"
+            "Eklemek istediğiniz fotoğraf veya videoları şimdi peş peşe gönderin.\n"
+            "Bitince aşağıdaki butona basın:",
+            "➕ <b>Medien zum Objekt hinzufügen</b>\n\n"
+            "Senden Sie jetzt nacheinander Fotos oder Videos.\n"
+            "Klicken Sie anschließend unten auf Abschließen:",
+        ),
         reply_markup=kb,
         parse_mode=ParseMode.HTML,
     )
@@ -193,6 +235,8 @@ async def add_more_media_start(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def add_more_media_receive(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    uid = update.effective_user.id if update.effective_user else 0
+    lang = _lang_for(uid)
     prop_id = context.user_data.get("add_more_prop_id", 0)
     prop = db.get_property(prop_id)
     if not prop:
@@ -212,24 +256,37 @@ async def add_more_media_receive(update: Update, context: ContextTypes.DEFAULT_T
 
     cnt = context.user_data.get("add_more_count", 0) + 1
     context.user_data["add_more_count"] = cnt
-    kb = InlineKeyboardMarkup(
-        [[InlineKeyboardButton(f"✅ Yüklemeyi Bitir ({cnt} yeni eklendi)", callback_data=f"mm:add_done:{prop_id}")]]
+    kb = _kb_for(
+        uid,
+        InlineKeyboardMarkup(
+            [[InlineKeyboardButton(f"✅ Yüklemeyi Bitir ({cnt} yeni eklendi)", callback_data=f"mm:add_done:{prop_id}")]]
+        ),
     )
-    await update.message.reply_text(f"📥 Kaydedildi ({cnt} yeni medya). Devam edebilir veya bitirebilirsiniz:", reply_markup=kb)
+    await update.message.reply_text(
+        ui_t(
+            lang,
+            f"📥 Kaydedildi ({cnt} yeni medya). Devam edebilir veya bitirebilirsiniz:",
+            f"📥 Gespeichert ({cnt} neu). Weiter senden oder beenden:",
+        ),
+        reply_markup=kb,
+    )
     return ADD_MORE_MEDIA
 
 
 async def add_more_media_done(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
+    uid = query.from_user.id
+    lang = _lang_for(uid)
     prop_id = int(query.data.split(":")[2])
     context.user_data.pop("add_more_prop_id", None)
     cnt = context.user_data.pop("add_more_count", 0)
     prop = db.get_property(prop_id)
     if prop:
         await query.edit_message_text(
-            f"✅ <b>{cnt} yeni medya</b> portföye eklendi!\n\n{format_property_card(prop, include_owner=True)}",
-            reply_markup=_property_actions_keyboard(prop_id, query.from_user.id),
+            ui_t(lang, f"✅ <b>{cnt} yeni medya</b> portföye eklendi!", f"✅ <b>{cnt} neue Medien</b> hinzugefügt!")
+            + f"\n\n{format_property_card(prop, include_owner=True, lang=lang)}",
+            reply_markup=_property_actions_keyboard(prop_id, uid),
             parse_mode=ParseMode.HTML,
         )
     return ConversationHandler.END
@@ -303,19 +360,27 @@ async def convert_lead_to_prop_start(update: Update, context: ContextTypes.DEFAU
     context.user_data["room_queue"] = []
     context.user_data["room_idx"] = 0
 
-    kb = InlineKeyboardMarkup(
-        [
+    kb = _kb_for(
+        user_id,
+        InlineKeyboardMarkup(
             [
-                InlineKeyboardButton("🏷 Satılık", callback_data="lt:satilik"),
-                InlineKeyboardButton("🔑 Kiralık", callback_data="lt:kiralik"),
-            ],
-            [InlineKeyboardButton("❌ İptal Et", callback_data="cancel")],
-        ]
+                [
+                    InlineKeyboardButton("🏷 Satılık", callback_data="lt:satilik"),
+                    InlineKeyboardButton("🔑 Kiralık", callback_data="lt:kiralik"),
+                ],
+                [InlineKeyboardButton("❌ İptal Et", callback_data="cancel")],
+            ]
+        ),
     )
+    lang = _lang_for(user_id)
     msg = (
-        f"➕ <b>{src_title} → Portföye Çevir</b>\n\n"
-        f"<i>Ön doldurulan bilgiler:</i>\n" + "\n".join(summary_lines) + "\n\n"
-        "1/11 — İlan türünü seçin:"
+        ui_t(
+            lang,
+            f"➕ <b>{src_title} → Portföye Çevir</b>\n\n<i>Ön doldurulan bilgiler:</i>\n",
+            f"➕ <b>{src_title} → In Objekt umwandeln</b>\n\n<i>Übernommene Daten:</i>\n",
+        )
+        + "\n".join(summary_lines)
+        + ui_t(lang, "\n\n1/11 — İlan türünü seçin:", "\n\n1/11 — Inseratsart wählen:")
     )
     await query.edit_message_text(msg, reply_markup=kb, parse_mode=ParseMode.HTML)
     return P_LISTING_TYPE
@@ -324,25 +389,30 @@ async def convert_lead_to_prop_start(update: Update, context: ContextTypes.DEFAU
 async def edit_prop_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
+    uid = query.from_user.id
+    lang = _lang_for(uid)
     _, field, prop_id_s = query.data.split(":")
     context.user_data["edit_prop_id"] = int(prop_id_s)
     context.user_data["edit_prop_field"] = field
     prompts = {
-        "price": "💰 Yeni <b>fiyatı (TL)</b> yazın (örn: 9250000 veya 9.25m):",
-        "title": "📌 Yeni <b>ilan başlığını</b> yazın:",
-        "features": "✨ Yeni <b>özellikleri</b> yazın (örn: Asansörlü, Kapalı Otopark, Balkonlu; temizlemek için <code>-</code>):",
-        "description": "📝 Yeni <b>ilan açıklamasını</b> yazın (temizlemek için <code>-</code>):",
-        "owner_notes": "🔒 Yeni <b>mal sahibi / gizli ofis notunu</b> yazın (müşterilere gizlidir; temizlemek için <code>-</code>):",
-        "eids_code": "🛡 <b>EİDS / Doğrulanmış İlan Numarasını</b> yazın (temizlemek için <code>-</code>):",
-        "portal_url": "🔗 <b>Doğrulanmış İlan Linkini</b> yapıştırın (Sahibinden / Hepsiemlak vb., temizlemek için <code>-</code>):",
-        "location": (
+        "price": ui_t(lang, "💰 Yeni <b>fiyatı (TL)</b> yazın (örn: 9250000 veya 9.25m):", "💰 Neuen <b>Preis (TL)</b> eingeben (z.B. 9250000 oder 9.25m):"),
+        "title": ui_t(lang, "📌 Yeni <b>ilan başlığını</b> yazın:", "📌 Neuen <b>Inseratstitel</b> eingeben:"),
+        "features": ui_t(lang, "✨ Yeni <b>özellikleri</b> yazın (örn: Asansörlü, Kapalı Otopark, Balkonlu; temizlemek için <code>-</code>):", "✨ Neue <b>Ausstattung</b> eingeben (<code>-</code> zum Leeren):"),
+        "description": ui_t(lang, "📝 Yeni <b>ilan açıklamasını</b> yazın (temizlemek için <code>-</code>):", "📝 Neue <b>Beschreibung</b> eingeben (<code>-</code> zum Leeren):"),
+        "owner_notes": ui_t(lang, "🔒 Yeni <b>mal sahibi / gizli ofis notunu</b> yazın (müşterilere gizlidir; temizlemek için <code>-</code>):", "🔒 Neue <b>Eigentümer- / Büronotiz</b> eingeben (<code>-</code> zum Leeren):"),
+        "eids_code": ui_t(lang, "🛡 <b>EİDS / Doğrulanmış İlan Numarasını</b> yazın (temizlemek için <code>-</code>):", "🛡 <b>EİDS-Code / Inserat-Nr.</b> eingeben (<code>-</code> zum Leeren):"),
+        "portal_url": ui_t(lang, "🔗 <b>Doğrulanmış İlan Linkini</b> yapıştırın (Sahibinden / Hepsiemlak vb., temizlemek için <code>-</code>):", "🔗 <b>Verifizierten Inseratslink</b> einfügen (<code>-</code> zum Leeren):"),
+        "location": ui_t(
+            lang,
             "📍 Telegram'daki <b>📎 (Ataş) → Konum</b> menüsünden portföyün konumunu paylaşın.\n"
-            "<i>(Müşterilere gizlidir, sadece ofis panelinde Google Haritalar linki olarak görünür. Temizlemek için <code>-</code> yazın.)</i>"
+            "<i>(Müşterilere gizlidir, sadece ofis panelinde Google Haritalar linki olarak görünür. Temizlemek için <code>-</code> yazın.)</i>",
+            "📍 Teilen Sie den Standort über <b>📎 → Standort</b> in Telegram.\n"
+            "<i>(Für Kunden verborgen. <code>-</code> zum Entfernen senden.)</i>",
         ),
     }
     await query.edit_message_text(
-        prompts.get(field, "Yeni değeri yazın:"),
-        reply_markup=_cancel_kb(),
+        prompts.get(field, ui_t(lang, "Yeni değeri yazın:", "Neuen Wert eingeben:")),
+        reply_markup=_cancel_kb(uid),
         parse_mode=ParseMode.HTML,
     )
     return EDIT_PROP_VALUE
@@ -351,6 +421,8 @@ async def edit_prop_start(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 async def edit_prop_location(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if context.user_data.get("edit_prop_field") != "location" or not update.message or not update.message.location:
         return EDIT_PROP_VALUE
+    uid = update.effective_user.id if update.effective_user else 0
+    lang = _lang_for(uid)
     prop_id = context.user_data.pop("edit_prop_id", 0)
     context.user_data.pop("edit_prop_field", None)
     loc = update.message.location
@@ -358,14 +430,16 @@ async def edit_prop_location(update: Update, context: ContextTypes.DEFAULT_TYPE)
     prop = db.get_property(prop_id)
     if prop:
         await update.message.reply_text(
-            f"✅ Konum kaydedildi!\n\n{format_property_card(prop, include_owner=True)}",
-            reply_markup=_property_actions_keyboard(prop_id, update.effective_user.id if update.effective_user else 0),
+            f"{ui_t(lang, '✅ Konum kaydedildi!', '✅ Standort gespeichert!')}\n\n{format_property_card(prop, include_owner=True, lang=lang)}",
+            reply_markup=_property_actions_keyboard(prop_id, uid),
             parse_mode=ParseMode.HTML,
         )
     return ConversationHandler.END
 
 
 async def edit_prop_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    uid = update.effective_user.id if update.effective_user else 0
+    lang = _lang_for(uid)
     prop_id = context.user_data.pop("edit_prop_id", 0)
     field = context.user_data.pop("edit_prop_field", "")
     raw = update.message.text.strip()
@@ -376,16 +450,20 @@ async def edit_prop_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             prop = db.get_property(prop_id)
             if prop:
                 await update.message.reply_text(
-                    f"✅ Konum temizlendi!\n\n{format_property_card(prop, include_owner=True)}",
-                    reply_markup=_property_actions_keyboard(prop_id, update.effective_user.id if update.effective_user else 0),
+                    f"{ui_t(lang, '✅ Konum temizlendi!', '✅ Standort entfernt!')}\n\n{format_property_card(prop, include_owner=True, lang=lang)}",
+                    reply_markup=_property_actions_keyboard(prop_id, uid),
                     parse_mode=ParseMode.HTML,
                 )
             return ConversationHandler.END
         context.user_data["edit_prop_id"] = prop_id
         context.user_data["edit_prop_field"] = field
         await update.message.reply_text(
-            "⚠️ Lütfen Telegram'dan <b>Konum (📎 → Konum)</b> paylaşın veya temizlemek için <code>-</code> yazın:",
-            reply_markup=_cancel_kb(),
+            ui_t(
+                lang,
+                "⚠️ Lütfen Telegram'dan <b>Konum (📎 → Konum)</b> paylaşın veya temizlemek için <code>-</code> yazın:",
+                "⚠️ Bitte teilen Sie einen <b>Standort (📎 → Standort)</b> oder senden Sie <code>-</code>:",
+            ),
+            reply_markup=_cancel_kb(uid),
             parse_mode=ParseMode.HTML,
         )
         return EDIT_PROP_VALUE
@@ -397,8 +475,8 @@ async def edit_prop_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             context.user_data["edit_prop_id"] = prop_id
             context.user_data["edit_prop_field"] = field
             await update.message.reply_text(
-                "⚠️ Geçerli bir fiyat yazın (örn: 9250000 veya 9.25m):",
-                reply_markup=_cancel_kb(),
+                ui_t(lang, "⚠️ Geçerli bir fiyat yazın (örn: 9250000 veya 9.25m):", "⚠️ Bitte einen gültigen Preis eingeben (z.B. 9250000 oder 9.25m):"),
+                reply_markup=_cancel_kb(uid),
             )
             return EDIT_PROP_VALUE
         old_prop = db.get_property(prop_id)
@@ -411,17 +489,20 @@ async def edit_prop_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     db.update_property_field(prop_id, field, val)
     prop = db.get_property(prop_id)
     if prop:
-        prefix = "✅ Güncellendi!"
+        prefix = ui_t(lang, "✅ Güncellendi!", "✅ Aktualisiert!")
         if field == "price" and old_price > 0 and val < old_price:
             matches = db.find_matching_requests(prop)
             sent_cust = await notify_price_drop_customers(prop, old_price, matches)
-            prefix = (
+            prefix = ui_t(
+                lang,
                 f"📉 <b>Fiyat düştü!</b> (<s>{format_price(old_price)}</s> → <b>{format_price(val)}</b>)\n"
-                f"🎯 Eşleşen talep: <b>{len(matches)}</b> | 📣 Müşteri botundan <b>{sent_cust}</b> aboneye fırsat bildirimi gönderildi!"
+                f"🎯 Eşleşen talep: <b>{len(matches)}</b> | 📣 Müşteri botundan <b>{sent_cust}</b> aboneye fırsat bildirimi gönderildi!",
+                f"📉 <b>Preis reduziert!</b> (<s>{format_price(old_price)}</s> → <b>{format_price(val)}</b>)\n"
+                f"🎯 Passende Gesuche: <b>{len(matches)}</b> | 📣 <b>{sent_cust}</b> Suchkunden benachrichtigt!",
             )
         await update.message.reply_text(
-            f"{prefix}\n\n{format_property_card(prop, include_owner=True)}",
-            reply_markup=_property_actions_keyboard(prop_id, update.effective_user.id if update.effective_user else 0),
+            f"{prefix}\n\n{format_property_card(prop, include_owner=True, lang=lang)}",
+            reply_markup=_property_actions_keyboard(prop_id, uid),
             parse_mode=ParseMode.HTML,
         )
     return ConversationHandler.END

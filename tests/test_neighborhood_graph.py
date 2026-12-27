@@ -318,6 +318,183 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
             self.assertIn(callable_row["id"], [x["id"] for x in d2.list_fsbo_leads(status="yeni")])
             self.assertNotIn(dead_no_phone["id"], [x["id"] for x in d2.list_fsbo_leads(exclude_agency=True)])
 
+    def test_unlimited_fsbo_and_swipe_pagination_http(self) -> None:
+        import asyncio
+        import json
+        import urllib.request
+        from unittest.mock import patch
+
+        import services.ingest_server as ing_mod
+        import db_parts.requests_agents as ra_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Database(Path(td) / "deck.db")
+            uid = 900123
+            d.upsert_agent_request(uid, "Test Berater", "05551112233")
+            d.set_agent_status(uid, "approved")
+            d.set_agent_lang(uid, "de")
+
+            batch = [
+                {
+                    "url": f"https://www.sahibinden.com/ilan/emlak-konut-satilik-{700000000 + i}/detay",
+                    "external_id": str(700000000 + i),
+                    "title": f"Alipaşa Satılık Daire #{i}",
+                    "price": 2500000 + i * 10000,
+                    "location_text": "Kütahya / Merkez / Alipaşa",
+                    "seller_type": "Sahibinden",
+                }
+                for i in range(35)
+            ]
+            d.upsert_fsbo_batch(batch)
+            all_yeni = d.list_fsbo_leads(status="yeni", exclude_agency=True, limit=0)
+            self.assertEqual(len(all_yeni), 35)
+
+            req_item = d.add_client_request(
+                {
+                    "client_name": "Ali Demir",
+                    "listing_type": "satilik",
+                    "property_type": "Daire",
+                    "district": "Merkez",
+                    "max_price": 2600000,
+                }
+            )
+            pool = d.list_client_requests(limit=500)
+            hits = d.match_fsbo_with_requests(
+                {"district": "Kütahya / Merkez / Alipaşa", "price": 2500000, "title": "Satılık Daire"},
+                requests_pool=pool,
+            )
+            self.assertEqual([h["id"] for h in hits], [req_item["id"]])
+
+            loop = asyncio.new_event_loop()
+            server = None
+            try:
+                with (
+                    patch.object(ing_mod, "db", d),
+                    patch.object(ra_mod, "db", d, create=True),
+                    patch.object(ing_mod.settings, "ingest_port", 0),
+                    patch.object(ing_mod.settings, "ingest_api_key", "secret-test-key"),
+                ):
+                    server = ing_mod.start_ingest_server(None, loop)
+                    port = server.server_address[1]
+                    req1 = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/swipe-cards?uid={uid}&tab=cards&limit=25",
+                        headers={"X-Api-Key": "secret-test-key"},
+                    )
+                    with urllib.request.urlopen(req1, timeout=5) as resp1:
+                        p1 = json.loads(resp1.read().decode("utf-8"))
+                    self.assertTrue(p1["ok"])
+                    self.assertEqual(p1["total"], 35)
+                    self.assertEqual(len(p1["items"]), 25)
+                    self.assertTrue(p1["has_more"])
+                    self.assertEqual(p1["lang"], "de")
+                    self.assertEqual(p1["items"][0]["status_label"], "🆕 Ungeprüft")
+                    self.assertEqual(p1["items"][0]["title"], "Alipaşa Satılık Daire #34")
+
+                    excl = ",".join(str(x["id"]) for x in p1["items"])
+                    req2 = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/swipe-cards?uid={uid}&tab=cards&limit=25&exclude_ids={excl}",
+                        headers={"X-Api-Key": "secret-test-key"},
+                    )
+                    with urllib.request.urlopen(req2, timeout=5) as resp2:
+                        p2 = json.loads(resp2.read().decode("utf-8"))
+                    self.assertEqual(p2["total"], 35)
+                    self.assertEqual(len(p2["items"]), 10)
+                    self.assertFalse(p2["has_more"])
+                    ids1 = {x["id"] for x in p1["items"]}
+                    ids2 = {x["id"] for x in p2["items"]}
+                    self.assertEqual(len(ids1 & ids2), 0)
+                    self.assertEqual(len(ids1 | ids2), 35)
+
+                    req3 = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/office-overview?uid={uid}",
+                        headers={"X-Api-Key": "secret-test-key"},
+                    )
+                    with urllib.request.urlopen(req3, timeout=5) as resp3:
+                        ov = json.loads(resp3.read().decode("utf-8"))
+                    self.assertEqual(ov["lang"], "de")
+            finally:
+                if server is not None:
+                    server.shutdown()
+                    server.server_close()
+                loop.close()
+
+    def test_agent_lang_ui_and_content_preservation(self) -> None:
+        import re
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
+        from services.formatting import format_property_card
+        from services.fsbo_scripts import fsbo_status_label
+        from services.i18n import localize_kb, matches_reply_btn, reply_btn_regex
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Database(Path(td) / "lang.db")
+            d.upsert_agent_request(555, "Ayşe Yılmaz", "05552223344")
+            self.assertEqual(d.get_agent_lang(555), "tr")
+            self.assertEqual(d.set_agent_lang(555, "de"), "de")
+            self.assertEqual(d.get_agent_lang(555), "de")
+            self.assertEqual(d.set_agent_lang(555, "fr"), "tr")
+            self.assertEqual(d.get_agent_lang(555), "tr")
+
+        prop = {
+            "code": "EML-1042",
+            "listing_type": "satilik",
+            "property_type": "Daire",
+            "title": "Alipaşa'da Güneş Gören Ferah 3+1 Daire",
+            "city": "Kütahya",
+            "district": "Merkez",
+            "neighborhood": "Alipaşa",
+            "price": 3850000,
+            "currency": "TL",
+            "rooms": "3+1",
+            "gross_sqm": 140,
+            "net_sqm": 120,
+            "floor": "3. Kat",
+            "features": "Asansör, Balkon, Yerden Isıtma",
+            "description": "Güney cepheli masrafsız aile dairesi, okula yürüme mesafesinde.",
+            "owner_name": "Hasan Kaya",
+            "owner_phone": "0532 000 00 00",
+            "owner_notes": "Pazarlık payı az, randevu ile gezdirilir.",
+            "status": "aktif",
+            "lat": 39.42,
+            "lng": 29.98,
+        }
+        card_de = format_property_card(prop, include_owner=True, lang="de")
+        self.assertIn("ZU VERKAUFEN", card_de)
+        self.assertIn("Brutto 140 m² / Netto 120 m²", card_de)
+        self.assertIn("Ausstattung:", card_de)
+        self.assertIn("Eigentümer:", card_de)
+        self.assertIn("Interne Notiz:", card_de)
+        self.assertIn("In Google Maps öffnen", card_de)
+        # İçerik metinleri birebir Türkçe korunmalı
+        self.assertIn("Alipaşa'da Güneş Gören Ferah 3+1 Daire", card_de)
+        self.assertIn("Güney cepheli masrafsız aile dairesi, okula yürüme mesafesinde.", card_de)
+        self.assertIn("Asansör, Balkon, Yerden Isıtma", card_de)
+        self.assertIn("Pazarlık payı az, randevu ile gezdirilir.", card_de)
+        self.assertEqual(fsbo_status_label("yeni", "de"), "🆕 Ungeprüft")
+
+        ikb = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("➕ Portföy Ekle", callback_data="menu:add_prop")],
+                [InlineKeyboardButton("⬜ Asansör", callback_data="srv:toggle:asansor")],
+                [InlineKeyboardButton("EML-1042 • Merkez 3+1 • 3.850.000 TL", callback_data="prop:view:1")],
+            ]
+        )
+        de_ikb = localize_kb(ikb, "de")
+        self.assertEqual(de_ikb.inline_keyboard[0][0].text, "➕ Objekt hinzufügen")
+        self.assertEqual(de_ikb.inline_keyboard[0][0].callback_data, "menu:add_prop")
+        self.assertEqual(de_ikb.inline_keyboard[1][0].text, "⬜ Aufzug")
+        self.assertEqual(de_ikb.inline_keyboard[2][0].text, "EML-1042 • Merkez 3+1 • 3.850.000 TL")
+
+        rkb = ReplyKeyboardMarkup([["➕ Portföy Ekle", "📋 Portföyler", "📞 FSBO"], ["📸 Foto Görevleri", "🏠 Ana Menü"]])
+        de_rkb = localize_kb(rkb, "de")
+        de_texts = [c.text for r in de_rkb.keyboard for c in r]
+        self.assertEqual(
+            de_texts,
+            ["➕ Objekt hinzufügen", "📋 Objekte", "📞 FSBO", "📸 Foto-Aufgaben", "🏠 Hauptmenü"],
+        )
+        self.assertTrue(matches_reply_btn("➕ Objekt hinzufügen", "➕ Portföy Ekle"))
+        self.assertIsNotNone(re.match(reply_btn_regex("➕ Portföy Ekle"), "➕ Objekt hinzufügen"))
+        self.assertIsNotNone(re.match(reply_btn_regex("➕ Portföy Ekle"), "➕ Portföy Ekle"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,7 @@ from services.archive import (
 from services.content_generator import generate_social_pack
 from services.formatting import format_price, format_property_card, listing_label, parse_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, reminder_iso_from_days
+from services.i18n import localize_kb, ui_t
 from services.ingest_server import (
     _get_item_photo_urls,
     build_review_channel_caption,
@@ -162,14 +163,26 @@ def _is_authorized(user_id: int) -> bool:
     return db.is_approved_agent(user_id)
 
 
-def _cancel_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        [
+def _lang_for(user_id: int) -> str:
+    return db.get_agent_lang(user_id) if user_id else "tr"
+
+
+def _kb_for(user_id: int, markup):
+    return localize_kb(markup, _lang_for(user_id))
+
+
+def _cancel_kb(user_id: int = 0, lang: str = "") -> InlineKeyboardMarkup:
+    use_lang = lang or _lang_for(user_id)
+    return localize_kb(
+        InlineKeyboardMarkup(
             [
-                InlineKeyboardButton("⬅️ Geri Dön", callback_data="wiz:back"),
-                InlineKeyboardButton("❌ İptal Et", callback_data="cancel"),
+                [
+                    InlineKeyboardButton("⬅️ Geri Dön", callback_data="wiz:back"),
+                    InlineKeyboardButton("❌ İptal Et", callback_data="cancel"),
+                ]
             ]
-        ]
+        ),
+        use_lang,
     )
 
 
@@ -320,10 +333,13 @@ def _bottom_reply_kb(user_id: int = 0) -> ReplyKeyboardMarkup:
             ["📸 Foto Görevleri", "🏠 Ana Menü"],
         ]
     )
-    return ReplyKeyboardMarkup(
-        rows,
-        resize_keyboard=True,
-        is_persistent=True,
+    return _kb_for(
+        user_id,
+        ReplyKeyboardMarkup(
+            rows,
+            resize_keyboard=True,
+            is_persistent=True,
+        ),
     )
 
 
@@ -361,7 +377,7 @@ def _main_menu_keyboard(user_id: int = 0) -> InlineKeyboardMarkup:
         )
     else:
         rows.append([InlineKeyboardButton("🧹 Sohbeti Temizle", callback_data="menu:clear_chat")])
-    return InlineKeyboardMarkup(rows)
+    return _kb_for(user_id, InlineKeyboardMarkup(rows))
 
 
 def _extract_nb_label(location_text: str) -> str:
@@ -424,6 +440,7 @@ def _nav_kb(
     show_back: bool = True,
     back_cb: str = "wiz:back",
     cancel_cb: str = "cancel",
+    lang: str = "tr",
 ) -> InlineKeyboardMarkup:
     rows = [list(r) for r in kb.inline_keyboard] if kb else []
     # Varolan tekli iptal satırını temizle ki tekrarlamasın
@@ -434,7 +451,7 @@ def _nav_kb(
         nav_row.append(InlineKeyboardButton("⬅️ Geri Dön", callback_data=back_cb))
     nav_row.append(InlineKeyboardButton("❌ İptal Et", callback_data=cancel_cb))
     rows.append(nav_row)
-    return InlineKeyboardMarkup(rows)
+    return localize_kb(InlineKeyboardMarkup(rows), lang)
 
 
 def _wiz_reset(context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -487,13 +504,15 @@ async def _safe_edit_or_send(
     reply_markup: InlineKeyboardMarkup | None = None,
     parse_mode: str | None = ParseMode.HTML,
 ) -> None:
+    uid = query.from_user.id if (query and query.from_user) else 0
+    loc_markup = _kb_for(uid, reply_markup) if reply_markup is not None else None
     msg = query.message
     if msg and (msg.photo or msg.video or msg.document):
-        sent = await msg.reply_text(text, reply_markup=reply_markup, parse_mode=parse_mode)
+        sent = await msg.reply_text(text, reply_markup=loc_markup, parse_mode=parse_mode)
         if context is not None:
             _track_msg(context, sent.message_id)
     else:
-        await query.edit_message_text(text, reply_markup=reply_markup, parse_mode=parse_mode)
+        await query.edit_message_text(text, reply_markup=loc_markup, parse_mode=parse_mode)
 
 
 def _property_actions_keyboard(prop_id: int, user_id: int = 0) -> InlineKeyboardMarkup:
@@ -502,7 +521,7 @@ def _property_actions_keyboard(prop_id: int, user_id: int = 0) -> InlineKeyboard
         if (user_id and db.is_admin(user_id))
         else InlineKeyboardButton("🗑 Silme Talebi", callback_data=f"prop:del_req:{prop_id}")
     )
-    return InlineKeyboardMarkup(
+    kb = InlineKeyboardMarkup(
         [
             [
                 InlineKeyboardButton("📝 Metinler", callback_data=f"prop:texts:{prop_id}"),
@@ -531,9 +550,10 @@ def _property_actions_keyboard(prop_id: int, user_id: int = 0) -> InlineKeyboard
             ],
         ]
     )
+    return _kb_for(user_id, kb)
 
 
-def _survey_keyboard(selected: List[str], prop_type: str = "Daire") -> InlineKeyboardMarkup:
+def _survey_keyboard(selected: List[str], prop_type: str = "Daire", lang: str = "tr") -> InlineKeyboardMarkup:
     items = LAND_SURVEY_ITEMS if prop_type in LAND_TYPES else SURVEY_ITEMS
     rows: List[List[InlineKeyboardButton]] = []
     pair: List[InlineKeyboardButton] = []
@@ -547,10 +567,10 @@ def _survey_keyboard(selected: List[str], prop_type: str = "Daire") -> InlineKey
         rows.append(pair)
     rows.append([InlineKeyboardButton(f"➡️ Anketi Bitir ({len(selected)} seçili)", callback_data="srv:done")])
     rows.append([InlineKeyboardButton("❌ İptal Et", callback_data="cancel")])
-    return InlineKeyboardMarkup(rows)
+    return localize_kb(InlineKeyboardMarkup(rows), lang)
 
 
-def _room_controls_keyboard(room_idx: int, total_rooms: int, total_saved: int) -> InlineKeyboardMarkup:
+def _room_controls_keyboard(room_idx: int, total_rooms: int, total_saved: int, lang: str = "tr") -> InlineKeyboardMarkup:
     row1 = []
     if room_idx + 1 < total_rooms:
         row1.append(InlineKeyboardButton("➡️ Sonraki Oda", callback_data="room:next"))
@@ -567,10 +587,10 @@ def _room_controls_keyboard(room_idx: int, total_rooms: int, total_saved: int) -
             InlineKeyboardButton("❌ İptal Et", callback_data="cancel"),
         ]
     )
-    return InlineKeyboardMarkup(rows)
+    return localize_kb(InlineKeyboardMarkup(rows), lang)
 
 
-def _reels_picker_keyboard(prop_id: int, photos: List[Dict[str, Any]], selected_ids: List[int]) -> InlineKeyboardMarkup:
+def _reels_picker_keyboard(prop_id: int, photos: List[Dict[str, Any]], selected_ids: List[int], lang: str = "tr") -> InlineKeyboardMarkup:
     rows: List[List[InlineKeyboardButton]] = []
     room_counts: Dict[str, int] = {}
     for ph in photos:
@@ -594,29 +614,45 @@ def _reels_picker_keyboard(prop_id: int, photos: List[Dict[str, Any]], selected_
     if action_row:
         rows.append(action_row)
     rows.append([InlineKeyboardButton("⬅️ Reels Menüsüne Dön", callback_data=f"prop:reels:{prop_id}")])
-    return InlineKeyboardMarkup(rows)
+    return localize_kb(InlineKeyboardMarkup(rows), lang)
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     if not user:
         return
+    lang = _lang_for(user.id)
     if not _is_authorized(user.id):
         ag = db.get_agent(user.id)
         if ag and ag["status"] == "pending":
-            msg = "⏳ Danışman kayıt talebiniz yönetici onayı bekliyor. Onaylandığında size bildirim gelecektir."
+            msg = ui_t(
+                lang,
+                "⏳ Danışman kayıt talebiniz yönetici onayı bekliyor. Onaylandığında size bildirim gelecektir.",
+                "⏳ Ihre Berater-Registrierung wartet auf die Freigabe durch die Verwaltung.",
+            )
             kb = None
         elif ag and ag["status"] == "revoked":
-            msg = "⛔ Ofis botu erişiminiz yönetici tarafından kapatılmıştır."
+            msg = ui_t(
+                lang,
+                "⛔ Ofis botu erişiminiz yönetici tarafından kapatılmıştır.",
+                "⛔ Ihr Zugang zum Büro-Bot wurde von der Verwaltung gesperrt.",
+            )
             kb = None
         else:
-            msg = (
+            msg = ui_t(
+                lang,
                 f"🏢 <b>{settings.office_name} — Ofis Danışman Botu</b>\n\n"
                 "Bu bot sadece onaylı ofis danışmanlarına açıktır.\n"
-                "Ekibimizin bir parçasıysanız aşağıdaki butondan tek seferlik kayıt isteği gönderebilirsiniz:"
+                "Ekibimizin bir parçasıysanız aşağıdaki butondan tek seferlik kayıt isteği gönderebilirsiniz:",
+                f"🏢 <b>{settings.office_name} — Berater-Bot</b>\n\n"
+                "Dieser Bot steht nur freigegebenen Beratern offen.\n"
+                "Wenn Sie Teil unseres Teams sind, können Sie unten eine Registrierungsanfrage senden:",
             )
-            kb = InlineKeyboardMarkup(
-                [[InlineKeyboardButton("📝 Danışman Kaydı Oluştur", callback_data="reg:start")]]
+            kb = _kb_for(
+                user.id,
+                InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("📝 Danışman Kaydı Oluştur", callback_data="reg:start")]]
+                ),
             )
         if update.message:
             await update.message.reply_text(msg, reply_markup=kb, parse_mode=ParseMode.HTML)
@@ -634,14 +670,22 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         except Exception:
             pass
 
-    text = (
+    text = ui_t(
+        lang,
         f"🏢 <b>{settings.office_name} — Ofis Danışman Paneli</b>\n\n"
         "• Tüm ofis işlemlerinizi (FSBO, Portföyler, Talepler, Satıcılar, Bölge Öneri, Özet) tek ekranda yönetmek için <b>🚀 Tek Ekran Ofis Paneli (Mini App)</b> veya sol alttaki <b>📱 Mini App</b> butonunu kullanabilirsiniz.\n"
-        "• Fotoğraf/Reels stüdyosu ve sohbet içi işlemler için aşağıdaki butonlar da aktiftir."
+        "• Fotoğraf/Reels stüdyosu ve sohbet içi işlemler için aşağıdaki butonlar da aktiftir.",
+        f"🏢 <b>{settings.office_name} — Berater-Panel</b>\n\n"
+        "• Nutzen Sie das <b>🚀 Büro-Panel (Mini App)</b> oder unten links <b>📱 Mini App</b> für alle Aufgaben (FSBO, Objekte, Gesuche, Eigentümer, Lagen-Tipp, Übersicht).\n"
+        "• Unten stehen außerdem Foto-/Reels-Studio und Direktbefehle bereit.",
     )
     if update.message:
         await update.message.reply_text(
-            "📌 Alt menü ve Mini App kısayolu sabitlendi.",
+            ui_t(
+                lang,
+                "📌 Alt menü ve Mini App kısayolu sabitlendi.",
+                "📌 Unteres Menü & Mini-App-Verknüpfung fixiert.",
+            ),
             reply_markup=_bottom_reply_kb(user.id),
         )
         await update.message.reply_text(
@@ -659,9 +703,15 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def cmd_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_user and update.message:
+        lang = _lang_for(update.effective_user.id)
         await update.message.reply_text(
-            f"Telegram Kullanıcı ID'niz: <code>{update.effective_user.id}</code>\n"
-            "Bunu <code>.env</code> dosyasındaki <code>AGENT_IDS</code> alanına ekleyebilirsiniz.",
+            ui_t(
+                lang,
+                f"Telegram Kullanıcı ID'niz: <code>{update.effective_user.id}</code>\n"
+                "Bunu <code>.env</code> dosyasındaki <code>AGENT_IDS</code> alanına ekleyebilirsiniz.",
+                f"Ihre Telegram-Benutzer-ID: <code>{update.effective_user.id}</code>\n"
+                "Diese ID kann in <code>.env</code> unter <code>AGENT_IDS</code> eingetragen werden.",
+            ),
             parse_mode=ParseMode.HTML,
         )
 
@@ -670,21 +720,37 @@ async def cmd_publish_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     user = update.effective_user
     if not user or not update.message:
         return
+    lang = _lang_for(user.id)
     if not _is_authorized(user.id):
-        await update.message.reply_text("Bu komutu kullanma yetkiniz yok.")
+        await update.message.reply_text(
+            ui_t(lang, "Bu komutu kullanma yetkiniz yok.", "Sie sind für diesen Befehl nicht berechtigt.")
+        )
         return
     st = db.get_publish_stats()
     plat_lines = "\n".join(
-        f"• <b>{p.capitalize()}:</b> bekleyen {vals['pending']} | bugün {vals['sent_today']} | 24s hata {vals['failed_24h']}"
+        ui_t(
+            lang,
+            f"• <b>{p.capitalize()}:</b> bekleyen {vals['pending']} | bugün {vals['sent_today']} | 24s hata {vals['failed_24h']}",
+            f"• <b>{p.capitalize()}:</b> wartend {vals['pending']} | heute {vals['sent_today']} | 24h Fehler {vals['failed_24h']}",
+        )
         for p, vals in st["by_platform"].items()
     )
     await update.message.reply_text(
-        "📊 <b>Yayın Kuyruğu Özeti</b>\n\n"
-        f"⏳ Bekleyen iş: <b>{st['pending']}</b>\n"
-        f"✅ Bugün gönderilen: <b>{st['sent_today']}</b>\n"
-        f"❌ Son 24s başarısız: <b>{st['failed_last_24h']}</b>\n"
-        f"💬 WhatsApp bugün / kalan kota: <b>{st['whatsapp_today']}</b> / <b>{st['whatsapp_remaining']}</b> (günlük 50)\n\n"
-        f"{plat_lines}",
+        ui_t(
+            lang,
+            "📊 <b>Yayın Kuyruğu Özeti</b>\n\n"
+            f"⏳ Bekleyen iş: <b>{st['pending']}</b>\n"
+            f"✅ Bugün gönderilen: <b>{st['sent_today']}</b>\n"
+            f"❌ Son 24s başarısız: <b>{st['failed_last_24h']}</b>\n"
+            f"💬 WhatsApp bugün / kalan kota: <b>{st['whatsapp_today']}</b> / <b>{st['whatsapp_remaining']}</b> (günlük 50)\n\n"
+            f"{plat_lines}",
+            "📊 <b>Übersicht Publish-Queue</b>\n\n"
+            f"⏳ Wartend: <b>{st['pending']}</b>\n"
+            f"✅ Heute gesendet: <b>{st['sent_today']}</b>\n"
+            f"❌ Fehler (24h): <b>{st['failed_last_24h']}</b>\n"
+            f"💬 WhatsApp heute / Restkontingent: <b>{st['whatsapp_today']}</b> / <b>{st['whatsapp_remaining']}</b> (täglich 50)\n\n"
+            f"{plat_lines}",
+        ),
         parse_mode=ParseMode.HTML,
     )
 
@@ -695,12 +761,14 @@ ASSIGN_REGIONS_TEXT = 99
 
 async def cancel_conv(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     uid = update.effective_user.id if update.effective_user else 0
+    lang = _lang_for(uid)
     kb = _main_menu_keyboard(uid) if _is_authorized(uid) else None
+    done_txt = ui_t(lang, "İşlem iptal edildi.", "Vorgang abgebrochen.")
     if update.callback_query:
-        await update.callback_query.answer("İptal edildi.")
-        await update.callback_query.edit_message_text("İşlem iptal edildi.", reply_markup=kb)
+        await update.callback_query.answer(ui_t(lang, "İptal edildi.", "Abgebrochen."))
+        await update.callback_query.edit_message_text(done_txt, reply_markup=kb)
     elif update.message:
-        await update.message.reply_text("İşlem iptal edildi.", reply_markup=kb)
+        await update.message.reply_text(done_txt, reply_markup=kb)
     return ConversationHandler.END
 
 

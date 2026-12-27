@@ -30,6 +30,7 @@ from services.archive import (
 from services.content_generator import generate_social_pack
 from services.formatting import format_price, format_property_card, listing_label, parse_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, reminder_iso_from_days
+from services.i18n import localize_kb, ui_t
 from services.ingest_server import (
     _get_item_photo_urls,
     build_review_channel_caption,
@@ -59,12 +60,63 @@ from services.telegram_media import cleanup_paths, download_media_to_temp, has_m
 
 logger = logging.getLogger(__name__)
 from office.ui import (
+    _bottom_reply_kb,
+    _kb_for,
+    _lang_for,
     _main_menu_keyboard,
     _property_actions_keyboard,
     _safe_edit_or_send,
 )
 
+
+def _render_agent_detail(target_id: int, admin_uid: int) -> tuple[str, InlineKeyboardMarkup] | None:
+    ag = db.get_agent(target_id)
+    if not ag and target_id in settings.admin_ids:
+        ag = {"telegram_user_id": target_id, "full_name": f"Yönetici {target_id}", "phone": "", "role": "admin", "status": "approved", "lang": db.get_agent_lang(target_id)}
+    if not ag:
+        return None
+    admin_lang = _lang_for(admin_uid)
+    cur_lang = db.get_agent_lang(target_id)
+    regs = db.get_agent_regions(target_id)
+    reg_text = ", ".join(regs) if regs else ui_t(
+        admin_lang,
+        "<i>Atanmamış (Boştaki tüm bölgeleri görür)</i>",
+        "<i>Nicht zugewiesen (sieht alle freien Gebiete)</i>",
+    )
+    lang_badge = "🇩🇪 Deutsch" if cur_lang == "de" else "🇹🇷 Türkçe"
+    rows: List[List[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(f"{'✅ ' if cur_lang == 'tr' else ''}🇹🇷 Türkçe", callback_data=f"adm:lang:{target_id}:tr"),
+            InlineKeyboardButton(f"{'✅ ' if cur_lang == 'de' else ''}🇩🇪 Deutsch", callback_data=f"adm:lang:{target_id}:de"),
+        ],
+        [InlineKeyboardButton("📍 Bölge Ata / Düzenle (Liste)", callback_data=f"adm:regions:{target_id}:0")],
+        [InlineKeyboardButton("✍️ Bölge Adını Elle Yaz", callback_data=f"adm:regions_txt:{target_id}")],
+        [InlineKeyboardButton("🧹 Atanan Bölgeleri Temizle", callback_data=f"adm:regions_clear:{target_id}")],
+    ]
+    if ag.get("role") != "admin" and target_id != admin_uid:
+        rows.append([InlineKeyboardButton("🚫 Danışman Yetkisini Kapat", callback_data=f"adm:revoke:{target_id}")])
+    rows.append([InlineKeyboardButton("⬅️ Danışman Listesi", callback_data="menu:agents")])
+    kb = _kb_for(admin_uid, InlineKeyboardMarkup(rows))
+    text = ui_t(
+        admin_lang,
+        f"👤 <b>{ag['full_name']}</b>\n"
+        f"📞 {ag.get('phone') or '-'} | ID: <code>{target_id}</code>\n"
+        f"🌐 <b>Arayüz Dili:</b> {lang_badge}\n"
+        f"📍 <b>Atanan Bölgeler:</b> {reg_text}\n\n"
+        "<i>• Bölge atadığınızda o bölgedeki FSBO kayıtları diğer danışmanlara gizlenir.\n"
+        "• Dil seçimi yalnızca uygulama buton ve açıklamalarını kapsar; portföy/ilan metinleri çevrilmez.</i>",
+        f"👤 <b>{ag['full_name']}</b>\n"
+        f"📞 {ag.get('phone') or '-'} | ID: <code>{target_id}</code>\n"
+        f"🌐 <b>App-Sprache:</b> {lang_badge}\n"
+        f"📍 <b>Zugewiesene Gebiete:</b> {reg_text}\n\n"
+        "<i>• Bei Gebietszuweisung bleiben dortige FSBO-Einträge für andere verborgen.\n"
+        "• Die Sprache betrifft nur UI-Buttons & Hinweise; Objekttexte bleiben unverändert.</i>",
+    )
+    return text, kb
+
+
 async def handle_admin_callbacks(query, data: str, update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    admin_lang = _lang_for(query.from_user.id)
     if data == "menu:agents":
         if not db.is_admin(query.from_user.id):
             return True
@@ -74,17 +126,22 @@ async def handle_admin_callbacks(query, data: str, update: Update, context: Cont
             icon = "👑" if a["role"] == "admin" else ("🟢" if a["status"] == "approved" else ("🟡" if a["status"] == "pending" else "🔴"))
             regs = (a.get("assigned_regions") or "").strip()
             reg_tag = f" 📍{regs[:18]}" if regs else ""
-            label = f"{icon} {a['full_name']}{reg_tag}"
+            l_tag = " 🇩🇪" if (a.get("lang") or "tr") == "de" else ""
+            label = f"{icon} {a['full_name']}{reg_tag}{l_tag}"
             if a["role"] == "admin":
-                rows.append([InlineKeyboardButton(f"{label} (Yönetici)", callback_data="noop")])
+                rows.append([InlineKeyboardButton(f"{label} (Yönetici)", callback_data=f"adm:agent:{a['telegram_user_id']}")])
             elif a["status"] == "approved":
                 rows.append([InlineKeyboardButton(label, callback_data=f"adm:agent:{a['telegram_user_id']}")])
             else:
                 rows.append([InlineKeyboardButton(f"{label} — ✅ Onayla", callback_data=f"adm:approve:{a['telegram_user_id']}")])
         rows.append([InlineKeyboardButton("⬅️ Ana Menü", callback_data="menu:home")])
         await query.edit_message_text(
-            "👥 <b>Danışman & Bölge Yönetimi</b>\nOnaylamak veya bölge atamak için danışmana tıklayın:",
-            reply_markup=InlineKeyboardMarkup(rows),
+            ui_t(
+                admin_lang,
+                "👥 <b>Danışman & Bölge Yönetimi</b>\nOnaylamak, bölge atamak veya dil seçmek için kişiye tıklayın:",
+                "👥 <b>Berater- & Gebietsverwaltung</b>\nTippen Sie auf einen Berater für Freigabe, Gebiete oder Sprache:",
+            ),
+            reply_markup=_kb_for(query.from_user.id, InlineKeyboardMarkup(rows)),
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -93,30 +150,38 @@ async def handle_admin_callbacks(query, data: str, update: Update, context: Cont
         if not db.is_admin(query.from_user.id):
             return True
         target_id = int(data.split(":")[2])
-        ag = db.get_agent(target_id)
-        if not ag:
+        detail = _render_agent_detail(target_id, query.from_user.id)
+        if not detail:
             return True
-        regs = db.get_agent_regions(target_id)
-        reg_text = ", ".join(regs) if regs else "<i>Atanmamış (Boştaki tüm bölgeleri görür)</i>"
-        kb = InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton("📍 Bölge Ata / Düzenle (Liste)", callback_data=f"adm:regions:{target_id}:0")],
-                [InlineKeyboardButton("✍️ Bölge Adını Elle Yaz", callback_data=f"adm:regions_txt:{target_id}")],
-                [InlineKeyboardButton("🧹 Atanan Bölgeleri Temizle", callback_data=f"adm:regions_clear:{target_id}")],
-                [InlineKeyboardButton("🚫 Danışman Yetkisini Kapat", callback_data=f"adm:revoke:{target_id}")],
-                [InlineKeyboardButton("⬅️ Danışman Listesi", callback_data="menu:agents")],
-            ]
-        )
-        await query.edit_message_text(
-            f"👤 <b>{ag['full_name']}</b>\n"
-            f"📞 {ag.get('phone') or '-'} | ID: <code>{target_id}</code>\n"
-            f"📍 <b>Atanan Bölgeler:</b> {reg_text}\n\n"
-            "<i>Bir danışmana bölge atadığınızda:\n"
-            "• O bölgedeki FSBO ve inceleme ilanları diğer danışmanlara gizlenir.\n"
-            "• Kendi bölgesindeki açık kayıtları bitirmeden diğer bölgeleri göremez.</i>",
-            reply_markup=kb,
-            parse_mode=ParseMode.HTML,
-        )
+        text, kb = detail
+        await query.edit_message_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return True
+
+    if data.startswith("adm:lang:"):
+        if not db.is_admin(query.from_user.id):
+            return True
+        _, _, target_s, new_lang = data.split(":")
+        target_id = int(target_s)
+        norm = db.set_agent_lang(target_id, new_lang)
+        try:
+            notify_txt = (
+                "🌐 Ihre App-Sprache wurde auf <b>Deutsch</b> umgestellt (Buttons, Menüs & Hinweise).\n"
+                "<i>Hinweis: Exposé-Titel, Beschreibungen und Kundennotizen bleiben unverändert.</i>"
+                if norm == "de"
+                else "🌐 Arayüz diliniz <b>Türkçe</b> olarak güncellendi."
+            )
+            await context.bot.send_message(
+                chat_id=target_id,
+                text=notify_txt,
+                reply_markup=_bottom_reply_kb(target_id),
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            pass
+        detail = _render_agent_detail(target_id, query.from_user.id)
+        if detail:
+            text, kb = detail
+            await query.edit_message_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
         return True
 
     if data.startswith("adm:regions:") or data.startswith("adm:reg_tog:"):
@@ -173,9 +238,14 @@ async def handle_admin_callbacks(query, data: str, update: Update, context: Cont
         rows.append([InlineKeyboardButton("✅ Kaydet / Danışmana Dön", callback_data=f"adm:agent:{target_id}")])
         ag = db.get_agent(target_id)
         await query.edit_message_text(
-            f"📍 <b>{ag['full_name'] if ag else target_id} — Bölge Seçimi</b>\n"
-            "<i>✅ Seçili | 🔒 Başka danışmanda | ⬜ Boşta</i>",
-            reply_markup=InlineKeyboardMarkup(rows),
+            ui_t(
+                admin_lang,
+                f"📍 <b>{ag['full_name'] if ag else target_id} — Bölge Seçimi</b>\n"
+                "<i>✅ Seçili | 🔒 Başka danışmanda | ⬜ Boşta</i>",
+                f"📍 <b>{ag['full_name'] if ag else target_id} — Gebietsauswahl</b>\n"
+                "<i>✅ Gewählt | 🔒 Bei anderem Berater | ⬜ Frei</i>",
+            ),
+            reply_markup=_kb_for(query.from_user.id, InlineKeyboardMarkup(rows)),
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -186,8 +256,15 @@ async def handle_admin_callbacks(query, data: str, update: Update, context: Cont
         target_id = int(data.split(":")[2])
         db.set_agent_regions(target_id, [])
         await query.edit_message_text(
-            "🧹 Danışmanın atanmış bölgeleri temizlendi.",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Danışmana Dön", callback_data=f"adm:agent:{target_id}")]]),
+            ui_t(
+                admin_lang,
+                "🧹 Danışmanın atanmış bölgeleri temizlendi.",
+                "🧹 Zugewiesene Gebiete des Beraters wurden entfernt.",
+            ),
+            reply_markup=_kb_for(
+                query.from_user.id,
+                InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Danışmana Dön", callback_data=f"adm:agent:{target_id}")]]),
+            ),
         )
         return True
 
@@ -240,8 +317,15 @@ async def handle_admin_callbacks(query, data: str, update: Update, context: Cont
         except Exception:
             pass
         await query.edit_message_text(
-            f"✅ Kullanıcı (<code>{target_id}</code>) durumu: <b>{'Onaylandı' if new_status == 'approved' else 'Yetki Kapatıldı'}</b>",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Danışman Yönetimi", callback_data="menu:agents")]]),
+            ui_t(
+                admin_lang,
+                f"✅ Kullanıcı (<code>{target_id}</code>) durumu: <b>{'Onaylandı' if new_status == 'approved' else 'Yetki Kapatıldı'}</b>",
+                f"✅ Benutzerstatus (<code>{target_id}</code>): <b>{'Freigegeben' if new_status == 'approved' else 'Gesperrt'}</b>",
+            ),
+            reply_markup=_kb_for(
+                query.from_user.id,
+                InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Danışman Yönetimi", callback_data="menu:agents")]]),
+            ),
             parse_mode=ParseMode.HTML,
         )
         return True
@@ -275,21 +359,40 @@ async def handle_admin_callbacks(query, data: str, update: Update, context: Cont
 
     if data == "menu:stats":
         st = db.get_stats()
-        raw_ch = f"✅ Bağlı (<code>{settings.raw_archive_channel_id}</code>)" if settings.raw_archive_channel_id else "⚪ Bağlı değil (kanalda <code>/ham_arsiv</code> yazın)"
-        proc_ch = f"✅ Bağlı (<code>{settings.processed_archive_channel_id}</code>)" if settings.processed_archive_channel_id else "⚪ Bağlı değil (kanalda <code>/islenmis_arsiv</code> yazın)"
+        raw_ch = (
+            ui_t(admin_lang, f"✅ Bağlı (<code>{settings.raw_archive_channel_id}</code>)", f"✅ Verbunden (<code>{settings.raw_archive_channel_id}</code>)")
+            if settings.raw_archive_channel_id
+            else ui_t(admin_lang, "⚪ Bağlı değil (kanalda <code>/ham_arsiv</code> yazın)", "⚪ Nicht verbunden (<code>/ham_arsiv</code> im Kanal senden)")
+        )
+        proc_ch = (
+            ui_t(admin_lang, f"✅ Bağlı (<code>{settings.processed_archive_channel_id}</code>)", f"✅ Verbunden (<code>{settings.processed_archive_channel_id}</code>)")
+            if settings.processed_archive_channel_id
+            else ui_t(admin_lang, "⚪ Bağlı değil (kanalda <code>/islenmis_arsiv</code> yazın)", "⚪ Nicht verbunden (<code>/islenmis_arsiv</code> im Kanal senden)")
+        )
         pending_dels = db.list_pending_delete_requests() if db.is_admin(query.from_user.id) else []
-        text = (
+        text = ui_t(
+            admin_lang,
             f"📊 <b>{settings.office_name} — Özet</b>\n\n"
             f"🟢 Aktif Portföy: <b>{st['active_properties']}</b> (Toplam: {st['total_properties']})\n"
             f"🎯 Açık Müşteri Talebi: <b>{st['active_requests']}</b>\n"
             f"🤝 Açık Satıcı / Kiralayan Başvurusu: <b>{st['seller_leads']}</b>\n"
-            f"📞 Açık FSBO / Takip Kaydı: <b>{st['fsbo_open']}</b>\n"
+            f"📞 Açık FSBO / Takip Kaydı: <b>{st['fsbo_open']}</b>\n",
+            f"📊 <b>{settings.office_name} — Übersicht</b>\n\n"
+            f"🟢 Aktive Objekte: <b>{st['active_properties']}</b> (Gesamt: {st['total_properties']})\n"
+            f"🎯 Offene Gesuche: <b>{st['active_requests']}</b>\n"
+            f"🤝 Offene Eigentümer-Anfragen: <b>{st['seller_leads']}</b>\n"
+            f"📞 Offene FSBO / Wiedervorlagen: <b>{st['fsbo_open']}</b>\n",
         )
         if db.is_admin(query.from_user.id):
-            text += f"🗑 Bekleyen Silme Talebi: <b>{len(pending_dels)}</b>\n"
-        text += (
-            f"\n📥 Ham Medya Arşivi: {raw_ch}\n"
-            f"✨ İşlenmiş İçerik Arşivi: {proc_ch}"
+            text += ui_t(
+                admin_lang,
+                f"🗑 Bekleyen Silme Talebi: <b>{len(pending_dels)}</b>\n",
+                f"🗑 Offene Löschanträge: <b>{len(pending_dels)}</b>\n",
+            )
+        text += ui_t(
+            admin_lang,
+            f"\n📥 Ham Medya Arşivi: {raw_ch}\n✨ İşlenmiş İçerik Arşivi: {proc_ch}",
+            f"\n📥 Roh-Medien-Archiv: {raw_ch}\n✨ Fertiges Content-Archiv: {proc_ch}",
         )
         kb_rows = [
             [InlineKeyboardButton("🤝 Satıcı Başvurularını Gör", callback_data="menu:seller_leads")],
