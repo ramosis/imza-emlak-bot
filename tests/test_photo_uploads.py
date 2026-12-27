@@ -723,7 +723,10 @@ class PhotoUploadFlowsTests(unittest.TestCase):
         )
         self.assertEqual(idx_30["summary"]["total_samples"], 3)
         self.assertEqual(idx_all["summary"]["total_samples"], 4)
-        self.assertEqual(idx_30["summary"]["source_counts"], {"fsbo": 1, "agency": 1, "portfolio": 1})
+        self.assertEqual(
+            idx_30["summary"]["source_counts"],
+            {"fsbo": 1, "agency": 1, "builder": 0, "bank": 0, "portfolio": 1},
+        )
         self.assertEqual(idx_ag["summary"]["total_samples"], 1)
         self.assertEqual(idx_ag["summary"]["median_m2"], 50000)
 

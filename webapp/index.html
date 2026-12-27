@@ -391,6 +391,8 @@
       <option value="all" data-i18n="src_all">Kaynak: Tümü</option>
       <option value="fsbo" data-i18n="src_fsbo">👤 Sahibinden</option>
       <option value="agency" data-i18n="src_agency">🏢 Emlak Ofisi</option>
+      <option value="builder" data-i18n="src_builder">🏗 Müteahhit / İnşaat</option>
+      <option value="bank" data-i18n="src_bank">🏦 Bankadan</option>
       <option value="portfolio" data-i18n="src_portfolio">🏠 Portföyümüz</option>
     </select>
   </div>
@@ -479,6 +481,8 @@
         src_all: "Kaynak: Tümü",
         src_fsbo: "👤 Sahibinden",
         src_agency: "🏢 Emlak Ofisi",
+        src_builder: "🏗 Müteahhit / İnşaat",
+        src_bank: "🏦 Bankadan",
         src_portfolio: "🏠 Portföyümüz",
         price_date_lbl: "Fiyat Tarihi",
         price_drop_lbl: "📉 Fiyat Düştü",
@@ -719,6 +723,8 @@
         src_all: "Quelle: Alle",
         src_fsbo: "👤 Privat (FSBO)",
         src_agency: "🏢 Maklerbüros",
+        src_builder: "🏗 Bauträger",
+        src_bank: "🏦 Bank",
         src_portfolio: "🏠 Unser Portfolio",
         price_date_lbl: "Preisdatum",
         price_drop_lbl: "📉 Preis gesenkt",
@@ -2528,7 +2534,13 @@
         ? `${s.site_premium_pct >= 0 ? "+" : ""}${s.site_premium_pct}%`
         : "—";
       const sc = s.source_counts || {};
-      const srcSub = `👤${sc.fsbo || 0} • 🏢${sc.agency || 0} • 🏠${sc.portfolio || 0}`;
+      const srcSub = [
+        `👤${sc.fsbo || 0}`,
+        `🏢${sc.agency || 0}`,
+        sc.builder ? `🏗${sc.builder}` : "",
+        sc.bank ? `🏦${sc.bank}` : "",
+        `🏠${sc.portfolio || 0}`,
+      ].filter(Boolean).join(" • ");
 
       st.innerHTML = `<div class="list-scroll">
         <div class="kpi-grid">

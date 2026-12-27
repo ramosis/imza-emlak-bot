@@ -111,6 +111,8 @@
     .src-tag { font-size: 10px; padding: 1px 6px; border-radius: 4px; font-weight: 700; }
     .src-fsbo { background: rgba(59,130,246,0.2); color: #93c5fd; }
     .src-agency { background: rgba(168,85,247,0.2); color: #d8b4fe; }
+    .src-builder { background: rgba(249,115,22,0.22); color: #fdba74; }
+    .src-bank { background: rgba(20,184,166,0.22); color: #5eead4; }
     .src-portfolio { background: rgba(201,164,92,0.24); color: #e5c67e; }
 
     .auth-overlay {
@@ -248,9 +250,11 @@
             </label>
             <label class="fld" id="src-wrap">Veri Kaynağı
               <select id="f-source">
-                <option value="all" selected>Tümü (FSBO+Ofis+Portföy)</option>
+                <option value="all" selected>Tümü (Hepsi)</option>
                 <option value="fsbo">👤 Sadece Sahibinden</option>
                 <option value="agency">🏢 Sadece Emlak Ofisi</option>
+                <option value="builder">🏗 Sadece Müteahhit / İnşaat</option>
+                <option value="bank">🏦 Sadece Bankadan</option>
                 <option value="portfolio">🏠 Sadece Portföyümüz</option>
               </select>
             </label>
@@ -389,7 +393,7 @@
             fillOpacity: pt.in_scope ? 0.95 : 0.6,
           }).addTo(pinsLayer);
           const sign = pt.delta_pct > 0 ? `+${pt.delta_pct}%` : `${pt.delta_pct}%`;
-          const srcName = pt.source === "portfolio" ? "İmza Portföy" : (pt.source === "agency" ? "Emlak Ofisi" : "Sahibinden");
+          const srcName = pt.source === "portfolio" ? "İmza Portföy" : (pt.source === "bank" ? "Bankadan" : (pt.source === "builder" ? "İnşaat Firması" : (pt.source === "agency" ? "Emlak Ofisi" : "Sahibinden")));
           const linkHtml = (!presentMode && pt.url)
             ? `<br/><a href="${esc(pt.url)}" target="_blank" rel="noopener" style="color:#2563eb;font-weight:700;">🔗 İlanı Aç</a>`
             : "";
@@ -461,9 +465,14 @@
       const dropSummaryHtml = est.price_drop_count > 0
         ? `<div class="pill-row"><span class="pill high">📉 Bölgede fiyatı düşen ${est.price_drop_count} emsal • ort. ${est.avg_drop_pct}%</span></div>`
         : "";
-      const srcPill = presentMode
-        ? ""
-        : `<span class="pill">👤${sc.fsbo || 0} • 🏢${sc.agency || 0} • 🏠${sc.portfolio || 0}</span>`;
+      const srcBits = [
+        `👤${sc.fsbo || 0}`,
+        `🏢${sc.agency || 0}`,
+        sc.builder ? `🏗${sc.builder}` : "",
+        sc.bank ? `🏦${sc.bank}` : "",
+        `🏠${sc.portfolio || 0}`,
+      ].filter(Boolean).join(" • ");
+      const srcPill = presentMode ? "" : `<span class="pill">${srcBits}</span>`;
 
       box.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -502,8 +511,8 @@
       document.getElementById("comp-sub").textContent = data.inferred_neighborhood ? `Bölge: ${data.inferred_neighborhood}` : "";
       const listEl = document.getElementById("comps-list");
       listEl.innerHTML = comps.map((c) => {
-        const srcCls = c.source === "portfolio" ? "src-portfolio" : (c.source === "agency" ? "src-agency" : "src-fsbo");
-        const srcLbl = c.source === "portfolio" ? "Portföy" : (c.source === "agency" ? "Ofis" : "FSBO");
+        const srcCls = c.source === "portfolio" ? "src-portfolio" : (c.source === "bank" ? "src-bank" : (c.source === "builder" ? "src-builder" : (c.source === "agency" ? "src-agency" : "src-fsbo")));
+        const srcLbl = c.source === "portfolio" ? "Portföy" : (c.source === "bank" ? "Bankadan" : (c.source === "builder" ? "İnşaat" : (c.source === "agency" ? "Ofis" : "FSBO")));
         const distTxt = c.distance_m != null ? `📏 ${c.distance_m} m` : "";
         const ageTxt = c.age_bucket ? `🏗 ${c.age_bucket} yaş` : "";
         const siteTxt = c.in_site ? "🏢 Site" : "";

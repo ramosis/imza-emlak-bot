@@ -36,8 +36,11 @@ class ReviewIngestMixin:
         st = (item.get("status") or "").lower()
         if st == "emlak_ofisi":
             return True
-        stype = (item.get("seller_type") or "").lower()
-        return any(k in stype for k in ("emlak", "ofis", "firma", "mağaza", "magaza"))
+        stype = tr_norm(item.get("seller_type") or "")
+        return any(
+            k in stype
+            for k in ("emlak", "ofis", "firma", "magaza", "banka", "insaat", "muteahhit", "turizm")
+        )
 
     @staticmethod
     def get_agency_missing_bits(item: Dict[str, Any]) -> List[str]:

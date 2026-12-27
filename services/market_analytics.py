@@ -150,12 +150,18 @@ def _valid_pps(pps: float, lt: str) -> bool:
     return 4_000.0 <= pps <= 300_000.0
 
 
-def _is_agency_row(row: Dict[str, Any]) -> bool:
+def _classify_fsbo_source(row: Dict[str, Any]) -> str:
+    """fsbo_leads kaydını 4 kaynağa ayırır: 'bank' | 'builder' | 'agency' | 'fsbo'."""
+    stype = tr_norm(str(row.get("seller_type") or ""))
+    title_n = tr_norm(str(row.get("title") or ""))
+    if "banka" in stype or "bankasindan" in title_n or "bankasi'ndan" in title_n or "bankadan" in title_n:
+        return "bank"
+    if any(k in stype for k in ("insaat", "muteahhit")):
+        return "builder"
     st = str(row.get("status") or "").lower()
-    if st == "emlak_ofisi":
-        return True
-    stype = str(row.get("seller_type") or "").lower()
-    return any(k in stype for k in ("emlak", "ofis", "firma", "mağaza", "magaza"))
+    if st == "emlak_ofisi" or any(k in stype for k in ("emlak", "ofis", "firma", "magaza", "turizm")):
+        return "agency"
+    return "fsbo"
 
 
 def _collect_market_rows(
@@ -222,7 +228,7 @@ def _collect_market_rows(
 
     for r in fsbo_rows:
         d = dict(r)
-        row_src = "agency" if _is_agency_row(d) else "fsbo"
+        row_src = _classify_fsbo_source(d)
         if src_f not in ("", "all", row_src):
             continue
         price_ts = str(d.get("price_updated_at") or d.get("created_at") or "").strip()
@@ -525,6 +531,8 @@ def compute_market_index(
     src_counts = {
         "fsbo": sum(1 for r in filtered if r["source"] == "fsbo"),
         "agency": sum(1 for r in filtered if r["source"] == "agency"),
+        "builder": sum(1 for r in filtered if r["source"] == "builder"),
+        "bank": sum(1 for r in filtered if r["source"] == "bank"),
         "portfolio": sum(1 for r in filtered if r["source"] == "portfolio"),
     }
 
@@ -808,9 +816,9 @@ def valuate_property(
     )
     selected_ids = {(x["source"], x["id"]) for x in selected}
 
-    # Fiyat geçmişi değişimlerini toplu çek (FSBO + Ofis -> 'fsbo', Portföy -> 'property')
+    # Fiyat geçmişi değişimlerini toplu çek (FSBO + Ofis + İnşaat + Banka -> 'fsbo', Portföy -> 'property')
     fsbo_pc = db_obj.get_price_change_map(
-        "fsbo", [x["id"] for x in pool if x["source"] in ("fsbo", "agency")]
+        "fsbo", [x["id"] for x in pool if x["source"] != "portfolio"]
     )
     prop_pc = db_obj.get_price_change_map(
         "property", [x["id"] for x in pool if x["source"] == "portfolio"]
@@ -900,6 +908,8 @@ def valuate_property(
         "source_counts": {
             "fsbo": sum(1 for x in selected if x["source"] == "fsbo"),
             "agency": sum(1 for x in selected if x["source"] == "agency"),
+            "builder": sum(1 for x in selected if x["source"] == "builder"),
+            "bank": sum(1 for x in selected if x["source"] == "bank"),
             "portfolio": sum(1 for x in selected if x["source"] == "portfolio"),
         },
         "confidence": confidence,

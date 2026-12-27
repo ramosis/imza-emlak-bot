@@ -51,8 +51,15 @@ function parseTrDate(text) {
 }
 
 function isAgencyItem(it) {
+  const st = (it.seller_type || "").toLowerCase();
   return (
-    (it.seller_type || "").toLowerCase().includes("emlak") ||
+    st.includes("emlak") ||
+    st.includes("ofis") ||
+    st.includes("firma") ||
+    st.includes("inşaat") ||
+    st.includes("insaat") ||
+    st.includes("müteahhit") ||
+    st.includes("banka") ||
     it.archiveState === "agency" ||
     it.archiveState === "agency_needs_detail"
   );
