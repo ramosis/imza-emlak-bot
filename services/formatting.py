@@ -7,6 +7,7 @@ LISTING_LABELS = {
     "tr": {
         "satilik": "SATILIK",
         "kiralik": "KİRALIK",
+        "gunluk_kiralik": "GÜNLÜK KİRALIK",
         "devren_satilik": "DEVREN SATILIK",
         "devren_kiralik": "DEVREN KİRALIK",
         "kat_karsiligi": "KAT KARŞILIĞI",
@@ -14,6 +15,7 @@ LISTING_LABELS = {
     "en": {
         "satilik": "FOR SALE",
         "kiralik": "FOR RENT",
+        "gunluk_kiralik": "DAILY RENTAL",
         "devren_satilik": "TRANSFER SALE",
         "devren_kiralik": "TRANSFER RENT",
         "kat_karsiligi": "FLAT FOR LAND",
@@ -21,6 +23,7 @@ LISTING_LABELS = {
     "de": {
         "satilik": "ZU VERKAUFEN",
         "kiralik": "ZU VERMIETEN",
+        "gunluk_kiralik": "TAGESMIETE",
         "devren_satilik": "ABLÖSE KAUF",
         "devren_kiralik": "ABLÖSE MIETE",
         "kat_karsiligi": "GEGEN WOHNUNG",

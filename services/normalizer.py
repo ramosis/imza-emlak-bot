@@ -82,22 +82,27 @@ NEIGHBORHOOD_ALIASES = {
 }
 
 _PROPERTY_TYPE_RULES = [
-    ("Çiftlik Evi", ("ciftlik evi", "ciftlik-evi", "ciftlik")),
-    ("Köşk & Konak", ("kosk", "konak")),
-    ("Yalı", ("yali dairesi", "yali")),
+    ("Çiftlik Evi", ("ciftlik evi", "ciftlik-evi")),
+    ("Köşk & Konak", ("kosk", "kosk & konak", "kosk-konak")),
+    ("Yalı", ("yali dairesi", "yali-dairesi", "yali")),
     ("Prefabrik Ev", ("prefabrik",)),
     ("Villa", ("villa",)),
     ("Yazlık", ("yazlik",)),
     ("Müstakil Ev", ("mustakil ev", "mustakil-ev", "mustakil", "koy evi")),
     ("Rezidans", ("rezidans", "residence")),
-    ("Devre Mülk", ("devre mulk", "devremulk")),
+    ("Bungalov", ("bungalov", "bungalow", "tiny house")),
+    ("Kooperatif", ("kooperatif",)),
+    ("Devre Mülk", ("devre mulk", "devre-mulk", "devremulk")),
+    ("Turistik Tesis", ("turistik tesis", "turistik-tesis", "butik otel", "apart otel", "tatil koyu", "pansiyon", "otel")),
+    ("Bina", ("komple bina", "komple-bina", "satilik bina", "kiralik bina", "emlak-bina")),
+    ("Fabrika & Atölye", ("fabrika", "imalathane", "atolye", "uretim tesisi")),
     ("Zeytinlik", ("zeytinlik",)),
-    ("Bağ & Bahçe", ("bag & bahce", "bag bahce", "bahce")),
+    ("Bağ & Bahçe", ("bag & bahce", "bag bahce", "hobi bahcesi", "bag-bahce")),
     ("Tarla", ("tarla",)),
-    ("Arsa", ("arsa", "imarli arsa")),
-    ("Dükkan & Mağaza", ("dukkan", "magaza")),
-    ("Depo", ("depo", "antrepo")),
-    ("İş Yeri", ("is yeri", "is-yeri", "isyeri", "ofis", "buro", "bina")),
+    ("Arsa", ("arsa", "imarli arsa", "arazi")),
+    ("Dükkan & Mağaza", ("dukkan", "magaza", "bufe", "kafe", "restoran", "lokanta")),
+    ("Depo", ("depo", "antrepo", "soguk hava")),
+    ("İş Yeri", ("is yeri", "is-yeri", "isyeri", "ofis", "buro", "plaza", "is hani")),
     ("Daire", ("daire", "konut")),
 ]
 
@@ -172,7 +177,9 @@ def normalize_listing_type(raw_or_blob: str, price: int = 0) -> str:
         return "devren_satilik"
     if "kat karsiligi" in norm:
         return "kat_karsiligi"
-    if "kiralik" in norm or "gunluk" in norm or "sezonluk" in norm:
+    if "gunluk kiralik" in norm or "turistik gunluk" in norm or "sezonluk kiralik" in norm:
+        return "gunluk_kiralik"
+    if "kiralik" in norm:
         return "kiralik"
     if "satilik" in norm:
         return "satilik"
@@ -185,12 +192,58 @@ def normalize_property_type(raw_or_blob: str, default: str = "Daire") -> str:
     norm = tr_norm(raw_or_blob)
     if not norm:
         return default
-    # Emlak ofisinden / bina yaşı gibi ifadelerin yanlışlıkla "İş Yeri" tetiklemesini önle
+    # 1. URL kategori önceliği: Sahibinden ana kategori yolundan kesin tip ayrımı
+    if "/ilan/emlak-turistik-tesis-" in norm or "/emlak-turistik-tesis" in norm:
+        return "Turistik Tesis"
+    if "/ilan/emlak-bina-" in norm or "/satilik-bina" in norm or "/kiralik-bina" in norm:
+        return "Bina"
+    if "/ilan/emlak-devre-mulk-" in norm or "/devre-mulk" in norm:
+        return "Devre Mülk"
+    if "/ilan/emlak-arsa-" in norm or "/satilik-arsa" in norm or "/kiralik-arsa" in norm or "/kat-karsiligi-satilik-arsa" in norm:
+        if "zeytinlik" in norm:
+            return "Zeytinlik"
+        if any(k in norm for k in ("bag & bahce", "bag bahce", "hobi bahce", "bag-bahce")):
+            return "Bağ & Bahçe"
+        if "tarla" in norm:
+            return "Tarla"
+        return "Arsa"
+    if "/ilan/emlak-is-yeri-" in norm or "-is-yeri-" in norm:
+        if any(k in norm for k in ("fabrika", "imalathane", "atolye", "uretim-tesisi")):
+            return "Fabrika & Atölye"
+        if any(k in norm for k in ("komple-bina", "komple bina")):
+            return "Bina"
+        if any(k in norm for k in ("depo", "antrepo", "soguk-hava")):
+            return "Depo"
+        if any(k in norm for k in ("dukkan", "magaza", "bufe", "kafe", "restoran", "lokanta")):
+            return "Dükkan & Mağaza"
+        return "İş Yeri"
+
+    # 2. Serbest metin / Konut: yanıltıcı kelimeleri temizle (emlak ofisi, bina yaşı, bahçe katı, bahçelievler, konakları)
     cleaned = re.sub(
-        r"\b(?:emlak|gayrimenkul|yatirim)\s+ofis\w*|\bbina\s+yas\w*",
+        r"\b(?:emlak|gayrimenkul|yatirim)\s+ofis\w*|\bbina\s+yas\w*|\bbahcelievler\w*|\bbahce\s+kat\w*|\b\w*konaklar\w*|\b\w*binada\b",
         " ",
         norm,
     )
+    if "/ilan/emlak-konut-" in norm:
+        # Konut URL'sinde ticari/arsa kuralları tetiklenmesin
+        for canonical, keywords in _PROPERTY_TYPE_RULES:
+            if canonical in (
+                "Çiftlik Evi",
+                "Köşk & Konak",
+                "Yalı",
+                "Prefabrik Ev",
+                "Villa",
+                "Yazlık",
+                "Müstakil Ev",
+                "Rezidans",
+                "Bungalov",
+                "Kooperatif",
+                "Devre Mülk",
+            ):
+                if any(kw in cleaned for kw in keywords):
+                    return canonical
+        return "Daire"
+
     for canonical, keywords in _PROPERTY_TYPE_RULES:
         if any(kw in cleaned for kw in keywords):
             return canonical

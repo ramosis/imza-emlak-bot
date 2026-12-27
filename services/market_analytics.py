@@ -143,6 +143,8 @@ def _extract_age_from_row(row: Dict[str, Any]) -> str:
 
 
 def _valid_pps(pps: float, lt: str) -> bool:
+    if lt == "gunluk_kiralik":
+        return 10.0 <= pps <= 2_500.0
     if lt == "kiralik":
         return 25.0 <= pps <= 3_500.0
     if lt in ("devren_kiralik", "devren_satilik", "kat_karsiligi"):
