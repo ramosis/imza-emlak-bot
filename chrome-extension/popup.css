@@ -40,6 +40,43 @@ input[type="text"], input[type="password"], select.batch-sel {
   flex: 1;
   min-height: 0;
 }
+.mode-tabs {
+  display: flex;
+  gap: 5px;
+  padding: 8px 12px 4px;
+  background: #121721;
+  border-bottom: 1px solid #1e2634;
+  flex-shrink: 0;
+}
+.mode-tab {
+  flex: 1;
+  background: #181f2b;
+  color: #a7b0be;
+  border: 1px solid #2a3447;
+  border-radius: 7px;
+  padding: 6px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mode-tab.active {
+  background: rgba(229, 198, 126, 0.18);
+  color: #e5c67e;
+  border-color: #e5c67e;
+}
+.tools-fold {
+  padding: 2px 12px 2px;
+}
+.tools-fold > summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: #9ea7b5;
+  padding: 4px 0;
+  user-select: none;
+}
+.tools-fold .actions-sub { padding: 4px 0; }
+.tools-fold .opts-box { padding: 4px 0; }
 .filters {
   display: flex; align-items: center; gap: 5px; padding: 8px 12px 5px; flex-wrap: wrap; flex-shrink: 0;
 }

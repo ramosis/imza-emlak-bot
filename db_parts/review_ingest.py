@@ -202,8 +202,10 @@ class ReviewIngestMixin:
                     ("district", loc_in),
                 ):
                     if val and val != str(ex.get(field) or "").strip():
-                        # Arama listesindeki kısa özellik yerine detay özelliklerini tercih et
+                        # Arama listesindeki kısa özellik/konum yerine detay sayfasındaki tam veriyi koru
                         if field == "specs_text" and len(val) < len(str(ex.get(field) or "")) and "net:" in str(ex.get(field) or "").lower():
+                            continue
+                        if field == "district" and val.count("/") < str(ex.get(field) or "").count("/"):
                             continue
                         updates[field] = val
 

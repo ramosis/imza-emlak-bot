@@ -288,7 +288,7 @@ async function collectOpenDetailTabs(closeAfter) {
   }
 }
 
-async function openBatchTabs(urls, closeAfter) {
+async function openBatchTabs(urls, closeAfter, remainingAfter = 0) {
   batchCancelled = false;
   const list = Array.from(new Set((urls || []).map(normTabUrl).filter(Boolean))).slice(0, 10);
   if (!list.length) {
@@ -385,9 +385,12 @@ async function openBatchTabs(urls, closeAfter) {
   }
 
   const extraNote = inactiveCount ? ` (${inactiveCount} yayından kalkmış)` : "";
+  const remNote = remainingAfter > 0
+    ? ` Kalan eksik: ${remainingAfter} (devam için tekrar basın).`
+    : " 🎉 Bu listede eksik kalmadı!";
   await setOpenState({
     batchRunning: false,
-    message: `✅ ${opened} ilan açıldı ve FSBO güncellendi (${syncedCount}/${opened})${extraNote}.`,
+    message: `✅ ${syncedCount}/${opened} detay çekilip${closeAfter ? " kapatıldı" : " kaydedildi"}${extraNote}.${remNote}`,
     isError: false,
   });
   return { ok: true, opened, syncedCount };
@@ -441,7 +444,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg.type === "OPEN_BATCH_TABS") {
-    openBatchTabs(msg.urls || [], Boolean(msg.closeAfter)).then((r) => sendResponse(r));
+    openBatchTabs(msg.urls || [], Boolean(msg.closeAfter), parseInt(msg.remainingAfter || "0", 10) || 0).then((r) => sendResponse(r));
     return true;
   }
   if (msg.type === "STOP_BATCH_TABS") {
