@@ -111,6 +111,7 @@ KUTAHYA_MERKEZ_NEIGHBORHOODS: List[str] = [
     "Cumhuriyet",
     "Çalca",
     "Çamlıca",
+    "Çöğürler",
     "Dumlupınar",
     "Enne",
     "Evliya Çelebi",

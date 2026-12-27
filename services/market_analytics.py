@@ -66,6 +66,22 @@ KUTAHYA_NEIGHBORHOOD_CENTERS: Dict[str, Tuple[float, float]] = {
     "Organize Sanayi": (39.4390, 30.0620),
     "Enne": (39.4750, 29.9620),
     "Bozcahöyük": (39.4920, 29.9550),
+    "Gazi Kemal": (39.4238, 29.9862),
+    "Kirazpınar": (39.4060, 29.9650),
+    "Lala Hüseyin Paşa": (39.4195, 29.9868),
+    "İstiklal": (39.4228, 29.9722),
+    "Perli": (39.4395, 30.0250),
+    "Cemalettin": (39.4175, 29.9865),
+    "30 Ağustos": (39.4125, 29.9990),
+    "Siner": (39.4325, 29.9585),
+    "Mehmet Akif Ersoy": (39.4120, 29.9950),
+    "Hacıazizler": (39.4030, 29.9850),
+    "Börekçiler": (39.4190, 29.9765),
+    "Çamlıca": (39.4085, 29.9790),
+    "Geven": (39.4420, 29.9350),
+    "Gültepe": (39.4255, 29.9920),
+    "Samanpazarı": (39.4210, 29.9750),
+    "Çöğürler": (39.3890, 30.0420),
 }
 
 

@@ -14,7 +14,7 @@ _TR_MAP = str.maketrans({
 })
 
 _SUFFIX_RE = re.compile(
-    r"\b(mahallesi|mah\.?|mh\.?|koyu|köyü|beldesi|bld\.?|bulvari|blv\.?)\b",
+    r"(?:^|\s)(?:mahallesi|mah\.?|mh\.?|koyu|köyü|beldesi|bld\.?|bulvari|blv\.?)(?=\s|$|[.,])",
     re.IGNORECASE,
 )
 
@@ -26,6 +26,8 @@ NEIGHBORHOOD_ALIASES = {
     "inkoyu": "İnköy",
     "100 yil": "100. Yıl",
     "yuzuncu yil": "100. Yıl",
+    "30 agustos": "30 Ağustos",
+    "otuz agustos": "30 Ağustos",
     "75 yil": "75. Yıl",
     "yetmisbesinci yil": "75. Yıl",
     "organize sanayi": "Organize Sanayi",
@@ -79,6 +81,37 @@ NEIGHBORHOOD_ALIASES = {
     "okmeydani": "Okmeydanı",
     "hilalkent": "Hilalkent",
     "sporkent": "Sporkent",
+    "gazi kemal": "Gazi Kemal",
+    "g kemal": "Gazi Kemal",
+    "gazikemal": "Gazi Kemal",
+    "kirazpinar": "Kirazpınar",
+    "lala huseyin pasa": "Lala Hüseyin Paşa",
+    "lalahuseyinpasa": "Lala Hüseyin Paşa",
+    "l huseyin pasa": "Lala Hüseyin Paşa",
+    "istiklal": "İstiklal",
+    "perli": "Perli",
+    "cemalettin": "Cemalettin",
+    "siner": "Siner",
+    "mehmet akif ersoy": "Mehmet Akif Ersoy",
+    "m akif ersoy": "Mehmet Akif Ersoy",
+    "haciazizler": "Hacıazizler",
+    "haci azizler": "Hacıazizler",
+    "cogurler": "Çöğürler",
+    "atakent": "Atakent",
+    "aydogdu": "Aydoğdu",
+    "borekciler": "Börekçiler",
+    "camlica": "Çamlıca",
+    "geven": "Geven",
+    "gultepe": "Gültepe",
+    "kelemyenice": "Kelemyenice",
+    "kopruoren": "Köprüören",
+    "maruf": "Maruf",
+    "samanpazari": "Samanpazarı",
+    "sofu": "Sofu",
+    "ilica": "Ilıca",
+    "andiz": "Andız",
+    "guvecci": "Güveçci",
+    "kirgilli": "Kırgıllı",
 }
 
 _PROPERTY_TYPE_RULES = [
@@ -144,29 +177,44 @@ def normalize_neighborhood(raw: str) -> str:
     val = (raw or "").strip()
     if not val:
         return ""
-    norm = tr_norm(val).replace(".", " ")
-    norm = _SUFFIX_RE.sub(" ", norm)
-    norm = re.sub(r"\s+", " ", norm).strip()
+    norm = _SUFFIX_RE.sub(" ", tr_norm(val)).replace(".", " ")
+    norm = re.sub(r"\s+", " ", norm).strip(" .,-/")
     if norm in NEIGHBORHOOD_ALIASES:
         return NEIGHBORHOOD_ALIASES[norm]
     fuzzy = _token_fuzzy_match(norm, set(NEIGHBORHOOD_ALIASES.values()))
     if fuzzy:
         return fuzzy
     cleaned = _SUFFIX_RE.sub(" ", val)
-    return re.sub(r"\s+", " ", cleaned).strip() or val
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,-/")
+    return cleaned or val
 
 
 def parse_location_text(location_text: str) -> dict[str, str]:
-    """'Kütahya / Merkez / Alipaşa Mah.' metnini ayrıştırır."""
+    """'Kütahya / Merkez / Alipaşa Mah.' veya 2 parçalı 'Merkez / Alipaşa Mah.' metnini ayrıştırır."""
     parts = [p.strip() for p in (location_text or "").split("/") if p.strip()]
-    city = parts[0] if len(parts) > 0 else ""
-    district = parts[1] if len(parts) > 1 else ""
-    raw_nb = parts[-1] if len(parts) >= 3 else ""
-    return {
-        "city": city,
-        "district": district,
-        "neighborhood": normalize_neighborhood(raw_nb) if raw_nb else "",
-    }
+    if len(parts) >= 3:
+        return {
+            "city": parts[0],
+            "district": parts[1],
+            "neighborhood": normalize_neighborhood(parts[-1]),
+        }
+    if len(parts) == 2:
+        p0_n = tr_norm(parts[0])
+        p1_n = tr_norm(parts[1])
+        # "Merkez / Alipaşa Mah." gibi il adı olmadan gelen 2 parçalı konum
+        if p0_n == "merkez" or "mah" in p1_n or p1_n.rstrip(".") in NEIGHBORHOOD_ALIASES:
+            return {
+                "city": "Kütahya",
+                "district": parts[0],
+                "neighborhood": normalize_neighborhood(parts[1]),
+            }
+        return {"city": parts[0], "district": parts[1], "neighborhood": ""}
+    if len(parts) == 1:
+        p0_n = tr_norm(parts[0])
+        if "mah" in p0_n or _SUFFIX_RE.sub(" ", p0_n).replace(".", " ").strip() in NEIGHBORHOOD_ALIASES:
+            return {"city": "Kütahya", "district": "Merkez", "neighborhood": normalize_neighborhood(parts[0])}
+        return {"city": parts[0], "district": "", "neighborhood": ""}
+    return {"city": "", "district": "", "neighborhood": ""}
 
 
 def normalize_listing_type(raw_or_blob: str, price: int = 0) -> str:
