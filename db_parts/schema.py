@@ -371,6 +371,10 @@ class SchemaMixin:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN sahibinden_town_id INTEGER DEFAULT 0")
             if "sahibinden_neighborhood_id" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN sahibinden_neighborhood_id INTEGER DEFAULT 0")
+            if "lat" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN lat REAL DEFAULT 0")
+            if "lng" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN lng REAL DEFAULT 0")
             try:
                 conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_fsbo_external_id ON fsbo_leads(external_id)"

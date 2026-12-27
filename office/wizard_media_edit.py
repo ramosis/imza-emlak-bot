@@ -394,6 +394,12 @@ async def convert_lead_to_prop_start(update: Update, context: ContextTypes.DEFAU
         new_prop["owner_notes"] = " | ".join(notes_parts)
         if lead.get("listing_url"):
             new_prop["portal_url"] = lead["listing_url"]
+        if lead.get("lat") and lead.get("lng"):
+            new_prop["lat"] = float(lead["lat"])
+            new_prop["lng"] = float(lead["lng"])
+            summary_lines.append(
+                f"🗺 <a href=\"https://maps.google.com/?q={lead['lat']},{lead['lng']}\">Konum Pini Aktarıldı</a>"
+            )
         summary_lines.append(f"👤 {new_prop['owner_name'] or '-'} ({lead.get('phone') or '-'})")
         if lead.get("property_type"):
             summary_lines.append(f"🏠 {lead['property_type']}")

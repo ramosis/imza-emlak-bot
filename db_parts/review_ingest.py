@@ -228,6 +228,16 @@ class ReviewIngestMixin:
                     if n_val > 0 and n_val != int(ex.get(num_field) or 0):
                         updates[num_field] = n_val
 
+                try:
+                    lat_in = float(data.get("lat") or 0)
+                    lng_in = float(data.get("lng") or 0)
+                except (TypeError, ValueError):
+                    lat_in, lng_in = 0.0, 0.0
+                if 35.0 <= lat_in <= 43.0 and 25.0 <= lng_in <= 46.0:
+                    if lat_in != float(ex.get("lat") or 0) or lng_in != float(ex.get("lng") or 0):
+                        updates["lat"] = round(lat_in, 6)
+                        updates["lng"] = round(lng_in, 6)
+
                 merged_preview = {**ex, **updates}
                 if ex.get("status") == "yeni" and self.is_agency_item(merged_preview):
                     updates["status"] = "emlak_ofisi"
@@ -253,15 +263,23 @@ class ReviewIngestMixin:
             owner_display = cleaned_adv or title_in[:60] or "İlan Sahibi"
             assigned_to = int(data.get("assigned_to") or 0)
             created_by = int(data.get("added_by") or data.get("created_by") or 0)
+            try:
+                lat_ins = float(data.get("lat") or 0)
+                lng_ins = float(data.get("lng") or 0)
+            except (TypeError, ValueError):
+                lat_ins, lng_ins = 0.0, 0.0
+            if not (35.0 <= lat_ins <= 43.0 and 25.0 <= lng_ins <= 46.0):
+                lat_ins, lng_ins = 0.0, 0.0
             cur = conn.execute(
                 """
                 INSERT INTO fsbo_leads (
                     created_by, assigned_to, title, owner_name, phone, district, neighborhood, neighborhood_std,
                     property_type, price, gross_sqm, net_sqm, listing_url, portal, listing_date,
                     sahibinden_city_id, sahibinden_town_id, sahibinden_neighborhood_id,
+                    lat, lng,
                     photo_url, photo_urls_json, external_id, specs_text, advertiser_name, seller_type,
                     next_call_at, status, notes, reminded, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
                 """,
                 (
                     created_by,
@@ -282,6 +300,8 @@ class ReviewIngestMixin:
                     int(data.get("sahibinden_city_id") or 0),
                     int(data.get("sahibinden_town_id") or 0),
                     int(data.get("sahibinden_neighborhood_id") or 0),
+                    round(lat_ins, 6) if lat_ins else 0.0,
+                    round(lng_ins, 6) if lng_ins else 0.0,
                     cover_url,
                     urls_json,
                     ext_id,

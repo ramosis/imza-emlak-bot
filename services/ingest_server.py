@@ -487,7 +487,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     videos = [m for m in media if m.get("media_type") == "video"]
                     p_copy = dict(p)
                     if client_mode:
-                        for secret_k in ("owner_name", "owner_phone", "owner_notes", "eids_code", "portal_url"):
+                        for secret_k in ("owner_name", "owner_phone", "owner_notes", "eids_code", "portal_url", "lat", "lng"):
                             p_copy.pop(secret_k, None)
                     p_copy["media_count"] = len(media)
                     p_copy["video_count"] = len(videos)
@@ -558,6 +558,8 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "listing_date": x.get("listing_date") or (x.get("next_call_at") or "")[:10],
                         "next_call_at": (x.get("next_call_at") or "")[:10],
                         "url": x.get("listing_url") or "",
+                        "lat": float(x.get("lat") or 0),
+                        "lng": float(x.get("lng") or 0),
                         "photo_url": photos[0] if photos else "",
                         "photo_urls": photos,
                         "seller_type": x.get("seller_type") or "",

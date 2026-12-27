@@ -142,6 +142,52 @@
   const items = [];
   const seen = new Set();
 
+  const extractCoordsFromPage = () => {
+    const validTR = (lat, lng) =>
+      Number.isFinite(lat) && Number.isFinite(lng) && lat >= 35 && lat <= 43 && lng >= 25 && lng <= 46;
+    const parseF = (v) => {
+      const n = parseFloat(String(v || "").replace(",", "."));
+      return Number.isFinite(n) ? n : 0;
+    };
+    // 1. Sahibinden #gmap ve genel data-lat / data-lon / data-latitude / data-longitude öznitelikleri
+    const mapEls = document.querySelectorAll(
+      "#gmap[data-lat], [data-lat][data-lon], [data-lat][data-lng], [data-latitude][data-longitude]"
+    );
+    for (const el of mapEls) {
+      const lat = parseF(el.getAttribute("data-lat") || el.getAttribute("data-latitude"));
+      const lng = parseF(el.getAttribute("data-lon") || el.getAttribute("data-lng") || el.getAttribute("data-longitude"));
+      if (validTR(lat, lng)) return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+    }
+    // 2. JSON-LD geo.latitude / geo.longitude
+    for (const sc of document.querySelectorAll('script[type="application/ld+json"]')) {
+      try {
+        const obj = JSON.parse(sc.textContent || "");
+        const arr = Array.isArray(obj) ? obj : [obj];
+        for (const item of arr) {
+          const geo = item && item.geo;
+          if (geo) {
+            const lat = parseF(geo.latitude);
+            const lng = parseF(geo.longitude);
+            if (validTR(lat, lng)) return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+          }
+        }
+      } catch {}
+    }
+    // 3. Inline script içindeki lat/lon koordinatları (pasif DOM okuma)
+    for (const sc of document.querySelectorAll("script:not([src])")) {
+      const txt = sc.textContent || "";
+      if (!txt || txt.length > 120000) continue;
+      const m =
+        txt.match(/["']?(?:lat|latitude)["']?\s*[:=]\s*["']?(3[5-9]\.\d{3,8}|4[0-2]\.\d{3,8})["']?[^}]{0,120}?["']?(?:lon|lng|longitude)["']?\s*[:=]\s*["']?(2[5-9]\.\d{3,8}|3[0-9]\.\d{3,8}|4[0-5]\.\d{3,8})["']?/i);
+      if (m) {
+        const lat = parseF(m[1]);
+        const lng = parseF(m[2]);
+        if (validTR(lat, lng)) return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+      }
+    }
+    return { lat: 0, lng: 0 };
+  };
+
   // Sadece herkese açık coğrafi konum ID'lerini okur; cookie / oturum bilgilerine kesinlikle dokunmaz.
   const extractLocationFromPage = () => {
     const out = { city_id: 0, town_id: 0, neighborhood_id: 0, geo_region_id: 0, town_name: "" };
@@ -438,6 +484,7 @@
         if (ogUp) gallerySet.add(ogUp);
       }
       const photoUrls = Array.from(gallerySet).slice(0, 10);
+      const coords = extractCoordsFromPage();
 
       items.push({
         is_detail: true,
@@ -450,6 +497,8 @@
         sahibinden_city_id: pageLocMeta.city_id || 0,
         sahibinden_town_id: pageLocMeta.town_id || 0,
         sahibinden_neighborhood_id: pageLocMeta.neighborhood_id || 0,
+        lat: coords.lat || 0,
+        lng: coords.lng || 0,
         listing_date: listingDate,
         specs_text: specs.join(" | "),
         gross_sqm: grossSqm,
@@ -565,6 +614,7 @@
         });
         if (heGross) heSpecs.push(`Brüt: ${heGross} m²`);
         if (heNet) heSpecs.push(`Net: ${heNet} m²`);
+        const heCoords = extractCoordsFromPage();
         items.push({
           is_detail: true,
           url: absUrl(location.href),
@@ -573,6 +623,8 @@
           title: cleanText(h1),
           price: parseDigits(cleanText(document.querySelector(".fz24-text, .price"))),
           location_text: cleanText(document.querySelector(".detail-info-location")),
+          lat: heCoords.lat || 0,
+          lng: heCoords.lng || 0,
           listing_date: "",
           specs_text: heSpecs.join(" | "),
           gross_sqm: heGross,

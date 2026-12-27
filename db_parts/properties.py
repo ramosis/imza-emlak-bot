@@ -47,8 +47,9 @@ class PropertiesMixin:
                     dues, building_age, heating, ada_no, parsel_no, zoning_status,
                     price, currency, features,
                     description, owner_name, owner_phone, owner_notes,
+                    eids_code, portal_url, lat, lng,
                     status, created_by, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     code,
@@ -76,6 +77,10 @@ class PropertiesMixin:
                     data.get("owner_name", ""),
                     data.get("owner_phone", ""),
                     data.get("owner_notes", ""),
+                    str(data.get("eids_code", "") or "").strip(),
+                    str(data.get("portal_url", "") or "").strip(),
+                    float(data.get("lat", 0) or 0),
+                    float(data.get("lng", 0) or 0),
                     data.get("status", "aktif"),
                     int(data.get("created_by", 0) or 0),
                     now,

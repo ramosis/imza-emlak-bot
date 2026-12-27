@@ -447,6 +447,7 @@
         skip_neg: "🚫 Olumsuz",
         no_price: "Fiyat Yok",
         open_browser: "🔗 İlanı Tarayıcıda Aç",
+        open_map: "📍 Haritada Gör (Google Maps)",
         sale_lbl: "Satılık",
         rent_lbl: "Kiralık",
         devren_sale_lbl: "Devren Satılık",
@@ -651,6 +652,7 @@
         skip_neg: "🚫 Abgelehnt",
         no_price: "Kein Preis",
         open_browser: "🔗 Inserat im Browser öffnen",
+        open_map: "📍 Auf Karte ansehen (Google Maps)",
         sale_lbl: "Kauf",
         rent_lbl: "Miete",
         devren_sale_lbl: "Ablöse Kauf",
@@ -1220,6 +1222,7 @@
             ${oppHtml}
             ${matchHtml}
             ${phoneHtml}
+            ${c.lat && c.lng ? `<button class="nav-btn" type="button" style="color:#86efac;border-color:#22c55e;background:#132a1e;margin-top:4px;width:100%;" onclick="openExternal('https://maps.google.com/?q=${Number(c.lat)},${Number(c.lng)}')">${t("open_map")}</button>` : ""}
             ${c.url ? `<button class="nav-btn" type="button" style="color:#93c5fd;border-color:#2563eb;background:#1e293b;margin-top:4px;width:100%;" onclick="openExternal('${(c.url || "").replace(/'/g, "\\'")}')">${t("open_browser")}</button>` : ""}
           </div>
         </div>`;
@@ -1553,8 +1556,12 @@
       } else {
         const ownBits = [p.owner_name, p.owner_phone].filter(Boolean).join(" - ");
         const ownLine = ownBits ? `<div class="meta">${t("lbl_owner_short")}: ${esc(ownBits)}</div>` : "";
+        const mapBtn = (p.lat && p.lng)
+          ? `<button class="nav-btn" type="button" style="color:#86efac;border-color:#22c55e;background:#132a1e;margin-top:4px;width:100%;" onclick="openExternal('https://maps.google.com/?q=${Number(p.lat)},${Number(p.lng)}')">${t("open_map")}</button>`
+          : "";
         adminBlock = `
           ${ownLine}
+          ${mapBtn}
           <div class="form-row" style="margin-top:auto;padding-top:8px;">
             <button class="present-badge" type="button" onclick="toggleClientMode(true, ${p.id})">${t("btn_present_this")}</button>
             <button class="act recall" type="button" onclick="openListingDetail(${p.id})">${t("btn_edit_share")}</button>

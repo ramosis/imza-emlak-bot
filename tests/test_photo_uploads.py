@@ -342,3 +342,51 @@ class PhotoUploadFlowsTests(unittest.TestCase):
         self.assertIn("ABLÖSE MIETE", pack_de["instagram"])
         self.assertIn("Hausgeld", pack_de["instagram"])
 
+    def test_fsbo_coordinate_ingest_bounds_and_property_carryover(self) -> None:
+        lead, created = self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-987654321/detay",
+                "title": "Alipaşa Konumlu 3+1",
+                "location_text": "Kütahya / Merkez / Alipaşa Mah.",
+                "price": 4100000,
+                "lat": 39.419955,
+                "lng": 29.985732,
+                "seller_type": "Sahibinden",
+            }
+        )
+        self.assertTrue(created)
+        self.assertAlmostEqual(float(lead["lat"]), 39.419955, places=5)
+        self.assertAlmostEqual(float(lead["lng"]), 29.985732, places=5)
+
+        # Out-of-Turkey coords should be ignored and not overwrite saved coords
+        lead2, created2 = self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-987654321/detay",
+                "title": "Alipaşa Konumlu 3+1",
+                "lat": 12.0,
+                "lng": 99.0,
+            }
+        )
+        self.assertFalse(created2)
+        self.assertAlmostEqual(float(lead2["lat"]), 39.419955, places=5)
+        self.assertAlmostEqual(float(lead2["lng"]), 29.985732, places=5)
+
+        # Property creation preserves carried-over lat/lng
+        prop = self.db.add_property(
+            {
+                "listing_type": "satilik",
+                "property_type": "Daire",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Alipaşa",
+                "title": "FSBO'dan Aktarılan",
+                "price": 4100000,
+                "lat": lead2["lat"],
+                "lng": lead2["lng"],
+                "created_by": self.uid,
+            }
+        )
+        self.assertAlmostEqual(float(prop["lat"]), 39.419955, places=5)
+        self.assertAlmostEqual(float(prop["lng"]), 29.985732, places=5)
+
+
