@@ -33,19 +33,63 @@
       display: flex; gap: 6px; padding: 6px 12px; background: #141923;
       border-bottom: 1px solid #222b3c; overflow-x: auto; scrollbar-width: none;
     }
-    .status-pill {
-      display: inline-block; background: rgba(229,198,126,0.14); color: #e5c67e;
-      border: 1px solid rgba(229,198,126,0.35); border-radius: 999px;
-      padding: 2px 8px; font-size: 10px; font-weight: 700;
+    .status-tag {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: rgba(148,163,184,0.10); color: #cbd5e1;
+      border-left: 3px solid #e5c67e; border-radius: 4px;
+      padding: 3px 8px; font-size: 10px; font-weight: 600;
+      letter-spacing: 0.2px; cursor: default; user-select: none; pointer-events: none;
     }
-    .off-pill {
-      display: inline-block; background: #3b1c22; color: #fda4af;
-      border: 1px solid #9f1239; border-radius: 999px;
-      padding: 2px 8px; font-size: 10px; font-weight: 700;
+    .off-tag {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: rgba(159,18,57,0.22); color: #fda4af;
+      border-left: 3px solid #fb7185; border-radius: 4px;
+      padding: 3px 8px; font-size: 10px; font-weight: 600;
+      cursor: default; user-select: none; pointer-events: none;
     }
     .skip-mini-btn {
-      background: #2b1d24; color: #fda4af; border: 1px solid #be123c;
-      border-radius: 999px; padding: 2px 8px; font-size: 10px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px;
+      background: linear-gradient(180deg, #991b1b 0%, #7f1d1d 100%);
+      color: #ffffff; border: 1px solid #f87171; border-radius: 8px;
+      padding: 6px 12px; font-size: 11px; font-weight: 700; cursor: pointer;
+      box-shadow: 0 2px 6px rgba(153,27,27,0.45);
+    }
+    .skip-mini-btn:active { transform: translateY(1px); }
+    .spec-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0; }
+    .spec-chip {
+      background: #1c2433; border: 1px solid #2c384e; border-radius: 6px;
+      padding: 3px 8px; font-size: 11px; color: #dbe2ed; font-weight: 600;
+    }
+    .feat-chip {
+      background: rgba(229,198,126,0.10); border: 1px solid rgba(229,198,126,0.26);
+      color: #e5c67e; border-radius: 6px; padding: 2px 7px; font-size: 10px; font-weight: 600;
+    }
+    .prop-desc {
+      font-size: 12px; line-height: 1.45; color: #cfd6e2;
+      background: rgba(11,14,20,0.45); border: 1px solid #232c3d;
+      border-radius: 8px; padding: 8px 10px; margin-top: 2px;
+    }
+    .present-badge {
+      background: linear-gradient(135deg, rgba(229,198,126,0.22), rgba(229,198,126,0.08));
+      border: 1px solid rgba(229,198,126,0.45); color: #e5c67e;
+      border-radius: 8px; padding: 5px 10px; font-size: 11px; font-weight: 700; cursor: pointer;
+    }
+    .lightbox {
+      position: fixed; inset: 0; z-index: 99; background: rgba(6,8,12,0.95);
+      display: flex; flex-direction: column; justify-content: space-between; padding: 14px;
+    }
+    .lightbox-stage {
+      flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative;
+    }
+    .lightbox-stage img {
+      max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px;
+    }
+    @media (min-width: 720px) {
+      .card.prop-card { max-width: 880px; flex-direction: row; }
+      .card.prop-card .img-wrap { width: 54%; height: 100%; max-height: none; }
+      .card.prop-card .card-body { width: 46%; padding: 18px 20px; gap: 8px; }
+      .card.prop-card .price { font-size: 23px; }
+      .card.prop-card .title { font-size: 17px; }
     }
     .tab-btn, .focus-btn {
       white-space: nowrap; background: #1c2433; color: #b4bdcc; border: 1px solid #313d54;
@@ -134,16 +178,24 @@
 </head>
 <body>
   <div class="top">
-    <div class="brand" data-i18n="brand">İMZA GYO • OFİS</div>
+    <div class="brand" id="top-brand" data-i18n="brand">İMZA GYO • OFİS</div>
     <select id="nb-select" style="max-width:170px;"><option value="">Tüm Mahalleler</option></select>
+    <button class="present-badge hidden" id="exit-present-btn" type="button" data-i18n="btn_exit_present" onclick="toggleClientMode(false)">🔓 Danışman Modu</button>
   </div>
-  <div class="tabs">
+  <div class="tabs" id="main-tabs">
     <button class="tab-btn active" data-hub="fsbo" onclick="setHub('fsbo', this)">🃏 FSBO</button>
     <button class="tab-btn" data-hub="listings" data-i18n="tab_listings" onclick="setHub('listings', this)">🏠 Portföyler</button>
     <button class="tab-btn" data-hub="requests" data-i18n="tab_requests" onclick="setHub('requests', this)">👥 Talepler</button>
     <button class="tab-btn" data-hub="sellers" data-i18n="tab_sellers" onclick="setHub('sellers', this)">🤝 Satıcılar</button>
     <button class="tab-btn" data-hub="recs" data-i18n="tab_recs" onclick="setHub('recs', this)">🧭 Bölge Öneri</button>
     <button class="tab-btn" data-hub="stats" data-i18n="tab_stats" onclick="setHub('stats', this)">📊 Özet</button>
+  </div>
+
+  <div class="focus-row hidden" id="client-filter-row">
+    <button class="focus-btn active" data-lt="" data-i18n="focus_all" onclick="setClientLt('', this)">Tümü</button>
+    <button class="focus-btn" data-lt="satilik" data-i18n="focus_sale" onclick="setClientLt('satilik', this)">🏷 Satılık</button>
+    <button class="focus-btn" data-lt="kiralik" data-i18n="focus_rent" onclick="setClientLt('kiralik', this)">🔑 Kiralık</button>
+    <input id="client-q" type="text" placeholder="🔎 Bölge, oda, başlık..." style="flex:1;min-width:120px;" />
   </div>
 
   <div class="fsbo-sub-bar" id="fsbo-sub-row">
@@ -177,13 +229,21 @@
   </div>
 
   <div class="focus-row hidden" id="listings-filter-row">
-    <input id="q-search" type="text" placeholder="🔎 Kod, başlık, mahalle..." style="flex:1;min-width:130px;" />
+    <input id="q-search" type="text" placeholder="🔎 Kod, başlık, mahalle..." style="flex:1;min-width:110px;" />
+    <select id="lt-filter">
+      <option value="" data-i18n="lt_all">Tür: Tümü</option>
+      <option value="satilik" data-i18n="sale_lbl">Satılık</option>
+      <option value="kiralik" data-i18n="rent_lbl">Kiralık</option>
+    </select>
     <select id="st-filter">
       <option value="aktif" data-i18n="st_active">🟢 Aktif</option>
       <option value="pasif" data-i18n="st_passive">🟡 Pasif</option>
       <option value="satildi" data-i18n="st_sold">🔵 Satıldı/Kir.</option>
       <option value="all" data-i18n="focus_all">Tümü</option>
     </select>
+    <button class="focus-btn active" id="btn-view-cards" data-i18n="btn_view_cards" onclick="setListingsView('cards')">🃏 Kart</button>
+    <button class="focus-btn" id="btn-view-list" data-i18n="btn_view_list" onclick="setListingsView('list')">📋 Liste</button>
+    <button class="present-badge" type="button" data-i18n="btn_present_mode" onclick="toggleClientMode(true)">✨ Sunum</button>
     <button class="focus-btn active" data-i18n="btn_new_listing" onclick="openNewListing()">➕ Yeni İlan</button>
   </div>
 
@@ -227,6 +287,21 @@
     <button class="act agency" onclick="act('agency', 0)">🏢 Emlak Ofisi</button>
   </div>
 
+  <div class="lightbox hidden" id="lightbox" onclick="closeLightbox(event)">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <span class="prop-code" id="lb-title"></span>
+      <button class="nav-btn" type="button" data-i18n="btn_close_lb" onclick="closeLightbox()">✕ Kapat</button>
+    </div>
+    <div class="lightbox-stage">
+      <img id="lb-img" src="" alt="" />
+    </div>
+    <div style="display:flex;justify-content:center;gap:12px;align-items:center;">
+      <button class="nav-btn" type="button" data-i18n="prev_photo" onclick="shiftLightbox(-1, event)">‹ Foto</button>
+      <span class="meta" id="lb-counter"></span>
+      <button class="nav-btn" type="button" data-i18n="next_photo" onclick="shiftLightbox(1, event)">Foto ›</button>
+    </div>
+  </div>
+
   <script>
     const tgApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
     if (tgApp) { tgApp.ready(); tgApp.expand(); }
@@ -266,6 +341,23 @@
         st_passive: "🟡 Pasif",
         st_sold: "🔵 Satıldı/Kir.",
         btn_new_listing: "➕ Yeni İlan",
+        lt_all: "Tür: Tümü",
+        btn_view_cards: "🃏 Kart",
+        btn_view_list: "📋 Liste",
+        btn_present_mode: "✨ Sunum",
+        btn_exit_present: "🔓 Danışman Modu",
+        brand_present: "İMZA GYO • MÜŞTERİ SUNUMU",
+        client_q_ph: "🔎 Bölge, oda, başlık...",
+        btn_close_lb: "✕ Kapat",
+        tap_zoom: "🔍 Büyüt",
+        lbl_features: "✨ Özellikler",
+        lbl_desc: "📝 Açıklama",
+        lbl_owner_short: "🔒 Mal Sahibi",
+        btn_edit_share: "✏️ Düzenle / Paylaş",
+        btn_present_this: "✨ Müşteriye Göster",
+        status_prefix: "Durum:",
+        empty_props_cards: "🔍 Bu kritere uygun portföy bulunamadı.",
+        footer_agency_present: "🏢 İmza GYO • Portföy Sunum Kartı",
         req_flex_info: "🎯 +%15 Bütçe Esnekliği Aktif",
         btn_new_request: "➕ Yeni Müşteri Talebi",
         rec_source_lbl: "Kaynak Mahalle:",
@@ -378,6 +470,13 @@
         kpi_pub: "Kuyruk / Bugün Yayın",
         kpi_wa: "WA Kalan Kota",
         photo_tasks_head: "📸 BEKLEYEN FOTOĞRAF GÖREVLERİ",
+        weekly_head: "📈 HAFTALIK PERFORMANS RAPORU (SON 7 GÜN)",
+        weekly_empty: "Son 7 günde kayıtlı danışman aktivitesi yok.",
+        weekly_calls: "FSBO",
+        weekly_appts: "Randevu",
+        weekly_props: "Portföy",
+        weekly_sold: "Satış",
+        weekly_reqs: "Talep",
         photo_tasks_empty: "Bekleyen fotoğraf görevi yok."
       },
       de: {
@@ -410,6 +509,23 @@
         st_passive: "🟡 Inaktiv",
         st_sold: "🔵 Verkauft/Verm.",
         btn_new_listing: "➕ Neues Objekt",
+        lt_all: "Art: Alle",
+        btn_view_cards: "🃏 Karten",
+        btn_view_list: "📋 Liste",
+        btn_present_mode: "✨ Präsentation",
+        btn_exit_present: "🔓 Berater-Modus",
+        brand_present: "İMZA GYO • KUNDENPRÄSENTATION",
+        client_q_ph: "🔎 Stadtteil, Zimmer, Titel...",
+        btn_close_lb: "✕ Schließen",
+        tap_zoom: "🔍 Vergrößern",
+        lbl_features: "✨ Ausstattung",
+        lbl_desc: "📝 Beschreibung",
+        lbl_owner_short: "🔒 Eigentümer",
+        btn_edit_share: "✏️ Bearbeiten / Teilen",
+        btn_present_this: "✨ Kunden zeigen",
+        status_prefix: "Status:",
+        empty_props_cards: "🔍 Keine passenden Objekte gefunden.",
+        footer_agency_present: "🏢 İmza GYO • Objekt-Präsentation",
         req_flex_info: "🎯 +15% Budget-Toleranz aktiv",
         btn_new_request: "➕ Neues Gesuch",
         rec_source_lbl: "Ausgangslage:",
@@ -522,6 +638,13 @@
         kpi_pub: "Warteschlange / Heute",
         kpi_wa: "WA Tageskontingent",
         photo_tasks_head: "📸 OFFENE FOTO-AUFGABEN",
+        weekly_head: "📈 WOCHENBERICHT (LETZTE 7 TAGE)",
+        weekly_empty: "Keine Berateraktivität in den letzten 7 Tagen.",
+        weekly_calls: "FSBO",
+        weekly_appts: "Termine",
+        weekly_props: "Objekte",
+        weekly_sold: "Verkauft",
+        weekly_reqs: "Gesuche",
         photo_tasks_empty: "Keine offenen Foto-Aufgaben."
       }
     };
@@ -539,6 +662,19 @@
     let currentHub = "fsbo";
     let fsboSub = "cards";
     let currentFocus = "all";
+    let listingsView = "cards";
+    let clientMode = false;
+    let clientLt = "";
+    let propCards = [];
+    let propIdx = 0;
+    let propPhotoIdx = 0;
+    let propTotal = 0;
+    let propHasMore = false;
+    let propFetching = false;
+    let propDeckGen = 0;
+    let lbPhotos = [];
+    let lbLabels = [];
+    let lbIdx = 0;
 
     function t(key) {
       const dict = I18N[uiLang] || I18N.tr;
@@ -552,9 +688,11 @@
         const key = el.getAttribute("data-i18n");
         if (key) el.textContent = t(key);
       });
+      document.getElementById("top-brand").textContent = clientMode ? t("brand_present") : t("brand");
       document.getElementById("min-price").placeholder = t("min_price_ph");
       document.getElementById("max-price").placeholder = t("max_price_ph");
       document.getElementById("q-search").placeholder = t("q_search_ph");
+      document.getElementById("client-q").placeholder = t("client_q_ph");
       document.getElementById("note-input").placeholder = t("note_ph");
       const se = document.getElementById("stage-empty");
       if (se) se.textContent = t("loading");
@@ -581,21 +719,31 @@
       window.open(url, "_blank", "noopener");
     }
 
+    function syncNavChrome() {
+      const isFsbo = currentHub === "fsbo";
+      const isPropCards = currentHub === "listings" && listingsView === "cards";
+      document.getElementById("main-tabs").classList.toggle("hidden", clientMode);
+      document.getElementById("exit-present-btn").classList.toggle("hidden", !clientMode);
+      document.getElementById("client-filter-row").classList.toggle("hidden", !clientMode);
+      document.getElementById("top-brand").textContent = clientMode ? t("brand_present") : t("brand");
+      document.getElementById("fsbo-sub-row").classList.toggle("hidden", clientMode || !isFsbo);
+      document.getElementById("fsbo-focus-row").classList.toggle("hidden", clientMode || !isFsbo);
+      document.getElementById("fsbo-filter-row").classList.toggle("hidden", clientMode || !isFsbo);
+      document.getElementById("nav-row").classList.toggle("hidden", !(isFsbo || isPropCards));
+      document.getElementById("note-wrap").classList.toggle("hidden", clientMode || !isFsbo || fsboSub === "agency");
+      document.getElementById("action-bar").classList.toggle("hidden", clientMode || !isFsbo);
+      document.getElementById("nb-select").classList.toggle("hidden", clientMode || !isFsbo);
+      document.getElementById("listings-filter-row").classList.toggle("hidden", clientMode || currentHub !== "listings");
+      document.getElementById("requests-filter-row").classList.toggle("hidden", clientMode || currentHub !== "requests");
+      document.getElementById("recs-filter-row").classList.toggle("hidden", clientMode || currentHub !== "recs");
+    }
+
     function setHub(hub, btn) {
       currentHub = hub;
+      if (hub !== "fsbo" && hub !== "listings") clientMode = false;
       document.querySelectorAll(".tabs .tab-btn").forEach(b => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
-      const isFsbo = hub === "fsbo";
-      document.getElementById("fsbo-sub-row").classList.toggle("hidden", !isFsbo);
-      document.getElementById("fsbo-focus-row").classList.toggle("hidden", !isFsbo);
-      document.getElementById("fsbo-filter-row").classList.toggle("hidden", !isFsbo);
-      document.getElementById("nav-row").classList.toggle("hidden", !isFsbo);
-      document.getElementById("note-wrap").classList.toggle("hidden", !isFsbo || fsboSub === "agency");
-      document.getElementById("action-bar").classList.toggle("hidden", !isFsbo);
-      document.getElementById("nb-select").classList.toggle("hidden", !isFsbo);
-      document.getElementById("listings-filter-row").classList.toggle("hidden", hub !== "listings");
-      document.getElementById("requests-filter-row").classList.toggle("hidden", hub !== "requests");
-      document.getElementById("recs-filter-row").classList.toggle("hidden", hub !== "recs");
+      syncNavChrome();
 
       if (hub === "fsbo") { updateBarForTab(); loadCards(); }
       else if (hub === "listings") loadListings();
@@ -756,6 +904,15 @@
 
     function updateCounter() {
       const ctr = document.getElementById("counter");
+      if (currentHub === "listings" && listingsView === "cards") {
+        if (!propCards.length) {
+          ctr.textContent = "0 / 0";
+          return;
+        }
+        const totalDisp = Math.max(propCards.length, propTotal);
+        ctr.textContent = `${propIdx + 1} / ${totalDisp} • ${t("swipe_hint")}`;
+        return;
+      }
       if (!cards.length) {
         ctr.textContent = "0 / 0";
         return;
@@ -765,9 +922,19 @@
     }
 
     async function moveCard(delta) {
+      if (currentHub === "listings" && listingsView === "cards") {
+        if (!propCards.length) return;
+        if (delta > 0 && propIdx + 1 >= propCards.length && propHasMore) {
+          if (!propFetching) await prefetchMorePropCards(true);
+          return;
+        }
+        propIdx = (propIdx + delta + propCards.length) % propCards.length;
+        propPhotoIdx = 0;
+        renderPropCard();
+        return;
+      }
       if (!cards.length) return;
       if (delta > 0 && idx + 1 >= cards.length && hasMore) {
-        const st = document.getElementById("stage");
         if (!isFetchingMore) {
           await prefetchMoreCards(true);
         }
@@ -780,6 +947,14 @@
 
     function shiftPhoto(delta, ev) {
       if (ev) ev.stopPropagation();
+      if (currentHub === "listings" && listingsView === "cards") {
+        const p = propCards[propIdx];
+        const photos = (p && p.photo_urls && p.photo_urls.length) ? p.photo_urls : (p && p.cover_url ? [p.cover_url] : []);
+        if (photos.length <= 1) return;
+        propPhotoIdx = (propPhotoIdx + delta + photos.length) % photos.length;
+        renderPropCard();
+        return;
+      }
       const c = cards[idx];
       const photos = (c && c.photo_urls && c.photo_urls.length) ? c.photo_urls : (c && c.photo_url ? [c.photo_url] : []);
       if (photos.length <= 1) return;
@@ -822,9 +997,9 @@
       if (c.gross_sqm) m2Bits.push(`${t("gross")}: ${c.gross_sqm} m²`);
       if (c.net_sqm) m2Bits.push(`${t("net")}: ${c.net_sqm} m²`);
       const m2Line = m2Bits.length ? `<div class="meta">📐 <b>${m2Bits.join(" • ")}</b></div>` : "";
-      const statusPill = `<span class="status-pill">${c.status_label || t("unreviewed_pill")}${c.next_call_at ? " • " + c.next_call_at : ""}</span>`;
+      const statusTag = `<span class="status-tag">${t("status_prefix")} ${c.status_label || t("unreviewed_pill")}${c.next_call_at ? " • " + c.next_call_at : ""}</span>`;
       const isOff = (c.seller_type || "").toLowerCase().includes("yayında değil");
-      const offPill = isOff ? `<span class="off-pill">${t("off_market")}</span>` : "";
+      const offTag = isOff ? `<span class="off-tag">${t("off_market")}</span>` : "";
       const skipBtn = fsboSub !== "agency"
         ? `<button type="button" class="skip-mini-btn" onclick="act('skip', 0)">${t("skip_neg")}</button>`
         : "";
@@ -833,7 +1008,7 @@
           ${imgHtml}
           <div class="card-body">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">${statusPill}${offPill}</div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">${statusTag}${offTag}</div>
               ${skipBtn}
             </div>
             <div class="price">${c.price ? Number(c.price).toLocaleString("tr-TR") + " TL" : t("no_price")}</div>
@@ -881,34 +1056,279 @@
       }
     }
 
-    // -------------------- PORTFÖY YÖNETİMİ --------------------
-    async function loadListings() {
-      const q = document.getElementById("q-search").value.trim();
-      const status = document.getElementById("st-filter").value;
+    // -------------------- PORTFÖY YÖNETİMİ & SUNUM KARTLARI --------------------
+    function esc(s) {
+      return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function openLightboxProp(startIdx = 0) {
+      const p = propCards[propIdx];
+      if (!p) return;
+      const photos = (p.photo_urls && p.photo_urls.length) ? p.photo_urls : (p.cover_url ? [p.cover_url] : []);
+      openLightbox(photos, p.photo_labels || [], startIdx);
+    }
+
+    function openLightbox(photos, labels, startIdx = 0) {
+      if (!photos || !photos.length) return;
+      lbPhotos = photos;
+      lbLabels = labels || [];
+      lbIdx = Math.max(0, Math.min(startIdx, photos.length - 1));
+      renderLightbox();
+      document.getElementById("lightbox").classList.remove("hidden");
+    }
+
+    function closeLightbox(ev) {
+      if (ev && ev.target && ev.target.tagName === "BUTTON") return;
+      if (ev && ev.target && ev.target.tagName === "IMG") return;
+      document.getElementById("lightbox").classList.add("hidden");
+    }
+
+    function shiftLightbox(delta, ev) {
+      if (ev) ev.stopPropagation();
+      if (lbPhotos.length <= 1) return;
+      lbIdx = (lbIdx + delta + lbPhotos.length) % lbPhotos.length;
+      renderLightbox();
+    }
+
+    function renderLightbox() {
+      const img = document.getElementById("lb-img");
+      const ctr = document.getElementById("lb-counter");
+      const ttl = document.getElementById("lb-title");
+      img.src = lbPhotos[lbIdx] || "";
+      ctr.textContent = `${lbIdx + 1} / ${lbPhotos.length}`;
+      ttl.textContent = lbLabels[lbIdx] || "";
+    }
+
+    function setListingsView(view) {
+      listingsView = view;
+      document.getElementById("btn-view-cards").classList.toggle("active", view === "cards");
+      document.getElementById("btn-view-list").classList.toggle("active", view === "list");
+      syncNavChrome();
+      if (view === "cards") renderPropCard();
+      else loadListings();
+    }
+
+    function toggleClientMode(enable, pinPropId = 0) {
+      clientMode = Boolean(enable);
+      if (clientMode) {
+        currentHub = "listings";
+        listingsView = "cards";
+        document.querySelectorAll(".tabs .tab-btn").forEach(b => b.classList.remove("active"));
+        const ltBtn = document.querySelector('.tabs .tab-btn[data-hub="listings"]');
+        if (ltBtn) ltBtn.classList.add("active");
+        document.getElementById("btn-view-cards").classList.add("active");
+        document.getElementById("btn-view-list").classList.remove("active");
+      }
+      syncNavChrome();
+      loadListings(pinPropId);
+    }
+
+    function setClientLt(lt, btn) {
+      clientLt = lt;
+      document.querySelectorAll("#client-filter-row .focus-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      loadListings();
+    }
+
+    function buildListingsQuery(excludeIds = "") {
+      const q = clientMode ? document.getElementById("client-q").value.trim() : document.getElementById("q-search").value.trim();
+      const status = clientMode ? "aktif" : document.getElementById("st-filter").value;
+      const lt = clientMode ? clientLt : document.getElementById("lt-filter").value;
+      const qs = new URLSearchParams({
+        uid,
+        status,
+        q,
+        listing_type: lt,
+        limit: String(BATCH_SIZE),
+        client_mode: clientMode ? "1" : "0",
+      });
+      if (excludeIds) qs.set("exclude_ids", excludeIds);
+      return qs;
+    }
+
+    async function loadListings(pinPropId = 0) {
+      const gen = ++propDeckGen;
+      propFetching = false;
+      syncNavChrome();
       const st = document.getElementById("stage");
       st.innerHTML = `<div class="empty">${t("listings_loading")}</div>`;
-      const resp = await fetch(`/api/listings?uid=${encodeURIComponent(uid)}&status=${encodeURIComponent(status)}&q=${encodeURIComponent(q)}`, { headers: apiHeaders() });
+      const resp = await fetch(`/api/listings?${buildListingsQuery("").toString()}`, { headers: apiHeaders() });
       const data = await resp.json();
-      const items = data.items || [];
-      if (!items.length) { st.innerHTML = `<div class="empty">${t("listings_empty")}</div>`; return; }
-      const html = items.map(p => {
+      if (gen !== propDeckGen) return;
+      if (data.lang && data.lang !== uiLang) {
+        uiLang = data.lang;
+        applyMiniAppLang();
+      }
+      propCards = data.items || [];
+      propTotal = Number(data.total ?? propCards.length);
+      propHasMore = Boolean(data.has_more);
+      propIdx = 0;
+      if (pinPropId) {
+        const foundIdx = propCards.findIndex(x => Number(x.id) === Number(pinPropId));
+        if (foundIdx >= 0) propIdx = foundIdx;
+      }
+      propPhotoIdx = 0;
+      if (listingsView === "cards" || clientMode) {
+        renderPropCard();
+      } else {
+        renderListingsList();
+      }
+    }
+
+    async function prefetchMorePropCards(advanceAfter = false) {
+      if (!propHasMore || propFetching || currentHub !== "listings" || listingsView !== "cards") return false;
+      propFetching = true;
+      const gen = propDeckGen;
+      const excludeIds = propCards.map(p => p.id).join(",");
+      let added = 0;
+      try {
+        const resp = await fetch(`/api/listings?${buildListingsQuery(excludeIds).toString()}`, { headers: apiHeaders() });
+        const data = await resp.json();
+        if (gen !== propDeckGen) return false;
+        const seen = new Set(propCards.map(p => p.id));
+        (data.items || []).forEach(it => {
+          if (!seen.has(it.id)) {
+            seen.add(it.id);
+            propCards.push(it);
+            added++;
+          }
+        });
+        propHasMore = Boolean(data.has_more);
+        if (typeof data.total === "number") propTotal = Math.max(propCards.length, data.total);
+        updateCounter();
+        if (advanceAfter && added > 0) {
+          propIdx += 1;
+          propPhotoIdx = 0;
+          renderPropCard();
+        }
+        return added > 0;
+      } catch {
+        return false;
+      } finally {
+        propFetching = false;
+      }
+    }
+
+    function openListingCardAt(index) {
+      propIdx = Math.max(0, Math.min(index, propCards.length - 1));
+      propPhotoIdx = 0;
+      setListingsView("cards");
+    }
+
+    function renderListingsList() {
+      const st = document.getElementById("stage");
+      if (!propCards.length) { st.innerHTML = `<div class="empty">${t("listings_empty")}</div>`; return; }
+      const html = propCards.map((p, i) => {
         const m2Txt = (p.gross_sqm || p.net_sqm)
           ? `${t("gross")} ${p.gross_sqm || '-'} / ${t("net")} ${p.net_sqm || '-'} m²`
           : (p.area_sqm ? `${p.area_sqm} m²` : '-');
         return `
-        <div class="prop-row" style="cursor:pointer;" onclick="openListingDetail(${p.id})">
+        <div class="prop-row" style="cursor:pointer;" onclick="openListingCardAt(${i})">
           <img class="prop-thumb" src="${p.cover_url || ''}" onerror="this.style.visibility='hidden'" />
           <div class="prop-info">
             <div class="prop-code">${p.code} • ${p.property_type} (${p.listing_type === 'kiralik' ? t("rent_lbl") : t("sale_lbl")})</div>
             <div class="title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.title}</div>
-            <div class="meta">💰 ${Number(p.price || 0).toLocaleString("tr-TR")} TL • 📐 ${m2Txt} • 📍 ${p.neighborhood || p.district || '-'}</div>
+            <div class="meta">💰 ${Number(p.price || 0).toLocaleString("tr-TR")} ${p.currency || "TL"} • 📐 ${m2Txt} • 📍 ${p.neighborhood || p.district || '-'}</div>
           </div>
+          <button class="nav-btn" type="button" onclick="event.stopPropagation();openListingDetail(${p.id})">✏️</button>
         </div>`;
       }).join("");
       st.innerHTML = `<div class="list-scroll">${html}</div>`;
     }
 
+    function renderPropCard() {
+      const st = document.getElementById("stage");
+      updateCounter();
+      if (!propCards.length) {
+        st.innerHTML = `<div class="empty">${t("empty_props_cards")}</div>`;
+        return;
+      }
+      if (propIdx >= propCards.length) propIdx = 0;
+      if (propHasMore && !propFetching && (propCards.length - 1 - propIdx) <= PREFETCH_THRESHOLD) {
+        prefetchMorePropCards(false);
+      }
+      if (propCards.length > 1) {
+        const nxt = propCards[(propIdx + 1) % propCards.length];
+        const nPh = (nxt && nxt.photo_urls && nxt.photo_urls[0]) || (nxt && nxt.cover_url) || "";
+        if (nPh) { const pre = new Image(); pre.src = nPh; }
+      }
+      const p = propCards[propIdx];
+      const photos = (p.photo_urls && p.photo_urls.length) ? p.photo_urls : (p.cover_url ? [p.cover_url] : []);
+      const labels = p.photo_labels || [];
+      if (propPhotoIdx >= photos.length) propPhotoIdx = 0;
+      const curPhoto = photos[propPhotoIdx] || "";
+      const curLbl = labels[propPhotoIdx] ? ` • ${labels[propPhotoIdx]}` : "";
+      const imgHtml = curPhoto
+        ? `<div class="img-wrap" style="cursor:zoom-in;" onclick="openLightboxProp(${propPhotoIdx})">
+             <img class="card-img" src="${curPhoto}" onerror="this.parentElement.style.display='none'" />
+             <div class="img-nav">
+               ${photos.length > 1 ? `<button onclick="shiftPhoto(-1, event)">${t("prev_photo")}</button>` : "<span></span>"}
+               <span class="img-badge">📷 ${propPhotoIdx + 1}/${photos.length}${esc(curLbl)} • ${t("tap_zoom")}</span>
+               ${photos.length > 1 ? `<button onclick="shiftPhoto(1, event)">${t("next_photo")}</button>` : "<span></span>"}
+             </div>
+           </div>`
+        : `<div class="img-wrap" style="display:flex;align-items:center;justify-content:center;"><span class="meta">${t("no_photo_yet")}</span></div>`;
+
+      const loc = [p.city, p.district, p.neighborhood].filter(Boolean).join(" / ") || "-";
+      const chips = [];
+      chips.push(`<span class="spec-chip">${p.listing_type === "kiralik" ? `🔑 ${t("rent_lbl")}` : `🏷 ${t("sale_lbl")}`} • ${esc(p.property_type || "Daire")}</span>`);
+      if (p.rooms) chips.push(`<span class="spec-chip">🛏 ${esc(p.rooms)}</span>`);
+      if (p.gross_sqm) chips.push(`<span class="spec-chip">📐 ${t("gross")}: ${p.gross_sqm} m²</span>`);
+      if (p.net_sqm) chips.push(`<span class="spec-chip">📐 ${t("net")}: ${p.net_sqm} m²</span>`);
+      if (!p.gross_sqm && !p.net_sqm && p.area_sqm) chips.push(`<span class="spec-chip">📐 ${p.area_sqm} m²</span>`);
+      if (p.floor) chips.push(`<span class="spec-chip">🏢 ${esc(p.floor)}</span>`);
+
+      const featItems = String(p.features || "").split(",").map(s => s.trim()).filter(Boolean);
+      const featHtml = featItems.length
+        ? `<div class="meta" style="margin-top:2px;font-weight:600;color:#e5c67e;">${t("lbl_features")}</div><div class="spec-chips">${featItems.map(f => `<span class="feat-chip">${esc(f)}</span>`).join("")}</div>`
+        : "";
+      const descHtml = p.description
+        ? `<div class="prop-desc"><b>${t("lbl_desc")}:</b> ${esc(p.description)}</div>`
+        : "";
+
+      let topBadges = `<span class="status-tag">${esc(p.code)} • ${esc((p.status || "").toUpperCase())}</span>`;
+      let adminBlock = "";
+      if (clientMode) {
+        topBadges = `<span class="status-tag">${esc(p.code)} • ${p.listing_type === "kiralik" ? t("rent_lbl") : t("sale_lbl")}</span>`;
+        adminBlock = `<div class="meta" style="margin-top:auto;padding-top:8px;border-top:1px solid #263144;color:#e5c67e;font-weight:600;">${t("footer_agency_present")}</div>`;
+      } else {
+        const ownBits = [p.owner_name, p.owner_phone].filter(Boolean).join(" - ");
+        const ownLine = ownBits ? `<div class="meta">${t("lbl_owner_short")}: ${esc(ownBits)}</div>` : "";
+        adminBlock = `
+          ${ownLine}
+          <div class="form-row" style="margin-top:auto;padding-top:8px;">
+            <button class="present-badge" type="button" onclick="toggleClientMode(true, ${p.id})">${t("btn_present_this")}</button>
+            <button class="act recall" type="button" onclick="openListingDetail(${p.id})">${t("btn_edit_share")}</button>
+          </div>`;
+      }
+
+      st.innerHTML = `
+        <div class="card prop-card" id="active-prop-card">
+          ${imgHtml}
+          <div class="card-body">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+              ${topBadges}
+            </div>
+            <div class="price">${p.price ? Number(p.price).toLocaleString("tr-TR") + " " + esc(p.currency || "TL") : t("no_price")}</div>
+            <div class="title">${esc(p.title)}</div>
+            <div class="meta">📍 ${esc(loc)}</div>
+            <div class="spec-chips">${chips.join("")}</div>
+            ${featHtml}
+            ${descHtml}
+            ${adminBlock}
+          </div>
+        </div>`;
+      const el = document.getElementById("active-prop-card");
+      let sx = 0;
+      el.addEventListener("touchstart", e => { sx = e.touches[0].clientX; });
+      el.addEventListener("touchend", e => {
+        const dx = e.changedTouches[0].clientX - sx;
+        if (Math.abs(dx) > 60) moveCard(dx < 0 ? 1 : -1);
+      });
+    }
+
     async function openListingDetail(propId) {
+      document.getElementById("nav-row").classList.add("hidden");
       const st = document.getElementById("stage");
       st.innerHTML = `<div class="empty">${t("detail_loading")}</div>`;
       const resp = await fetch(`/api/listings/${propId}?uid=${encodeURIComponent(uid)}`, { headers: apiHeaders() });
@@ -1030,6 +1450,7 @@
     }
 
     function openNewListing() {
+      document.getElementById("nav-row").classList.add("hidden");
       document.getElementById("stage").innerHTML = `
         <div class="card"><div class="card-body">
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1240,7 +1661,14 @@
       }
       const s = data.stats || {};
       const p = data.publish || {};
-      const tasks = (data.photo_tasks || []).map(task => `<div class="meta">📸 ${task.property_code} — ${task.property_title}</div>`).join("") || `<div class="meta">${t("photo_tasks_empty")}</div>`;
+      const w = data.weekly_report || {};
+      const wAdvs = w.advisors || [];
+      const weeklyHtml = wAdvs.map(a => `
+        <div class="meta" style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+          <span><b>${esc(a.full_name)}</b></span>
+          <span>📞 ${a.fsbo_actions || 0} • 📅 ${a.appointments || 0} • 🏠 ${a.props_added || 0} (🏆 ${a.props_sold || 0}) • 👥 ${a.reqs_added || 0}</span>
+        </div>`).join("") || `<div class="meta">${t("weekly_empty")}</div>`;
+      const tasks = (data.photo_tasks || []).map(task => `<div class="meta">📸 ${esc(task.property_code)} — ${esc(task.property_title)}</div>`).join("") || `<div class="meta">${t("photo_tasks_empty")}</div>`;
       st.innerHTML = `<div class="list-scroll">
         <div class="kpi-grid">
           <div class="kpi"><div class="kpi-num">${s.active_properties || 0}</div><div class="meta">${t("kpi_props")}</div></div>
@@ -1249,6 +1677,10 @@
           <div class="kpi"><div class="kpi-num">${s.seller_leads || 0}</div><div class="meta">${t("kpi_sellers")}</div></div>
           <div class="kpi"><div class="kpi-num">${p.pending || 0} / ${p.sent_today || 0}</div><div class="meta">${t("kpi_pub")}</div></div>
           <div class="kpi"><div class="kpi-num">${p.whatsapp_remaining ?? 50}/50</div><div class="meta">${t("kpi_wa")}</div></div>
+        </div>
+        <div class="prop-row" style="flex-direction:column;align-items:stretch;">
+          <div class="prop-code">${t("weekly_head")}</div>
+          ${weeklyHtml}
         </div>
         <div class="prop-row" style="flex-direction:column;align-items:stretch;">
           <div class="prop-code">${t("photo_tasks_head")} (${(data.photo_tasks || []).length})</div>
@@ -1262,7 +1694,9 @@
     document.getElementById("min-price").addEventListener("input", () => { clearTimeout(window._pt); window._pt = setTimeout(loadCards, 380); });
     document.getElementById("max-price").addEventListener("input", () => { clearTimeout(window._pt); window._pt = setTimeout(loadCards, 380); });
     document.getElementById("st-filter").addEventListener("change", loadListings);
+    document.getElementById("lt-filter").addEventListener("change", loadListings);
     document.getElementById("q-search").addEventListener("input", () => { clearTimeout(window._qt); window._qt = setTimeout(loadListings, 300); });
+    document.getElementById("client-q").addEventListener("input", () => { clearTimeout(window._cqt); window._cqt = setTimeout(loadListings, 300); });
     applyMiniAppLang();
     loadCards();
   </script>

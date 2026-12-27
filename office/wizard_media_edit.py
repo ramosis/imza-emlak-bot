@@ -56,7 +56,7 @@ from services.media_generator import (
     generate_sold_card,
 )
 from services.notifier import notify_admins, notify_matching_customers, notify_price_drop_customers
-from services.telegram_media import cleanup_paths, download_media_to_temp, has_media_source
+from services.telegram_media import cleanup_paths, download_media_to_temp, has_media_source, resolve_reels_music_to_temp
 
 logger = logging.getLogger(__name__)
 from office.ui import (
@@ -177,10 +177,16 @@ async def custom_reels_go(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 photos.append(dest)
 
         reels_theme = context.user_data.get("reels_theme", DEFAULT_THEME)
+        music_choice = context.user_data.get("reels_music", "default")
+        music_path, mute_music = await resolve_reels_music_to_temp(context.bot, music_choice, db, tmp_dir)
         if video_path:
-            out_video = await asyncio.to_thread(generate_reels_from_video, prop, video_path, theme=reels_theme)
+            out_video = await asyncio.to_thread(
+                generate_reels_from_video, prop, video_path, theme=reels_theme, music_path=music_path, mute=mute_music
+            )
         else:
-            out_video = await asyncio.to_thread(generate_reels_from_photos, prop, photos, theme=reels_theme)
+            out_video = await asyncio.to_thread(
+                generate_reels_from_photos, prop, photos, theme=reels_theme, music_path=music_path, mute=mute_music
+            )
 
         sent_v = await context.bot.send_video(
             chat_id=query.message.chat_id,

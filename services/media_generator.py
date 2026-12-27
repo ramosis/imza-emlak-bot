@@ -988,6 +988,8 @@ def generate_reels_from_photos(
     photo_items: List[Any],
     seconds_per_photo: float = 2.6,
     theme: str = DEFAULT_THEME,
+    music_path: Optional[Path] = None,
+    mute: bool = False,
 ) -> Path:
     """
     Sinematik Intro -> Temiz Oda Kareleri -> Marka Kapanış (Outro) kurgulu,
@@ -1076,8 +1078,8 @@ def generate_reels_from_photos(
             durations.append(dur)
 
         # Klipleri yumuşak xfade geçişleriyle birleştir
-        music_path = settings.reels_music_path
-        has_music = music_path.exists()
+        chosen_music = None if mute else (music_path if music_path is not None else settings.reels_music_path)
+        has_music = bool(chosen_music and Path(chosen_music).exists())
 
         if len(clip_paths) == 1:
             shutil.copyfile(clip_paths[0], out_path)
@@ -1087,7 +1089,7 @@ def generate_reels_from_photos(
         for cp in clip_paths:
             cmd_merge.extend(["-i", str(cp)])
         if has_music:
-            cmd_merge.extend(["-i", str(music_path)])
+            cmd_merge.extend(["-stream_loop", "-1", "-i", str(chosen_music)])
 
         filter_parts: List[str] = []
         for i in range(len(clip_paths)):
@@ -1131,6 +1133,8 @@ def generate_reels_from_video(
     prop: Dict[str, Any],
     video_path: Path,
     theme: str = DEFAULT_THEME,
+    music_path: Optional[Path] = None,
+    mute: bool = False,
 ) -> Path:
     """
     Danışmanın çektiği ham videoyu 1080x1920 dikey Reels formatına uyarlayıp
@@ -1138,6 +1142,8 @@ def generate_reels_from_video(
     """
     ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
     out_path = OUTPUT_DIR / f"{prop['code']}_reels_video_{theme}.mp4"
+    chosen_music = None if mute else (music_path if music_path is not None else settings.reels_music_path)
+    has_music = bool(chosen_music and Path(chosen_music).exists())
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="emlak_vid_"))
     try:
@@ -1152,17 +1158,25 @@ def generate_reels_from_video(
             "-y",
             "-i", str(video_path),
             "-i", str(overlay_png),
-            "-filter_complex", filter_complex,
-            "-map", "[outv]",
-            "-map", "0:a?",
-            "-c:v", "libx264",
-            "-preset", "veryfast",
-            "-crf", "22",
-            "-c:a", "aac",
-            "-b:a", "128k",
-            "-movflags", "+faststart",
-            str(out_path),
         ]
+        if has_music:
+            cmd.extend(["-stream_loop", "-1", "-i", str(chosen_music)])
+        cmd.extend(["-filter_complex", filter_complex, "-map", "[outv]"])
+        if mute:
+            cmd.append("-an")
+        elif has_music:
+            cmd.extend(["-map", "2:a:0", "-c:a", "aac", "-b:a", "128k", "-shortest"])
+        else:
+            cmd.extend(["-map", "0:a?", "-c:a", "aac", "-b:a", "128k"])
+        cmd.extend(
+            [
+                "-c:v", "libx264",
+                "-preset", "veryfast",
+                "-crf", "22",
+                "-movflags", "+faststart",
+                str(out_path),
+            ]
+        )
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return out_path
     finally:

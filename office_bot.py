@@ -68,6 +68,7 @@ from office.cb_studio import handle_studio_callbacks
 from office.ui import (
     ADD_MORE_MEDIA,
     ASSIGN_REGIONS_TEXT,
+    AUTH_NO_INPUT,
     CUSTOM_REELS_MEDIA,
     EDIT_PROP_VALUE,
     F_OWNER,
@@ -77,6 +78,7 @@ from office.ui import (
     F_REMINDER,
     F_STATUS,
     F_URL_OR_DIST,
+    MUSIC_UPLOAD,
     P_AREA,
     P_CITY,
     P_DISTRICT,
@@ -109,8 +111,11 @@ from office.ui import (
     cancel_conv,
     cmd_id,
     cmd_publish_stats,
+    cmd_set_auth_no,
     cmd_start,
+    cmd_weekly_report,
     handle_channel_bind,
+    load_runtime_settings,
     wiz_back,
 )
 from office.wizard_add_prop import (
@@ -161,6 +166,10 @@ from office.wizards_crm import (
     add_req_prop_type,
     add_req_rooms,
     add_req_start,
+    adm_auth_no_save,
+    adm_auth_no_start,
+    adm_music_up_save,
+    adm_music_up_start,
     adm_regions_txt_save,
     adm_regions_txt_start,
     fsbo_add_start,
@@ -499,10 +508,18 @@ def build_office_app() -> Application:
     )
 
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE, _track_incoming_middleware), group=-1)
-    app.add_handler(MessageHandler(filters.UpdateType.CHANNEL_POST & filters.TEXT, handle_channel_bind))
+    app.add_handler(
+        MessageHandler(
+            filters.UpdateType.CHANNEL_POST & (filters.TEXT | filters.AUDIO | filters.Document.ALL),
+            handle_channel_bind,
+        )
+    )
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("id", cmd_id))
     app.add_handler(CommandHandler("publish_stats", cmd_publish_stats))
+    app.add_handler(CommandHandler("rapor", cmd_weekly_report))
+    app.add_handler(CommandHandler("yetki_belgesi", cmd_set_auth_no))
+    load_runtime_settings()
     app.add_handler(reg_conv)
     app.add_handler(fsbo_conv)
     app.add_handler(add_prop_conv)
@@ -511,7 +528,28 @@ def build_office_app() -> Application:
     app.add_handler(edit_prop_conv)
     app.add_handler(add_req_conv)
     app.add_handler(search_conv)
-    app.add_handler(CallbackQueryHandler(handle_callbacks))
+    auth_no_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(adm_auth_no_start, pattern="^adm:auth_no$")],
+        states={
+            AUTH_NO_INPUT: [MessageHandler(filters.TEXT & ~filters.COMMAND, adm_auth_no_save)],
+        },
+        fallbacks=[
+            CallbackQueryHandler(cancel_conv, pattern="^cancel$"),
+            CommandHandler("iptal", cancel_conv),
+        ],
+        per_message=False,
+    )
+    music_upload_conv = ConversationHandler(
+        entry_points=[CallbackQueryHandler(adm_music_up_start, pattern="^adm:music_up$")],
+        states={
+            MUSIC_UPLOAD: [MessageHandler(filters.AUDIO | filters.Document.ALL, adm_music_up_save)],
+        },
+        fallbacks=[
+            CallbackQueryHandler(cancel_conv, pattern="^cancel$"),
+            CommandHandler("iptal", cancel_conv),
+        ],
+        per_message=False,
+    )
     assign_regions_conv = ConversationHandler(
         entry_points=[CallbackQueryHandler(adm_regions_txt_start, pattern="^adm:regions_txt:")],
         states={
@@ -524,8 +562,11 @@ def build_office_app() -> Application:
         per_message=False,
     )
 
-    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_quick_url))
+    app.add_handler(auth_no_conv)
+    app.add_handler(music_upload_conv)
     app.add_handler(assign_regions_conv)
+    app.add_handler(CallbackQueryHandler(handle_callbacks))
+    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_quick_url))
     return app
 
 

@@ -66,6 +66,7 @@ from office.ui import (
     _main_menu_keyboard,
     _property_actions_keyboard,
     _safe_edit_or_send,
+    format_weekly_report_html,
 )
 
 
@@ -276,43 +277,27 @@ async def handle_admin_callbacks(query, data: str, update: Update, context: Cont
         new_status = "approved" if action == "approve" else "revoked"
         db.set_agent_status(target_id, new_status)
         try:
+            target_lang = _lang_for(target_id)
             if new_status == "approved":
-                invite_lines: List[str] = []
-                if settings.raw_archive_channel_id:
-                    try:
-                        inv = await context.bot.create_chat_invite_link(chat_id=settings.raw_archive_channel_id)
-                        invite_lines.append(f"• 📥 Ham Medya Arşivi: {inv.invite_link}")
-                    except Exception as exc:
-                        logger.warning("Ham arşiv davet linki oluşturulamadı: %s", exc)
-                if settings.processed_archive_channel_id:
-                    try:
-                        inv = await context.bot.create_chat_invite_link(chat_id=settings.processed_archive_channel_id)
-                        invite_lines.append(f"• ✨ Hazır İçerik & Reels: {inv.invite_link}")
-                    except Exception as exc:
-                        logger.warning("Hazır içerik davet linki oluşturulamadı: %s", exc)
-                if settings.review_channel_id:
-                    try:
-                        inv = await context.bot.create_chat_invite_link(chat_id=settings.review_channel_id)
-                        invite_lines.append(f"• 🔍 İlan İnceleme Kanalı: {inv.invite_link}")
-                    except Exception as exc:
-                        logger.warning("İnceleme kanalı davet linki oluşturulamadı: %s", exc)
-                inv_block = (
-                    "\n\n<b>Arşiv Kanallarımıza Katılın:</b>\n" + "\n".join(invite_lines)
-                    if invite_lines
-                    else ""
-                )
                 await context.bot.send_message(
                     chat_id=target_id,
-                    text=(
+                    text=ui_t(
+                        target_lang,
                         f"✅ <b>{settings.office_name}</b> danışman kaydınız onaylandı! "
-                        f"/start yazarak panele erişebilirsiniz.{inv_block}"
+                        "/start yazarak panele erişebilirsiniz.",
+                        f"✅ Ihre Berater-Registrierung bei <b>{settings.office_name}</b> wurde freigegeben! "
+                        "Senden Sie /start, um das Panel zu öffnen.",
                     ),
                     parse_mode=ParseMode.HTML,
                 )
             else:
                 await context.bot.send_message(
                     chat_id=target_id,
-                    text="⛔ Ofis botu erişiminiz yönetici tarafından kapatılmıştır.",
+                    text=ui_t(
+                        target_lang,
+                        "⛔ Ofis botu erişiminiz yönetici tarafından kapatılmıştır.",
+                        "⛔ Ihr Zugriff auf den Büro-Bot wurde vom Administrator deaktiviert.",
+                    ),
                 )
         except Exception:
             pass
@@ -395,12 +380,20 @@ async def handle_admin_callbacks(query, data: str, update: Update, context: Cont
             f"\n📥 Roh-Medien-Archiv: {raw_ch}\n✨ Fertiges Content-Archiv: {proc_ch}",
         )
         kb_rows = [
+            [InlineKeyboardButton("📈 Haftalık Rapor", callback_data="menu:weekly_report")],
             [InlineKeyboardButton("🤝 Satıcı Başvurularını Gör", callback_data="menu:seller_leads")],
         ]
-        if db.is_admin(query.from_user.id) and pending_dels:
+        if db.is_admin(query.from_user.id):
             kb_rows.append(
-                [InlineKeyboardButton(f"🗑 Silme Taleplerini Gör ({len(pending_dels)})", callback_data="menu:del_reqs")]
+                [
+                    InlineKeyboardButton("🎵 Reels Müzik Kütüphanesi", callback_data="adm:music"),
+                    InlineKeyboardButton("🪪 Yetki Belge No", callback_data="adm:auth_no"),
+                ]
             )
+            if pending_dels:
+                kb_rows.append(
+                    [InlineKeyboardButton(f"🗑 Silme Taleplerini Gör ({len(pending_dels)})", callback_data="menu:del_reqs")]
+                )
         kb_rows.extend(
             [
                 [InlineKeyboardButton("💾 Veritabanını Telegram'a Yedekle", callback_data="menu:backup_db")],
@@ -564,6 +557,85 @@ async def handle_admin_callbacks(query, data: str, update: Update, context: Cont
             admin_msg,
             context=context,
             reply_markup=_main_menu_keyboard(query.from_user.id),
+            parse_mode=ParseMode.HTML,
+        )
+        return True
+
+    if data == "menu:weekly_report":
+        uid = query.from_user.id
+        lang = _lang_for(uid)
+        rep = db.get_weekly_performance(days=7)
+        kb = _kb_for(
+            uid,
+            InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("🔄 Yenile", callback_data="menu:weekly_report")],
+                    [InlineKeyboardButton("⬅️ Ofis Özeti", callback_data="menu:stats")],
+                    [InlineKeyboardButton("🏠 Ana Menü", callback_data="menu:home")],
+                ]
+            ),
+        )
+        await _safe_edit_or_send(
+            query,
+            format_weekly_report_html(rep, lang=lang),
+            context=context,
+            reply_markup=kb,
+            parse_mode=ParseMode.HTML,
+        )
+        return True
+
+    if data == "adm:music" or data.startswith("adm:music_def:") or data.startswith("adm:music_del:"):
+        uid = query.from_user.id
+        if not db.is_admin(uid):
+            return True
+        lang = _lang_for(uid)
+        if data.startswith("adm:music_def:"):
+            tid = int(data.split(":")[2])
+            db.set_default_music_track(tid)
+        elif data.startswith("adm:music_del:"):
+            tid = int(data.split(":")[2])
+            db.delete_music_track(tid)
+
+        tracks = db.list_music_tracks(limit=25)
+        ch_txt = (
+            f"<code>{settings.music_channel_id}</code>"
+            if settings.music_channel_id
+            else ui_t(lang, "<i>Bağlı değil (Kanalda /muzik_kanali yazın)</i>", "<i>Nicht verknüpft (/muzik_kanali im Kanal schreiben)</i>")
+        )
+        lines = [
+            ui_t(lang, "🎵 <b>Reels Telifsiz Müzik Kütüphanesi (Zero-Disk)</b>", "🎵 <b>Reels Musikbibliothek (Zero-Disk)</b>"),
+            ui_t(lang, f"Müzik Kanalı: {ch_txt}", f"Musikkanal: {ch_txt}"),
+            ui_t(
+                lang,
+                "<i>Kanalınıza attığınız tüm MP3/sesler otomatik olarak Reels stüdyosuna eklenir.</i>",
+                "<i>Alle MP3s im Musikkanal werden automatisch für das Reels-Studio erfasst.</i>",
+            ),
+            "",
+        ]
+        rows: List[List[InlineKeyboardButton]] = [
+            [InlineKeyboardButton("➕ MP3 / Ses Yükle", callback_data="adm:music_up")]
+        ]
+        if not tracks:
+            lines.append(ui_t(lang, "<i>Henüz müzik parçası yok.</i>", "<i>Noch keine Musikstücke vorhanden.</i>"))
+        for tr in tracks[:12]:
+            star = "⭐ " if tr.get("is_default") else "🎵 "
+            dur = f" ({tr['duration']}sn)" if tr.get("duration") else ""
+            lines.append(f"{star}<b>{tr['title']}</b>{dur}")
+            row_btns = []
+            if not tr.get("is_default"):
+                row_btns.append(
+                    InlineKeyboardButton(f"⭐ Varsayılan: {tr['title'][:14]}", callback_data=f"adm:music_def:{tr['id']}")
+                )
+            else:
+                row_btns.append(InlineKeyboardButton(f"✅ Varsayılan ({tr['title'][:12]})", callback_data="adm:music"))
+            row_btns.append(InlineKeyboardButton("🗑 Sil", callback_data=f"adm:music_del:{tr['id']}"))
+            rows.append(row_btns)
+        rows.append([InlineKeyboardButton("⬅️ İstatistikler & Ayarlar", callback_data="menu:stats")])
+        await _safe_edit_or_send(
+            query,
+            "\n".join(lines),
+            context=context,
+            reply_markup=_kb_for(uid, InlineKeyboardMarkup(rows)),
             parse_mode=ParseMode.HTML,
         )
         return True

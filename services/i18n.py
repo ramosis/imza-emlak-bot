@@ -106,6 +106,15 @@ BUTTON_DE: Dict[str, str] = {
     "⚡ Hızlı Reels (WC/Kiler Hariç)": "⚡ Quick-Reels (ohne WC/Abst.)",
     "⬅️ Reels Menüsüne Dön": "⬅️ Zurück zum Reels-Menü",
     "🎬 Gönderdiklerimle Reels Üret": "🎬 Reels mit Uploads erstellen",
+    "🔇 Müziği Kapat (Sessiz)": "🔇 Ohne Ton (Stumm)",
+    "🔊 Varsayılan Müziği Kullan": "🔊 Standard-Musik verwenden",
+    "📈 Haftalık Rapor": "📈 Wochenbericht",
+    "🎵 Reels Müzikleri": "🎵 Reels-Musik",
+    "🎵 Müzik Ekle (MP3 At)": "🎵 Musik hochladen (MP3)",
+    "🏛 Yetki Belgesi No": "🏛 Gewerbeerlaubnis-Nr.",
+    "🇹🇷 Türkçe Metin": "🇹🇷 Türkisch",
+    "🇩🇪 Deutsch Text": "🇩🇪 Deutsch",
+    "🇬🇧 English Text": "🇬🇧 Englisch",
 
     # Sosyal Medya Kuyruğu
     "📸 Instagram": "📸 Instagram",

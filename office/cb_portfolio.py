@@ -425,30 +425,47 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
 
 
     if data.startswith("prop:texts:"):
-        prop_id = int(data.split(":")[2])
+        parts = data.split(":")
+        prop_id = int(parts[2])
+        lang_req = parts[3] if len(parts) > 3 else (_lang_for(query.from_user.id) or "tr")
         prop = db.get_property(prop_id)
         if not prop:
             return True
-        pack = generate_social_pack(prop)
+        pack = generate_social_pack(prop, lang=lang_req)
         chat_id = query.message.chat_id
         warn_prefix = (
             "⚠️ <i>Hatırlatma: Sosyal medyada paylaşmadan önce portföy kartındaki <b>✏️ Düzenle</b> menüsünden EİDS kodu veya doğrulanmış ilan linkini eklemeniz mevzuat açısından önemlidir.</i>\n\n"
             if pack.get("eids_warning")
             else ""
         )
+        lang_tag = {"tr": "TR", "de": "DE", "en": "EN"}.get(pack.get("lang", "tr"), "TR")
+        lang_kb = _kb_for(
+            query.from_user.id,
+            InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton("🇹🇷 TR", callback_data=f"prop:texts:{prop_id}:tr"),
+                        InlineKeyboardButton("🇩🇪 DE", callback_data=f"prop:texts:{prop_id}:de"),
+                        InlineKeyboardButton("🇬🇧 EN", callback_data=f"prop:texts:{prop_id}:en"),
+                    ],
+                    [InlineKeyboardButton("⬅️ Portföy Kartına Dön", callback_data=f"prop:view:{prop_id}")],
+                ]
+            ),
+        )
         await context.bot.send_message(
             chat_id=chat_id,
-            text=f"{warn_prefix}📸 <b>INSTAGRAM POST / REELS AÇIKLAMASI</b>\n\n<code>{pack['instagram']}</code>",
+            text=f"{warn_prefix}📸 <b>INSTAGRAM POST / REELS AÇIKLAMASI ({lang_tag})</b>\n\n<code>{pack['instagram']}</code>",
             parse_mode=ParseMode.HTML,
         )
         await context.bot.send_message(
             chat_id=chat_id,
-            text=f"💬 <b>WHATSAPP MÜŞTERİ PAYLAŞIM METNİ</b>\n\n<code>{pack['whatsapp']}</code>",
+            text=f"💬 <b>WHATSAPP MÜŞTERİ PAYLAŞIM METNİ ({lang_tag})</b>\n\n<code>{pack['whatsapp']}</code>",
             parse_mode=ParseMode.HTML,
         )
         await context.bot.send_message(
             chat_id=chat_id,
-            text=f"🌐 <b>İLAN SİTESİ (SAHİBİNDEN / HEPSİEMLAK) METNİ</b>\n\n<code>{pack['portal']}</code>",
+            text=f"🌐 <b>İLAN SİTESİ (SAHİBİNDEN / HEPSİEMLAK) METNİ ({lang_tag})</b>\n\n<code>{pack['portal']}</code>",
+            reply_markup=lang_kb,
             parse_mode=ParseMode.HTML,
         )
         return True

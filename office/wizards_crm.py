@@ -61,6 +61,7 @@ from services.telegram_media import cleanup_paths, download_media_to_temp, has_m
 logger = logging.getLogger(__name__)
 from office.ui import (
     ASSIGN_REGIONS_TEXT,
+    AUTH_NO_INPUT,
     F_OWNER,
     F_PHONE,
     F_PRICE,
@@ -69,6 +70,7 @@ from office.ui import (
     F_STATUS,
     F_URL_OR_DIST,
     LAND_TYPES,
+    MUSIC_UPLOAD,
     REG_NAME,
     REG_PHONE,
     R_LISTING_TYPE,
@@ -644,6 +646,137 @@ async def adm_regions_txt_save(update: Update, context: ContextTypes.DEFAULT_TYP
         reply_markup=_kb_for(
             uid,
             InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Danışmana Dön", callback_data=f"adm:agent:{target_id}")]]),
+        ),
+        parse_mode=ParseMode.HTML,
+    )
+    return ConversationHandler.END
+
+
+async def adm_auth_no_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    if not query or not db.is_admin(query.from_user.id):
+        return ConversationHandler.END
+    await query.answer()
+    uid = query.from_user.id
+    lang = _lang_for(uid)
+    cur = settings.office_auth_no or ui_t(lang, "Tanımlı değil", "Nicht festgelegt")
+    await query.edit_message_text(
+        ui_t(
+            lang,
+            f"🪪 <b>Taşınmaz Ticareti Yetki Belge No</b>\n\nMevcut değer: <code>{cur}</code>\n"
+            "Yeni belge numarasını yazın (kaldırmak için <code>temizle</code> yazın):",
+            f"🪪 <b>Gewerbeerlaubnis-Nr.</b>\n\nAktueller Wert: <code>{cur}</code>\n"
+            "Neue Nummer eingeben (zum Löschen <code>temizle</code> schreiben):",
+        ),
+        reply_markup=_cancel_kb(uid),
+        parse_mode=ParseMode.HTML,
+    )
+    return AUTH_NO_INPUT
+
+
+async def adm_auth_no_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    uid = update.effective_user.id if update.effective_user else 0
+    if not db.is_admin(uid) or not update.message:
+        return ConversationHandler.END
+    lang = _lang_for(uid)
+    raw = (update.message.text or "").strip()
+    clean_val = "" if raw.lower() in ("temizle", "sil", "clear", "-") else raw[:40]
+    settings.office_auth_no = clean_val
+    update_env_var("OFFICE_AUTH_NO", clean_val)
+    db.set_app_setting("office_auth_no", clean_val)
+    await update.message.reply_text(
+        ui_t(
+            lang,
+            f"✅ Taşınmaz Ticareti Yetki Belge No güncellendi: <b>{clean_val or 'Temizlendi'}</b>",
+            f"✅ Gewerbeerlaubnis-Nr. aktualisiert: <b>{clean_val or 'Gelöscht'}</b>",
+        ),
+        reply_markup=_kb_for(
+            uid,
+            InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ İstatistikler & Ayarlar", callback_data="menu:stats")]]),
+        ),
+        parse_mode=ParseMode.HTML,
+    )
+    return ConversationHandler.END
+
+
+async def adm_music_up_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    if not query or not db.is_admin(query.from_user.id):
+        return ConversationHandler.END
+    await query.answer()
+    uid = query.from_user.id
+    lang = _lang_for(uid)
+    await query.edit_message_text(
+        ui_t(
+            lang,
+            "🎵 <b>Reels Fon Müziği Yükle (Zero-Disk)</b>\n\n"
+            "Şimdi bu sohbete bir <b>MP3 / Ses dosyası</b> gönderin.\n"
+            "Dosya sunucuda tutulmaz, Telegram dosya kimliği ile Reels Stüdyosu kütüphanesine kaydedilir.\n"
+            "<i>İsterseniz müzik kanalı içinde <code>/muzik_kanali</code> yazarak otomatik arşivlemeyi de kullanabilirsiniz.</i>",
+            "🎵 <b>Reels-Musik hochladen (Zero-Disk)</b>\n\n"
+            "Senden Sie jetzt eine <b>MP3- / Audiodatei</b> in diesen Chat.\n"
+            "Die Datei wird nicht auf dem Server gespeichert, sondern per Telegram-File-ID registriert.",
+        ),
+        reply_markup=_cancel_kb(uid),
+        parse_mode=ParseMode.HTML,
+    )
+    return MUSIC_UPLOAD
+
+
+async def adm_music_up_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    uid = update.effective_user.id if update.effective_user else 0
+    if not db.is_admin(uid) or not update.message:
+        return ConversationHandler.END
+    lang = _lang_for(uid)
+    msg = update.message
+    media_obj = msg.audio or msg.document
+    if not media_obj:
+        await msg.reply_text(
+            ui_t(lang, "Lütfen geçerli bir MP3 veya ses dosyası gönderin.", "Bitte eine gültige Audio-/MP3-Datei senden.")
+        )
+        return MUSIC_UPLOAD
+    mime = (getattr(media_obj, "mime_type", None) or "").lower()
+    fname = (getattr(media_obj, "file_name", None) or "").lower()
+    if not msg.audio and not (mime.startswith("audio/") or fname.endswith((".mp3", ".m4a", ".wav", ".ogg", ".aac"))):
+        await msg.reply_text(
+            ui_t(lang, "Lütfen ses formatında bir dosya (MP3/M4A/WAV/OGG) gönderin.", "Bitte eine Audiodatei (MP3/M4A/WAV/OGG) senden.")
+        )
+        return MUSIC_UPLOAD
+    raw_title = (
+        getattr(media_obj, "title", None)
+        or getattr(media_obj, "file_name", None)
+        or msg.caption
+        or f"Fon Müziği #{msg.message_id}"
+    )
+    title = str(raw_title).strip()[:80]
+    duration = int(getattr(media_obj, "duration", 0) or 0)
+    has_default = db.get_default_music_track() is not None
+    track = db.upsert_music_track(
+        title=title,
+        telegram_file_id=media_obj.file_id,
+        channel_message_id=msg.message_id,
+        duration=duration,
+        is_default=(not has_default),
+        added_by=uid,
+    )
+    if settings.music_channel_id:
+        try:
+            await context.bot.send_audio(
+                chat_id=settings.music_channel_id,
+                audio=media_obj.file_id,
+                caption=f"🎵 {track['title']}",
+            )
+        except Exception:
+            pass
+    await msg.reply_text(
+        ui_t(
+            lang,
+            f"✅ <b>{track['title']}</b> Reels müzik kütüphanesine eklendi! (Zero-Disk)",
+            f"✅ <b>{track['title']}</b> zur Reels-Musikbibliothek hinzugefügt! (Zero-Disk)",
+        ),
+        reply_markup=_kb_for(
+            uid,
+            InlineKeyboardMarkup([[InlineKeyboardButton("🎵 Müzik Kütüphanesini Aç", callback_data="adm:music")]]),
         ),
         parse_mode=ParseMode.HTML,
     )

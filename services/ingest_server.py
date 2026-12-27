@@ -227,56 +227,15 @@ async def _notify_ingested(
     updated_items: List[Dict[str, Any]],
     skipped: int,
 ) -> None:
-    if not office_app or not target_id:
+    if not office_app:
         return
-    if not added_items and not updated_items:
+    if not added_items:
         return
-
-    lines: List[str] = []
-    inactive_upd = [x for x in updated_items if x.get("status") == "yayinda_degil"]
-    active_upd = [x for x in updated_items if x.get("status") != "yayinda_degil"]
-    if added_items:
-        lines.append(f"📞 <b>Tarayıcıdan {len(added_items)} Yeni FSBO İlanı Geldi!</b>")
-    if active_upd:
-        lines.append(f"🔄 <b>{len(active_upd)} FSBO İlanının Detay / Fotoğrafı Güncellendi!</b>")
-    if inactive_upd:
-        lines.append(f"🔴 <b>{len(inactive_upd)}</b> yayından kalkmış ilan listeden düşüldü.")
-    if skipped:
-        lines.append(f"<i>({skipped} ilan zaten güncel)</i>")
-    lines.append("")
-    combined = added_items + active_upd
-    for item in combined[:6]:
-        title = item.get("title") or item.get("owner_name") or "FSBO İlanı"
-        price_str = format_price(item["price"]) if item.get("price") else "-"
-        contact_bits = " | ".join(
-            x for x in [item.get("advertiser_name"), item.get("phone")] if x
-        )
-        extra = f" | 👤 {contact_bits}" if contact_bits else ""
-        lines.append(f"• <b>{title[:48]}</b> — {price_str}{extra}")
-    if len(combined) > 6:
-        lines.append(f"<i>...ve {len(combined) - 6} ilan daha</i>")
-
-    buttons: List[List[InlineKeyboardButton]] = [
-        [
-            InlineKeyboardButton("🆕 İncelenmemiş FSBO'lar", callback_data="fsbo:unreviewed"),
-            InlineKeyboardButton("🏘 Mahalle Ara", callback_data="fsbo:nb_list"),
-        ]
-    ]
 
     if settings.review_channel_id:
         for item in added_items:
             if not db.is_agency_item(item):
                 await post_fsbo_item_to_channel(office_app.bot, item)
-
-    try:
-        await office_app.bot.send_message(
-            chat_id=target_id,
-            text="\n".join(lines),
-            reply_markup=InlineKeyboardMarkup(buttons),
-            parse_mode=ParseMode.HTML,
-        )
-    except Exception as exc:
-        logger.warning("FSBO ingest bildirimi gönderilemedi: %s", exc)
 
 
 def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional[ThreadingHTTPServer]:
@@ -406,30 +365,91 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         return
                     media = db.get_property_media(prop_id)
                     for m in media:
-                        m["public_url"] = build_public_media_url(m["id"])
+                        m["public_url"] = f"/media/prop/{int(m['id'])}"
+                        m["external_url"] = build_public_media_url(m["id"])
                     pub_hist = db.list_property_publish_history(prop_id)
                     self._send_json(200, {"ok": True, "item": {**prop, "media": media, "publish_history": pub_hist}})
                     return
+                lang = db.get_agent_lang(auth_uid)
                 status_f = ((qs.get("status") or ["aktif"])[0] or "").strip() or None
                 if status_f == "all":
                     status_f = None
                 lt_f = ((qs.get("listing_type") or [""])[0] or "").strip() or None
                 pt_f = ((qs.get("property_type") or [""])[0] or "").strip().lower()
+                nb_f = ((qs.get("nb") or [""])[0] or "").strip().lower()
+                rooms_f = ((qs.get("rooms") or [""])[0] or "").strip()
                 q_f = ((qs.get("q") or [""])[0] or "").strip() or None
-                max_p = int((qs.get("max_price") or ["0"])[0] or 0) or None
-                props = db.list_properties(status=status_f, listing_type=lt_f, max_price=max_p, query=q_f, limit=80)
+                try:
+                    min_p = int((qs.get("min_price") or ["0"])[0] or 0)
+                except ValueError:
+                    min_p = 0
+                try:
+                    max_p = int((qs.get("max_price") or ["0"])[0] or 0)
+                except ValueError:
+                    max_p = 0
+                try:
+                    limit_req = int((qs.get("limit") or ["25"])[0] or 25)
+                except ValueError:
+                    limit_req = 25
+                limit_req = max(0, min(100, limit_req))
+                exclude_raw = ((qs.get("exclude_ids") or [""])[0] or "").strip()
+                exclude_ids = {
+                    int(tok.strip())
+                    for tok in exclude_raw.split(",")
+                    if tok.strip().isdigit()
+                }
+                client_mode = ((qs.get("client_mode") or ["0"])[0] or "0").strip() == "1"
+
+                props = db.list_properties(
+                    status=status_f,
+                    listing_type=lt_f,
+                    max_price=max_p or None,
+                    query=q_f,
+                    limit=0,
+                )
                 if pt_f:
                     props = [p for p in props if pt_f in (p.get("property_type") or "").lower()]
+                if min_p > 0:
+                    props = [p for p in props if int(p.get("price") or 0) >= min_p]
+                if nb_f:
+                    props = [
+                        p
+                        for p in props
+                        if nb_f in tr_norm(f"{p.get('neighborhood', '')} {p.get('district', '')}")
+                    ]
+                if rooms_f:
+                    props = [p for p in props if rooms_match(str(p.get("rooms") or ""), rooms_f)]
+
+                total_matching = len(props)
+                remaining_props = [p for p in props if int(p["id"]) not in exclude_ids] if exclude_ids else props
+                page_props = remaining_props[:limit_req] if limit_req > 0 else remaining_props
+                has_more = bool(limit_req > 0 and len(remaining_props) > len(page_props))
+
                 enriched = []
-                for p in props:
+                for p in page_props:
                     media = db.get_property_media(p["id"])
                     photos = [m for m in media if m.get("media_type") == "photo"]
+                    videos = [m for m in media if m.get("media_type") == "video"]
                     p_copy = dict(p)
+                    if client_mode:
+                        for secret_k in ("owner_name", "owner_phone", "owner_notes", "eids_code", "portal_url"):
+                            p_copy.pop(secret_k, None)
                     p_copy["media_count"] = len(media)
-                    p_copy["cover_url"] = build_public_media_url(photos[0]["id"]) if photos else ""
-                    p_copy["photo_urls"] = [build_public_media_url(m["id"]) for m in photos[:8]]
+                    p_copy["video_count"] = len(videos)
+                    p_copy["cover_url"] = f"/media/prop/{int(photos[0]['id'])}" if photos else ""
+                    p_copy["photo_urls"] = [f"/media/prop/{int(m['id'])}" for m in photos[:15]]
+                    p_copy["photo_labels"] = [str(m.get("room_label") or "") for m in photos[:15]]
                     enriched.append(p_copy)
-                self._send_json(200, {"ok": True, "items": enriched})
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "items": enriched,
+                        "total": total_matching,
+                        "has_more": has_more,
+                        "lang": lang,
+                    },
+                )
             elif path_only == "/api/swipe-cards":
                 qs = parse_qs(urlparse(self.path).query)
                 uid_q = int((qs.get("uid") or ["0"])[0] or 0)
@@ -737,6 +757,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 stats = db.get_stats()
                 pub = db.get_publish_stats()
                 tasks = db.list_photo_tasks(auth_uid)
+                weekly = db.get_weekly_performance(days=7)
                 self._send_json(
                     200,
                     {
@@ -745,6 +766,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "stats": stats,
                         "publish": pub,
                         "photo_tasks": tasks[:20],
+                        "weekly_report": weekly,
                         "is_admin": db.is_admin(auth_uid),
                         "my_regions": db.get_agent_regions(auth_uid),
                         "lang": db.get_agent_lang(auth_uid),

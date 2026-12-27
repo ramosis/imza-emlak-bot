@@ -244,12 +244,44 @@ async def _track_incoming_middleware(update: Update, context: ContextTypes.DEFAU
 
 
 async def handle_channel_bind(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Özel kanallarda /ham_arsiv veya /islenmis_arsiv yazınca kanal ID'sini otomatik .env'ye bağlar."""
+    """Özel kanallarda /ham_arsiv, /islenmis_arsiv, /muzik_kanali ve ses dosyalarını otomatik bağlar/arşivler."""
     post = update.channel_post
-    if not post or not post.text:
+    if not post:
+        return
+    chat_id = post.chat_id
+    media_obj = post.audio or post.document
+    if media_obj and settings.music_channel_id and chat_id == settings.music_channel_id:
+        mime = (getattr(media_obj, "mime_type", None) or "").lower()
+        fname = (getattr(media_obj, "file_name", None) or "").lower()
+        if post.audio or mime.startswith("audio/") or fname.endswith((".mp3", ".m4a", ".wav", ".ogg", ".aac")):
+            raw_title = (
+                getattr(media_obj, "title", None)
+                or getattr(media_obj, "file_name", None)
+                or post.caption
+                or f"Parça #{post.message_id}"
+            )
+            title = str(raw_title).strip()[:80]
+            duration = int(getattr(media_obj, "duration", 0) or 0)
+            track = db.upsert_music_track(
+                title=title,
+                telegram_file_id=media_obj.file_id,
+                channel_message_id=post.message_id,
+                duration=duration,
+                added_by=0,
+            )
+            try:
+                await context.bot.send_message(
+                    chat_id=chat_id,
+                    text=f"🎵 <b>Reels kütüphanesine eklendi:</b> <code>{track['title']}</code> (Zero-Disk)",
+                    parse_mode=ParseMode.HTML,
+                    disable_notification=True,
+                )
+            except Exception:
+                pass
+            return
+    if not post.text:
         return
     cmd = post.text.strip().lower().split()[0]
-    chat_id = post.chat_id
 
     if cmd == "/ham_arsiv":
         settings.raw_archive_channel_id = chat_id
@@ -276,6 +308,19 @@ async def handle_channel_bind(update: Update, context: ContextTypes.DEFAULT_TYPE
                 f"✅ Bu kanal <b>FSBO İlan & Arama Kanalı</b> olarak bağlandı!\n"
                 f"Kanal ID: <code>{chat_id}</code>\n\n"
                 "Artık Chrome eklentisinden veya sohbetten gelen yeni FSBO ilanları fotoğraflarıyla buraya tek tek düşecek."
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+    elif cmd in ("/muzik_kanali", "/reels_muzik"):
+        settings.music_channel_id = chat_id
+        update_env_var("MUSIC_CHANNEL_ID", str(chat_id))
+        db.set_app_setting("music_channel_id", str(chat_id))
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=(
+                f"✅ Bu kanal <b>Reels Telifsiz Müzik Arşivi</b> olarak bağlandı! (Zero-Disk)\n"
+                f"Kanal ID: <code>{chat_id}</code>\n\n"
+                "Buraya atılan tüm MP3 / Ses dosyaları sunucuda yer kaplamadan otomatik Reels stüdyosu kütüphanesine eklenir."
             ),
             parse_mode=ParseMode.HTML,
         )
@@ -757,6 +802,111 @@ async def cmd_publish_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 
 ASSIGN_REGIONS_TEXT = 99
+AUTH_NO_INPUT = 100
+MUSIC_UPLOAD = 101
+
+
+def load_runtime_settings() -> None:
+    """Veritabanında kayıtlı kalıcı ofis ayarlarını (.env boşsa) belleğe yükler."""
+    try:
+        if not settings.office_auth_no:
+            val = db.get_app_setting("office_auth_no", "")
+            if val:
+                settings.office_auth_no = val
+        if not settings.music_channel_id:
+            val = db.get_app_setting("music_channel_id", "")
+            if val and val.lstrip("-").isdigit():
+                settings.music_channel_id = int(val)
+    except Exception:
+        pass
+
+
+load_runtime_settings()
+
+
+def format_weekly_report_html(rep: Dict[str, Any], lang: str = "tr") -> str:
+    """Haftalık ofis & danışman performans raporunu Telegram HTML metnine çevirir."""
+    tot = rep.get("totals") or {}
+    advisors = rep.get("advisors") or []
+    days = int(rep.get("days") or 7)
+    header = ui_t(
+        lang,
+        f"📈 <b>Haftalık Ofis & Danışman Performans Raporu</b> (Son {days} Gün)\n",
+        f"📈 <b>Wöchentlicher Büro- & Beraterbericht</b> (Letzte {days} Tage)\n",
+    )
+    summary = ui_t(
+        lang,
+        f"• 📞 FSBO Arama / Aksiyon: <b>{tot.get('fsbo_actions', 0)}</b> "
+        f"(🤝 Görüşüldü: <b>{tot.get('contacted', 0)}</b>, 📅 Randevu: <b>{tot.get('appointments', 0)}</b>, 🏢 Emlakçı Elendi: <b>{tot.get('agency_filtered', 0)}</b>)\n"
+        f"• 🏠 Yeni Portföy: <b>{tot.get('props_added', 0)}</b> | 🏆 Satış/Kiralama: <b>{tot.get('props_sold', 0)}</b> | 👥 Müşteri Talebi: <b>{tot.get('reqs_added', 0)}</b>\n",
+        f"• 📞 FSBO-Aktionen: <b>{tot.get('fsbo_actions', 0)}</b> "
+        f"(🤝 Kontaktiert: <b>{tot.get('contacted', 0)}</b>, 📅 Termin: <b>{tot.get('appointments', 0)}</b>, 🏢 Makler gefiltert: <b>{tot.get('agency_filtered', 0)}</b>)\n"
+        f"• 🏠 Neue Objekte: <b>{tot.get('props_added', 0)}</b> | 🏆 Vermarktet: <b>{tot.get('props_sold', 0)}</b> | 👥 Gesuche: <b>{tot.get('reqs_added', 0)}</b>\n",
+    )
+    if not advisors:
+        body = "\n<i>" + ui_t(lang, "Son 7 günde kayıtlı danışman aktivitesi yok.", "Keine Berateraktivität in den letzten 7 Tagen.") + "</i>"
+    else:
+        rows = []
+        for a in advisors[:15]:
+            rows.append(
+                f"👤 <b>{a['full_name']}</b> — 📞 {a.get('fsbo_actions', 0)} "
+                f"(🤝 {a.get('contacted', 0)} | 📅 {a.get('appointments', 0)}) • "
+                f"🏠 {a.get('props_added', 0)} (🏆 {a.get('props_sold', 0)}) • 👥 {a.get('reqs_added', 0)}"
+            )
+        body = "\n\n<b>" + ui_t(lang, "Danışman Dağılımı:", "Nach Beratern:") + "</b>\n" + "\n".join(rows)
+    return header + "\n" + summary + body
+
+
+async def cmd_weekly_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    if not user or not update.message:
+        return
+    lang = _lang_for(user.id)
+    if not _is_authorized(user.id):
+        await update.message.reply_text(ui_t(lang, "Bu komutu kullanma yetkiniz yok.", "Keine Berechtigung."))
+        return
+    rep = db.get_weekly_performance(days=7)
+    await update.message.reply_text(
+        format_weekly_report_html(rep, lang=lang),
+        reply_markup=_main_menu_keyboard(user.id),
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def cmd_set_auth_no(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    if not user or not update.message:
+        return
+    lang = _lang_for(user.id)
+    if not db.is_admin(user.id):
+        await update.message.reply_text(ui_t(lang, "Bu işlem için yönetici yetkisi gerekir.", "Nur für Administratoren."))
+        return
+    args_txt = " ".join(context.args).strip() if context.args else ""
+    if not args_txt:
+        cur = settings.office_auth_no or ui_t(lang, "Tanımlı değil", "Nicht festgelegt")
+        await update.message.reply_text(
+            ui_t(
+                lang,
+                f"🪪 Mevcut Taşınmaz Ticareti Yetki Belge No: <code>{cur}</code>\n\n"
+                "Değiştirmek için: <code>/yetki_belgesi 4300123</code> yazın veya İstatistikler > Ayarlar menüsünü kullanın.",
+                f"🪪 Aktuelle Gewerbeerlaubnis-Nr.: <code>{cur}</code>\n\n"
+                "Zum Ändern: <code>/yetki_belgesi 4300123</code> eingeben.",
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    clean_val = "" if args_txt.lower() in ("sil", "temizle", "clear", "-") else args_txt[:40]
+    settings.office_auth_no = clean_val
+    update_env_var("OFFICE_AUTH_NO", clean_val)
+    db.set_app_setting("office_auth_no", clean_val)
+    await update.message.reply_text(
+        ui_t(
+            lang,
+            f"✅ Taşınmaz Ticareti Yetki Belge No güncellendi: <b>{clean_val or 'Temizlendi'}</b>",
+            f"✅ Gewerbeerlaubnis-Nr. aktualisiert: <b>{clean_val or 'Gelöscht'}</b>",
+        ),
+        parse_mode=ParseMode.HTML,
+    )
 
 
 async def cancel_conv(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:

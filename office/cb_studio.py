@@ -56,7 +56,12 @@ from services.media_generator import (
     generate_sold_card,
 )
 from services.notifier import notify_admins, notify_matching_customers, notify_price_drop_customers
-from services.telegram_media import cleanup_paths, download_media_to_temp, has_media_source
+from services.telegram_media import (
+    cleanup_paths,
+    download_media_to_temp,
+    has_media_source,
+    resolve_reels_music_to_temp,
+)
 
 logger = logging.getLogger(__name__)
 from office.ui import (
@@ -534,6 +539,15 @@ async def handle_studio_callbacks(query, data: str, update: Update, context: Con
             )
             return True
         active_theme = context.user_data.get("reels_theme", DEFAULT_THEME)
+        music_choice = context.user_data.get("reels_music", "default")
+        if music_choice == "mute":
+            music_label = ui_t(lang, "🔇 Sessiz", "🔇 Stumm")
+        elif str(music_choice).isdigit():
+            tr_obj = db.get_music_track(int(music_choice))
+            music_label = f"🎵 {tr_obj['title'][:22]}" if tr_obj else ui_t(lang, "🎵 Varsayılan", "🎵 Standard")
+        else:
+            def_tr = db.get_default_music_track()
+            music_label = f"🎵 {def_tr['title'][:22]}" if def_tr else ui_t(lang, "🎵 Varsayılan / Sessiz", "🎵 Standard / Stumm")
         theme_row = [
             InlineKeyboardButton(
                 f"{'✅ ' if active_theme == 'editorial_dark' else ''}🏛 Lüks",
@@ -551,6 +565,7 @@ async def handle_studio_callbacks(query, data: str, update: Update, context: Con
         kb = InlineKeyboardMarkup(
             [
                 theme_row,
+                [InlineKeyboardButton(f"🎵 Fon Müziği: {music_label}", callback_data=f"rmusic:menu:{prop_id}")],
                 [InlineKeyboardButton("🎯 Fotoğraf Seç & Sırala", callback_data=f"rpick:open:{prop_id}")],
                 [InlineKeyboardButton("📹 Özel Fotoğraf / Ham Video At", callback_data=f"creels:start:{prop_id}")],
                 [InlineKeyboardButton("⚡ Hızlı Reels (WC/Kiler Hariç)", callback_data=f"rquick:{prop_id}")],
@@ -560,15 +575,69 @@ async def handle_studio_callbacks(query, data: str, update: Update, context: Con
         theme_name = THEMES.get(active_theme, THEMES[DEFAULT_THEME])["name"]
         await _safe_edit_or_send(
             query,
-            f"🎬 <b>{prop['code']} — Reels Stüdyosu</b>\n"
-            f"Aktif Tema: <b>{theme_name}</b>\n\n"
-            "• Yeni sinematik kurgu: <b>Intro Kapak → Temiz Oda Kareleri → Marka Outro</b> (yumuşak geçişli).\n"
-            "• <b>Fotoğraf Seç & Sırala:</b> Sadece istediğiniz kareleri, istediğiniz sırayla seçin.\n"
-            "• <b>Hızlı Reels:</b> WC ve Kiler'i otomatik hariç tutar.",
+            ui_t(
+                lang,
+                f"🎬 <b>{prop['code']} — Reels Stüdyosu</b>\n"
+                f"Aktif Tema: <b>{theme_name}</b> | Müzik: <b>{music_label}</b>\n\n"
+                "• Yeni sinematik kurgu: <b>Intro Kapak → Temiz Oda Kareleri → Marka Outro</b> (yumuşak geçişli).\n"
+                "• <b>Fotoğraf Seç & Sırala:</b> Sadece istediğiniz kareleri, istediğiniz sırayla seçin.\n"
+                "• <b>Hızlı Reels:</b> WC ve Kiler'i otomatik hariç tutar.",
+                f"🎬 <b>{prop['code']} — Reels-Studio</b>\n"
+                f"Aktives Theme: <b>{theme_name}</b> | Musik: <b>{music_label}</b>\n\n"
+                "• Schnitt: <b>Intro-Cover → Raumaufnahmen → Marken-Outro</b>.\n"
+                "• <b>Fotos wählen & sortieren:</b> Reihenfolge frei festlegen.\n"
+                "• <b>Quick-Reels:</b> Schließt WC & Abstellraum automatisch aus.",
+            ),
             context=context,
             reply_markup=kb,
             parse_mode=ParseMode.HTML,
         )
+        return True
+
+    if data.startswith("rmusic:menu:"):
+        prop_id = int(data.split(":")[2])
+        tracks = db.list_music_tracks(limit=20)
+        cur = context.user_data.get("reels_music", "default")
+        rows: List[List[InlineKeyboardButton]] = [
+            [
+                InlineKeyboardButton(
+                    f"{'✅ ' if cur == 'default' else ''}🔊 Varsayılan Müziği Kullan",
+                    callback_data=f"rmusic:set:{prop_id}:default",
+                ),
+                InlineKeyboardButton(
+                    f"{'✅ ' if cur == 'mute' else ''}🔇 Müziği Kapat (Sessiz)",
+                    callback_data=f"rmusic:set:{prop_id}:mute",
+                ),
+            ]
+        ]
+        for tr in tracks:
+            sel = "✅ " if str(cur) == str(tr["id"]) else ("⭐ " if tr.get("is_default") else "🎵 ")
+            dur_s = f" ({tr['duration']}s)" if tr.get("duration") else ""
+            rows.append([InlineKeyboardButton(f"{sel}{tr['title'][:34]}{dur_s}", callback_data=f"rmusic:set:{prop_id}:{tr['id']}")])
+        rows.append([InlineKeyboardButton("⬅️ Reels Menüsüne Dön", callback_data=f"prop:reels:{prop_id}")])
+        note = (
+            ui_t(lang, "🎵 <b>Reels Fon Müziği Seçin</b>\n", "🎵 <b>Reels-Hintergrundmusik wählen</b>\n")
+            + (
+                ui_t(
+                    lang,
+                    "\n<i>Henüz müzik eklenmemiş. Müzik kanalınızda MP3 paylaşarak veya Admin → Müzikler menüsünden ekleyebilirsiniz.</i>",
+                    "\n<i>Noch keine Titel vorhanden. MP3 im Musik-Kanal teilen oder über Admin → Musik hinzufügen.</i>",
+                )
+                if not tracks
+                else ui_t(lang, "\n<i>Kanalınızdaki telifsiz parçalardan seçebilirsiniz:</i>", "\n<i>Aus Ihren lizenzfreien Titeln wählen:</i>")
+            )
+        )
+        await _safe_edit_or_send(query, note, context=context, reply_markup=InlineKeyboardMarkup(rows), parse_mode=ParseMode.HTML)
+        return True
+
+    if data.startswith("rmusic:set:"):
+        _, _, prop_id_s, choice = data.split(":")
+        prop_id = int(prop_id_s)
+        context.user_data["reels_music"] = choice
+        media = db.get_property_media(prop_id)
+        prop = db.get_property(prop_id)
+        if prop:
+            return await handle_studio_callbacks(query, f"prop:reels:{prop_id}", update, context)
         return True
 
     if data.startswith("rpick:open:"):
@@ -635,7 +704,11 @@ async def handle_studio_callbacks(query, data: str, update: Update, context: Con
                 raise RuntimeError("Fotoğraflar Telegram'dan indirilemedi.")
             items = [(p, r.get("room_label", "")) for r, p in dl_items]
             reels_theme = context.user_data.get("reels_theme", DEFAULT_THEME)
-            reels_path = await asyncio.to_thread(generate_reels_from_photos, prop, items, theme=reels_theme)
+            music_choice = context.user_data.get("reels_music", "default")
+            music_path, mute_music = await resolve_reels_music_to_temp(context.bot, music_choice, db, tmp_dir)
+            reels_path = await asyncio.to_thread(
+                generate_reels_from_photos, prop, items, theme=reels_theme, music_path=music_path, mute=mute_music
+            )
             m_v = await context.bot.send_video(
                 chat_id=query.message.chat_id,
                 video=reels_path.read_bytes(),
@@ -692,17 +765,24 @@ async def handle_studio_callbacks(query, data: str, update: Update, context: Con
         reels_path = None
         try:
             reels_theme = context.user_data.get("reels_theme", DEFAULT_THEME)
+            music_choice = context.user_data.get("reels_music", "default")
             if videos:
                 tmp_dir, dl_items = await download_media_to_temp(context.bot, [videos[0]])
                 if not dl_items:
                     raise RuntimeError("Video Telegram'dan indirilemedi.")
-                reels_path = await asyncio.to_thread(generate_reels_from_video, prop, dl_items[0][1], theme=reels_theme)
+                music_path, mute_music = await resolve_reels_music_to_temp(context.bot, music_choice, db, tmp_dir)
+                reels_path = await asyncio.to_thread(
+                    generate_reels_from_video, prop, dl_items[0][1], theme=reels_theme, music_path=music_path, mute=mute_music
+                )
             else:
                 tmp_dir, dl_items = await download_media_to_temp(context.bot, photo_rows[:9])
                 if not dl_items:
                     raise RuntimeError("Fotoğraflar Telegram'dan indirilemedi.")
                 items = [(p, r.get("room_label", "")) for r, p in dl_items]
-                reels_path = await asyncio.to_thread(generate_reels_from_photos, prop, items, theme=reels_theme)
+                music_path, mute_music = await resolve_reels_music_to_temp(context.bot, music_choice, db, tmp_dir)
+                reels_path = await asyncio.to_thread(
+                    generate_reels_from_photos, prop, items, theme=reels_theme, music_path=music_path, mute=mute_music
+                )
 
             m_v = await context.bot.send_video(
                 chat_id=query.message.chat_id,

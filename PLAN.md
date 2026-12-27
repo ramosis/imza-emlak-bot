@@ -19,8 +19,9 @@
   - Sahibinden/Hepsiemlak ilan linki veya bölge kaydı, arama durumları, otomatik hatırlatma döngüsü (25. gün vb.), itiraz karşılama kartları.
   - Satıcı başvurularından ve FSBO kayıtlarından **`➕ Portföye Çevir`** ile tek tıkla ön doldurulmuş portföy akışı.
 - **Danışman Yetkilendirme & Yönetici Kontrolleri:**
-  - Admin (`9223865643`) onaylı danışman self-kayıt (`👥 Danışman Yönetimi`), yetki açma/kapatma ve onaylandığında arşiv kanalları davet linklerinin otomatik gönderilmesi.
+  - Admin (`9223865643`) onaylı danışman self-kayıt (`👥 Danışman Yönetimi`), yetki açma/kapatma ve danışman bazlı UI dil seçimi (`🇹🇷 Türkçe` / `🇩🇪 Almanca`) — gereksiz iç arşiv/inceleme kanalı davetleri kaldırıldı.
   - **Admin Onaylı Portföy Silme:** Admin doğrudan silebilir; danışmanlar gerekçeli silme talebi gönderir, Admin `Sil` / `Pasife Al` / `Reddet` kararı verir.
+  - **Sıfır-Spam İlan Aktarımı:** Chrome eklentisinden FSBO kayıtları çekildiğinde veya güncellendiğinde danışmanlara gereksiz bot DM bildirimi atılmaz.
 - **Müşteri Talebi, Eşleştirme & Düzenleme:**
   - Mülk tipi + bölge seçimli Fırsat Alarmı ve Ofis müşteri talepleri, çift yönlü eşleştirme, creator/admin kapatma yetkisi.
   - Durum filtreli portföyler (`Aktif`, `Opsiyonlu`, `Satılan`, `Pasif`, `Tümü`).
@@ -36,10 +37,16 @@
   - Aylık bütçe uyarısı (`imza-free-guard`, `₺1,00` TRY — %50/%90/%100 e-posta bildirimi) aktif.
 - **Resmi İmza GYO Logosu (Çift Tema):**
   - Şeffaf `assets/logo.png` (koyu tema / fotoğraf üstü) ve `assets/logo_dark.png` (krem/açık tema) oluşturuldu; Story, Post, Karusel, Outro ve `SATILDI / KİRALANDI` kartlarına otomatik eklenir.
-- **Telegram Mini App & Tam CRUD + FSBO Odaklanma:**
-  - `X-Telegram-Init-Data` HMAC-SHA256 doğrulaması ve Cloudflare HTTPS tüneli.
-  - FSBO kartları (çoklu fotoğraf galerisi, mahalle/odaklanma filtreleri, `Görüşüldü / Ulaşılamadı / 3 Gün / 1 Hafta / Yayından Kalkınca` notlu takip, `Ofis Arşivi`).
-  - Tam portföy yönetimi (`GET/POST/PATCH /api/listings`, fotoğraf yükleme ve `GET /media/prop/{id}` public HTTPS medya proxy).
+- **Telegram Mini App & Tam CRUD + Portföy Sunum Modu:**
+  - `X-Telegram-Init-Data` HMAC-SHA256 doğrulaması ve Cloudflare HTTPS tüneli; UI butonlarında Almanca (`de`) / Türkçe (`tr`) dil desteği.
+  - **Sınırsız FSBO Kart Destesi:** 25 kartlık pencere + arka planda `exclude_ids` ile otomatik sonraki sayfa yükleme, net rozet/buton ayrımı (`İncelenmemiş` etiketi vs raised `❌ Olumsuz`), çoklu fotoğraf ve notlu takip.
+  - **Portföy Kart & Tablet Müşteri Sunum Modu (`✨ Sunum`):** `🃏 Kart` / `📋 Liste` görünümü, tablet yan-yana split kart (`>= 720px`), tam ekran foto büyütme ve `client_mode=1` ile mal sahibi gizli bilgilerini sıyıran müşteri sunumu.
+- **Sıfır Disk Telifsiz Reels Müzik Kanalı (`MUSIC_CHANNEL_ID`):**
+  - `/muzik_kanali` komutuyla bağlanan telifsiz müzik kanalına atılan veya Admin panelinden yüklenen MP3/sesler yalnızca `telegram_file_id` olarak `music_tracks` tablosunda saklanır; sadece Reels render sırasında geçici indirilip işlenir.
+- **Haftalık Ofis & Danışman Performans Raporu:**
+  - `fsbo_activity_log` üzerinden danışman bazlı FSBO aksiyonu, randevu, yeni portföy, satış ve talep özeti; `/rapor`, İstatistikler menüsü, Mini App Özet sekmesi ve Pazartesi 09:00 otomatik raporlama.
+- **Çoklu Dil Sosyal Medya Metinleri & Panel Yetki Belgesi Ayarı:**
+  - `generate_social_pack(prop, lang)` ile `🇹🇷 TR` / `🇩🇪 DE` / `🇬🇧 EN` metin üretimi (portföy başlık, açıklama ve özellikleri orijinal korunur) ve `/yetki_belgesi` (`OFFICE_AUTH_NO`) panel ayarı.
 - **Veri Normalizasyonu & Akıllı Eşleştirme (+%15 Bütçe Esnekliği):**
   - `services/normalizer.py`: Kütahya mahalle alias sözlüğü, mülk tipi çıkarımı (`Villa`, `Arsa`, `Tarla`, `İş Yeri`, vb.), `1+0/Stüdyo`–`5+` oda standardizasyonu.
   - FSBO ↔ Açık Müşteri Talebi eşleştirmesi ve portföy/FSBO eşleştirmelerinde ortak **+%15 fiyat esnekliği**.
@@ -53,6 +60,4 @@
 
 ## 📋 Gelecek İyileştirmeler (Opsiyonel)
 - **Harici API Anahtarları & Kalıcı Alan Adı:** `.env` içine `IG_*`, `FB_*`, `TIKTOK_*`, `WAHA_*` bilgilerinin girilmesi ve opsiyonel kalıcı S3/R2 bucket veya sabit alan adı bağlantısı.
-- **Çoklu Dil Desteği:** Almanca ve İngilizce sosyal medya metinleri ile Müşteri Botu dil seçimi.
-- **Kurumsal Marka İnce Ayarları:** Reels arka plan müziği (`assets/music.mp3`) ve `.env` üzerinde gerçek `OFFICE_AUTH_NO` tanımlaması.
-- **Haftalık Ofis Performans Raporu:** Danışman bazlı arama, randevu, portföy kazanım ve satış özetleri.
+- **Müşteri Botu Çoklu Dil Desteği:** Müşteri Botu (`@imzagyo_emlak_bot`) tarafında Almanca ve İngilizce menü desteği.

@@ -495,6 +495,103 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
         self.assertIsNotNone(re.match(reply_btn_regex("➕ Portföy Ekle"), "➕ Objekt hinzufügen"))
         self.assertIsNotNone(re.match(reply_btn_regex("➕ Portföy Ekle"), "➕ Portföy Ekle"))
 
+    def test_listings_deck_and_client_mode_privacy(self) -> None:
+        import asyncio
+        import json
+        import urllib.request
+        from unittest.mock import patch
+
+        import db_parts.requests_agents as ra_mod
+        import services.ingest_server as ing_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Database(Path(td) / "props.db")
+            uid = 900456
+            d.upsert_agent_request(uid, "Tablet Danışman", "05554443322")
+            d.set_agent_status(uid, "approved")
+            d.set_agent_lang(uid, "tr")
+
+            for i in range(30):
+                p = d.add_property(
+                    {
+                        "listing_type": "kiralik" if i % 2 == 0 else "satilik",
+                        "property_type": "Daire",
+                        "city": "Kütahya",
+                        "district": "Merkez",
+                        "neighborhood": "Alipaşa",
+                        "title": f"Sunum Portföyü #{i}",
+                        "rooms": "3+1",
+                        "gross_sqm": 140,
+                        "net_sqm": 120,
+                        "price": 3000000 + i * 50000,
+                        "owner_name": f"Gizli Mal Sahibi #{i}",
+                        "owner_phone": "0532 999 88 77",
+                        "owner_notes": "Gizli iç komisyon notu",
+                    }
+                )
+                d.update_property_field(p["id"], "eids_code", f"EIDS-{i}")
+                if i == 29:
+                    d.add_media(p["id"], "photo", "", telegram_file_id="fid_1", room_label="Salon", is_cover=1)
+                    d.add_media(p["id"], "photo", "", telegram_file_id="fid_2", room_label="Mutfak", is_cover=0)
+
+            all_props = d.list_properties(status="aktif", limit=0)
+            self.assertEqual(len(all_props), 30)
+
+            loop = asyncio.new_event_loop()
+            server = None
+            try:
+                with (
+                    patch.object(ing_mod, "db", d),
+                    patch.object(ra_mod, "db", d, create=True),
+                    patch.object(ing_mod.settings, "ingest_port", 0),
+                    patch.object(ing_mod.settings, "ingest_api_key", "secret-prop-key"),
+                ):
+                    server = ing_mod.start_ingest_server(None, loop)
+                    port = server.server_address[1]
+
+                    # Danışman modu (limit=25, mal sahibi bilgileri görünür)
+                    req_mgr = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/listings?uid={uid}&limit=25&client_mode=0",
+                        headers={"X-Api-Key": "secret-prop-key"},
+                    )
+                    with urllib.request.urlopen(req_mgr, timeout=5) as r1:
+                        m1 = json.loads(r1.read().decode("utf-8"))
+                    self.assertEqual(m1["total"], 30)
+                    self.assertEqual(len(m1["items"]), 25)
+                    self.assertTrue(m1["has_more"])
+                    self.assertEqual(m1["items"][0]["owner_phone"], "0532 999 88 77")
+                    self.assertEqual(m1["items"][0]["photo_labels"], ["Salon", "Mutfak"])
+                    self.assertTrue(m1["items"][0]["cover_url"].startswith("/media/prop/"))
+
+                    # Sonraki 5 kayıt exclude_ids ile çekilir
+                    excl = ",".join(str(x["id"]) for x in m1["items"])
+                    req_p2 = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/listings?uid={uid}&limit=25&exclude_ids={excl}&client_mode=0",
+                        headers={"X-Api-Key": "secret-prop-key"},
+                    )
+                    with urllib.request.urlopen(req_p2, timeout=5) as r2:
+                        m2 = json.loads(r2.read().decode("utf-8"))
+                    self.assertEqual(len(m2["items"]), 5)
+                    self.assertFalse(m2["has_more"])
+
+                    # Müşteri Sunum Modu: hassas mal sahibi alanları yanıttan tamamen temizlenmeli
+                    req_cli = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/listings?uid={uid}&limit=25&client_mode=1",
+                        headers={"X-Api-Key": "secret-prop-key"},
+                    )
+                    with urllib.request.urlopen(req_cli, timeout=5) as rc:
+                        mc = json.loads(rc.read().decode("utf-8"))
+                    self.assertEqual(len(mc["items"]), 25)
+                    top = mc["items"][0]
+                    for secret_k in ("owner_name", "owner_phone", "owner_notes", "eids_code", "portal_url"):
+                        self.assertNotIn(secret_k, top)
+                    self.assertEqual(top["title"], "Sunum Portföyü #29")
+            finally:
+                if server is not None:
+                    server.shutdown()
+                    server.server_close()
+                loop.close()
+
 
 if __name__ == "__main__":
     unittest.main()

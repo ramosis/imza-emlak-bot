@@ -15,6 +15,7 @@ from services.formatting import format_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS
 from services.ingest_server import start_ingest_server
 from services.publish_worker import publish_worker_loop
+from office.ui import _lang_for, format_weekly_report_html
 
 logging.basicConfig(
     format="%(asctime)s [RUNNER] %(levelname)s: %(message)s",
@@ -113,6 +114,31 @@ async def _daily_db_backup_loop(office_app) -> None:
             logger.warning("Günlük DB yedekleme hatası: %s", exc)
 
 
+async def _weekly_report_loop(office_app) -> None:
+    """Her Pazartesi 09:00 sonrası haftalık ofis & danışman performans raporunu yöneticilere yollar."""
+    while True:
+        try:
+            now = datetime.now()
+            if now.weekday() == 0 and now.hour >= 9:
+                week_key = now.strftime("%Y-W%W")
+                last_sent = db.get_app_setting("last_weekly_report_week", "")
+                if last_sent != week_key and settings.admin_ids:
+                    rep = db.get_weekly_performance(days=7)
+                    for aid in settings.admin_ids:
+                        try:
+                            await office_app.bot.send_message(
+                                chat_id=aid,
+                                text=format_weekly_report_html(rep, lang=_lang_for(aid)),
+                                parse_mode=ParseMode.HTML,
+                            )
+                        except Exception as exc:
+                            logger.warning("Haftalık rapor gönderilemedi (%s): %s", aid, exc)
+                    db.set_app_setting("last_weekly_report_week", week_key)
+        except Exception as exc:
+            logger.exception("Haftalık rapor döngüsü hatası: %s", exc)
+        await asyncio.sleep(1800)
+
+
 async def main() -> None:
     apps = []
     office_app = None
@@ -151,6 +177,7 @@ async def main() -> None:
     reminder_task = asyncio.create_task(_fsbo_reminder_loop(office_app)) if office_app else None
     backup_task = asyncio.create_task(_daily_db_backup_loop(office_app)) if office_app else None
     publish_task = asyncio.create_task(publish_worker_loop()) if office_app else None
+    weekly_task = asyncio.create_task(_weekly_report_loop(office_app)) if office_app else None
     ingest_srv = start_ingest_server(office_app, asyncio.get_running_loop()) if office_app else None
 
     try:
@@ -164,6 +191,8 @@ async def main() -> None:
             backup_task.cancel()
         if publish_task:
             publish_task.cancel()
+        if weekly_task:
+            weekly_task.cancel()
         for name, app in apps:
             logger.info("%s durduruluyor...", name)
             await app.updater.stop()

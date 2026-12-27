@@ -369,8 +369,10 @@ class PropertiesMixin:
             params.extend([like, like, like, like, like, like])
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = f"SELECT * FROM properties {where_sql} ORDER BY id DESC LIMIT ?"
-        params.append(limit)
+        limit_sql = " LIMIT ?" if limit and limit > 0 else ""
+        sql = f"SELECT * FROM properties {where_sql} ORDER BY id DESC{limit_sql}"
+        if limit_sql:
+            params.append(limit)
 
         with self.connect() as conn:
             rows = conn.execute(sql, params).fetchall()

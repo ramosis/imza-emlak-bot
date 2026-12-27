@@ -182,6 +182,7 @@ class FsboPublishMixin:
     def assign_fsbo_lead(self, fsbo_id: int, agent_id: int) -> None:
         with self.connect() as conn:
             conn.execute("UPDATE fsbo_leads SET assigned_to = ? WHERE id = ?", (int(agent_id), fsbo_id))
+        self.log_fsbo_activity(fsbo_id, int(agent_id), "assign", "")
 
     def update_fsbo_lead_action(
         self,
@@ -212,6 +213,9 @@ class FsboPublishMixin:
                     "UPDATE fsbo_leads SET status = ?, next_call_at = ?, reminded = 0 WHERE id = ?",
                     (status, next_call_at, fsbo_id),
                 )
+            row = conn.execute("SELECT assigned_to FROM fsbo_leads WHERE id = ?", (fsbo_id,)).fetchone()
+            act_uid = int(assigned_to if assigned_to is not None else (row["assigned_to"] if row else 0))
+        self.log_fsbo_activity(fsbo_id, act_uid, "status", status)
 
     def match_fsbo_with_requests(
         self,

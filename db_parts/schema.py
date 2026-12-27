@@ -215,6 +215,31 @@ class SchemaMixin:
                     sent_at TEXT DEFAULT ''
                 );
 
+                CREATE TABLE IF NOT EXISTS music_tracks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    telegram_file_id TEXT NOT NULL,
+                    channel_message_id INTEGER DEFAULT 0,
+                    duration INTEGER DEFAULT 0,
+                    is_default INTEGER DEFAULT 0,
+                    added_by INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS fsbo_activity_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    fsbo_id INTEGER NOT NULL,
+                    agent_id INTEGER NOT NULL,
+                    action TEXT NOT NULL,
+                    status_after TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT DEFAULT ''
+                );
+
                 CREATE TABLE IF NOT EXISTS location_id_map (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     city TEXT NOT NULL,

@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from telegram import Bot
 
@@ -75,3 +75,31 @@ def cleanup_paths(*paths: Path) -> None:
                 Path(p).unlink()
         except OSError:
             pass
+
+
+async def resolve_reels_music_to_temp(
+    bot: Bot, track_choice: str, db_obj, target_dir: Path
+) -> Tuple[Optional[Path], bool]:
+    """Seçilen/varsayılan Telegram kanalı müziğini Zero-Disk olarak geçici klasöre indirir."""
+    choice = (track_choice or "default").strip().lower()
+    if choice == "mute":
+        return None, True
+
+    track: Optional[Dict[str, Any]] = None
+    if choice.isdigit():
+        track = db_obj.get_music_track(int(choice))
+    if not track:
+        track = db_obj.get_default_music_track()
+
+    if track and (track.get("telegram_file_id") or "").strip():
+        try:
+            tg_file = await bot.get_file(track["telegram_file_id"])
+            dest = target_dir / "bgm.mp3"
+            await tg_file.download_to_drive(custom_path=str(dest))
+            return dest, False
+        except Exception as exc:
+            logger.warning("Reels fon müziği indirilemedi (id=%s): %s", track.get("id"), exc)
+
+    if settings.reels_music_path.exists():
+        return settings.reels_music_path, False
+    return None, False
