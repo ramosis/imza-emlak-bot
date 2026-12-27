@@ -39,6 +39,22 @@ class ReviewIngestMixin:
         stype = (item.get("seller_type") or "").lower()
         return any(k in stype for k in ("emlak", "ofis", "firma", "mağaza", "magaza"))
 
+    @staticmethod
+    def get_agency_missing_bits(item: Dict[str, Any]) -> List[str]:
+        """Piyasa Radarı için ofis ilanında eksik olan detay alanlarını döndürür (telefon gerekmez)."""
+        miss: List[str] = []
+        if not int(item.get("net_sqm") or 0):
+            miss.append("net m²")
+        if not str(item.get("building_age") or "").strip():
+            miss.append("yaş")
+        if not str(item.get("description") or "").strip():
+            miss.append("açıklama")
+        lat = float(item.get("lat") or 0)
+        lng = float(item.get("lng") or 0)
+        if not (35.0 <= lat <= 43.0 and 25.0 <= lng <= 46.0):
+            miss.append("konum")
+        return miss
+
     def resolve_location_two_layer(
         self,
         location_text: str = "",
@@ -432,16 +448,29 @@ class ReviewIngestMixin:
                 d = dict(row)
                 st = (d.get("status") or "yeni").lower()
                 if st == "emlak_ofisi" or self.is_agency_item(d):
-                    results.append(
-                        {
-                            "id": d["id"],
-                            "external_id": d.get("external_id") or ext_id,
-                            "url": d.get("listing_url") or url,
-                            "state": "agency",
-                            "has_detail": True,
-                            "missing_hint": "Ofis Arşivi",
-                        }
-                    )
+                    ag_miss = self.get_agency_missing_bits(d)
+                    if ag_miss:
+                        results.append(
+                            {
+                                "id": d["id"],
+                                "external_id": d.get("external_id") or ext_id,
+                                "url": d.get("listing_url") or url,
+                                "state": "agency_needs_detail",
+                                "has_detail": False,
+                                "missing_hint": ", ".join(ag_miss),
+                            }
+                        )
+                    else:
+                        results.append(
+                            {
+                                "id": d["id"],
+                                "external_id": d.get("external_id") or ext_id,
+                                "url": d.get("listing_url") or url,
+                                "state": "agency",
+                                "has_detail": True,
+                                "missing_hint": "Ofis Tam",
+                            }
+                        )
                     continue
                 if st == "yayinda_degil" or "yayinda degil" in tr_norm(d.get("seller_type") or ""):
                     results.append(

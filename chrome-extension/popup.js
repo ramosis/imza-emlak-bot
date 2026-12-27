@@ -60,7 +60,7 @@ function isItemComplete(it) {
 }
 
 function passesFilter(item) {
-  if (!isMissingMode && hideAgencies && ((item.seller_type || "").toLowerCase().includes("emlak") || item.archiveState === "agency")) {
+  if (!isMissingMode && hideAgencies && isAgencyItem(item)) {
     return false;
   }
   if (maxDaysFilter === "all") return true;
@@ -86,7 +86,10 @@ function setStatus(msg, isErr = false) {
 function archiveBadgeHtml(it) {
   if (it.archiveState === "complete") return '<span class="badge badge-done">✅ Detay Tam</span>';
   if (it.archiveState === "inactive") return '<span class="badge badge-dead">🔴 Yayında Değil</span>';
-  if (it.archiveState === "agency") return '<span class="badge badge-agency">🏢 Ofis Arşivi</span>';
+  if (it.archiveState === "agency") return '<span class="badge badge-agency">🏢 Ofis Tam</span>';
+  if (it.archiveState === "agency_needs_detail") {
+    return `<span class="badge badge-miss">🏢 Ofis Eksik: ${it.missing_hint || "Detay"}</span>`;
+  }
   if (it.archiveState === "closed") return '<span class="badge badge-agency">📁 Kapalı</span>';
   if (it.archiveState === "needs_detail" || it.missing_hint) {
     return `<span class="badge badge-miss">⚠️ Eksik: ${it.missing_hint || "Detay"}</span>`;
@@ -112,7 +115,11 @@ function applySyncedMapToItems(syncedMap) {
 }
 
 function isAgencyItem(it) {
-  return (it.seller_type || "").toLowerCase().includes("emlak") || it.archiveState === "agency";
+  return (
+    (it.seller_type || "").toLowerCase().includes("emlak") ||
+    it.archiveState === "agency" ||
+    it.archiveState === "agency_needs_detail"
+  );
 }
 
 function renderList() {
@@ -425,17 +432,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     await scanActiveTab();
   });
 
-  document.getElementById("btn-load-missing").addEventListener("click", async () => {
+  async function loadMissingList(mode) {
     const cfg = await chrome.storage.local.get(["serverUrl", "apiKey", "telegramUserId"]);
     const serverUrl = (cfg.serverUrl || DEFAULT_URL).replace(/\/+$/, "");
     if (!cfg.apiKey) {
       document.getElementById("settings-panel").classList.remove("hidden");
       return setStatus("⚠️ Önce ⚙️ Ayarlar'dan API Anahtarını girin.", true);
     }
-    setStatus("⏳ Detayı / fotoğrafı eksik FSBO kayıtları çekiliyor...");
+    const isAg = mode === "agency";
+    setStatus(isAg ? "⏳ Detayı eksik ofis ilanları çekiliyor..." : "⏳ Detayı / fotoğrafı eksik FSBO kayıtları çekiliyor...");
     try {
       const uid = encodeURIComponent(cfg.telegramUserId || "0");
-      const resp = await fetch(`${serverUrl}/api/missing-detail-links?uid=${uid}`, {
+      const resp = await fetch(`${serverUrl}/api/missing-detail-links?uid=${uid}&mode=${encodeURIComponent(mode)}`, {
         headers: { "X-Api-Key": cfg.apiKey },
       });
       const data = await resp.json();
@@ -445,7 +453,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       isMissingMode = true;
       allItems = (Array.isArray(data.items) ? data.items : []).map((x) => ({
         ...x,
-        archiveState: "needs_detail",
+        archiveState: isAg ? "agency_needs_detail" : "needs_detail",
       }));
       const { syncedMap } = await chrome.storage.local.get(["syncedMap"]);
       applySyncedMapToItems(syncedMap);
@@ -456,13 +464,16 @@ document.addEventListener("DOMContentLoaded", async () => {
       renderList();
       setStatus(
         allItems.length
-          ? `📥 ${allItems.length} eksik FSBO yüklendi. "🚀 Eksikleri Sekmede Aç" ile 3/5/10'lu açabilirsiniz.`
-          : "🎉 Detayı/fotoğrafı eksik açık FSBO kaydı kalmadı!"
+          ? `📥 ${allItems.length} eksik ${isAg ? "ofis ilanı" : "FSBO"} yüklendi. "🚀 Eksikleri Sekmede Aç" ile 3/5/10'lu açıp detay+yaş+konum çekebilirsiniz.`
+          : (isAg ? "🎉 Detayı eksik ofis ilanı kalmadı!" : "🎉 Detayı/fotoğrafı eksik açık FSBO kaydı kalmadı!")
       );
     } catch (err) {
       setStatus(`❌ Sunucuya ulaşılamadı: ${err.message}`, true);
     }
-  });
+  }
+
+  document.getElementById("btn-load-missing").addEventListener("click", () => loadMissingList("fsbo"));
+  document.getElementById("btn-load-missing-agency").addEventListener("click", () => loadMissingList("agency"));
 
   document.getElementById("btn-copy").addEventListener("click", async () => {
     const selected = getSelectedItems(false);

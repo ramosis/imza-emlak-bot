@@ -760,48 +760,69 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 if auth_uid < 0:
                     self._send_json(403, {"ok": False, "error": "agent_not_approved"})
                     return
+                mode = ((qs.get("mode") or ["fsbo"])[0] or "fsbo").strip().lower()
                 pool: List[Dict[str, Any]] = []
                 seen_urls: set[str] = set()
                 with db.connect() as conn:
-                    fs_rows = conn.execute(
-                        """
-                        SELECT * FROM fsbo_leads
-                        WHERE COALESCE(listing_url, '') != ''
-                          AND status NOT IN ('emlak_ofisi', 'olumsuz', 'portfoye_donustu', 'yayinda_degil')
-                        ORDER BY id DESC LIMIT 220
-                        """
-                    ).fetchall()
+                    if mode == "agency":
+                        fs_rows = conn.execute(
+                            """
+                            SELECT * FROM fsbo_leads
+                            WHERE COALESCE(listing_url, '') != ''
+                              AND status = 'emlak_ofisi'
+                            ORDER BY id DESC LIMIT 220
+                            """
+                        ).fetchall()
+                    else:
+                        fs_rows = conn.execute(
+                            """
+                            SELECT * FROM fsbo_leads
+                            WHERE COALESCE(listing_url, '') != ''
+                              AND status NOT IN ('emlak_ofisi', 'olumsuz', 'portfoye_donustu', 'yayinda_degil')
+                            ORDER BY id DESC LIMIT 220
+                            """
+                        ).fetchall()
                     for r in fs_rows:
                         d = dict(r)
-                        if db.is_agency_item(d) or "yayinda degil" in tr_norm(d.get("seller_type") or ""):
+                        if "yayinda degil" in tr_norm(d.get("seller_type") or ""):
+                            continue
+                        if mode != "agency" and db.is_agency_item(d):
                             continue
                         u = str(d.get("listing_url") or "").strip().split("?")[0].rstrip("/")
                         if not u or u in seen_urls:
                             continue
-                        missing_bits = get_fsbo_missing_bits(d)
+                        missing_bits = (
+                            db.get_agency_missing_bits(d)
+                            if mode == "agency"
+                            else get_fsbo_missing_bits(d)
+                        )
                         if not missing_bits:
                             continue
                         seen_urls.add(u)
                         pool.append(
                             {
                                 "id": d["id"],
-                                "source": "fsbo",
+                                "source": "agency" if mode == "agency" else "fsbo",
                                 "url": u,
                                 "external_id": d.get("external_id") or "",
-                                "title": d.get("title") or f"{d.get('property_type') or 'İlan'} • {d.get('district') or ('FSBO #' + str(d['id']))}",
+                                "title": d.get("title") or f"{d.get('property_type') or 'İlan'} • {d.get('district') or ('İlan #' + str(d['id']))}",
                                 "price": int(d.get("price") or 0),
                                 "gross_sqm": int(d.get("gross_sqm") or 0),
                                 "net_sqm": int(d.get("net_sqm") or 0),
                                 "location_text": d.get("district") or d.get("neighborhood") or "",
-                                "status": d.get("status") or "yeni",
+                                "status": d.get("status") or ("emlak_ofisi" if mode == "agency" else "yeni"),
+                                "seller_type": d.get("seller_type") or ("Emlak Ofisi / Firma" if mode == "agency" else ""),
                                 "assigned_to": int(d.get("assigned_to") or 0),
                                 "missing_hint": ", ".join(missing_bits),
                             }
                         )
-                filtered, _ = db.filter_items_for_agent(
-                    auth_uid, pool, "location_text", {"yeni", "ulasilamadi", "tekrar_ara", "randevu"}
-                )
-                self._send_json(200, {"ok": True, "items": filtered[:60], "count": len(filtered)})
+                if mode == "agency":
+                    filtered = pool
+                else:
+                    filtered, _ = db.filter_items_for_agent(
+                        auth_uid, pool, "location_text", {"yeni", "ulasilamadi", "tekrar_ara", "randevu"}
+                    )
+                self._send_json(200, {"ok": True, "mode": mode, "items": filtered[:60], "count": len(filtered)})
             elif path_only == "/api/requests" or path_only.startswith("/api/requests/"):
                 qs = parse_qs(urlparse(self.path).query)
                 uid_q = int((qs.get("uid") or ["0"])[0] or 0)
