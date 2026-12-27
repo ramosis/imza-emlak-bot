@@ -4,9 +4,27 @@ import re
 from typing import Any, Dict
 
 LISTING_LABELS = {
-    "tr": {"satilik": "SATILIK", "kiralik": "KİRALIK"},
-    "en": {"satilik": "FOR SALE", "kiralik": "FOR RENT"},
-    "de": {"satilik": "ZU VERKAUFEN", "kiralik": "ZU VERMIETEN"},
+    "tr": {
+        "satilik": "SATILIK",
+        "kiralik": "KİRALIK",
+        "devren_satilik": "DEVREN SATILIK",
+        "devren_kiralik": "DEVREN KİRALIK",
+        "kat_karsiligi": "KAT KARŞILIĞI",
+    },
+    "en": {
+        "satilik": "FOR SALE",
+        "kiralik": "FOR RENT",
+        "devren_satilik": "TRANSFER SALE",
+        "devren_kiralik": "TRANSFER RENT",
+        "kat_karsiligi": "FLAT FOR LAND",
+    },
+    "de": {
+        "satilik": "ZU VERKAUFEN",
+        "kiralik": "ZU VERMIETEN",
+        "devren_satilik": "ABLÖSE KAUF",
+        "devren_kiralik": "ABLÖSE MIETE",
+        "kat_karsiligi": "GEGEN WOHNUNG",
+    },
 }
 
 STATUS_LABELS = {
@@ -94,6 +112,22 @@ def format_property_card(prop: Dict[str, Any], include_owner: bool = False, lang
         specs.append(f"📐 {prop['area_sqm']} m²")
     if prop.get("floor"):
         specs.append(f"🏢 {prop['floor']}")
+    if prop.get("building_age"):
+        age_lbl = "Baujahr/Alter" if lang == "de" else "Bina Yaşı"
+        specs.append(f"🏗 {age_lbl}: {prop['building_age']}")
+    if prop.get("heating"):
+        specs.append(f"🔥 {prop['heating']}")
+    dues_val = int(prop.get("dues") or 0)
+    if dues_val > 0:
+        dues_lbl = "Hausgeld" if lang == "de" else "Aidat"
+        specs.append(f"💳 {dues_lbl}: {format_price(dues_val, prop.get('currency', 'TL'), lang=lang)}")
+    ada_no = str(prop.get("ada_no") or "").strip()
+    parsel_no = str(prop.get("parsel_no") or "").strip()
+    if ada_no or parsel_no:
+        specs.append(f"🗺 Ada/Parsel: {ada_no or '-'}/{parsel_no or '-'}")
+    if prop.get("zoning_status"):
+        im_lbl = "Widmung" if lang == "de" else "İmar"
+        specs.append(f"📜 {im_lbl}: {prop['zoning_status']}")
     if specs:
         lines.append(" | ".join(specs))
 

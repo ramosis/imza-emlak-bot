@@ -267,3 +267,78 @@ class PhotoUploadFlowsTests(unittest.TestCase):
         ):
             asyncio.run(wizard_media_edit.add_more_media_receive(upd_more, ctx_more))
         self.assertEqual(len(self.db.get_property_media(props[0]["id"])), 3)
+
+    def test_devren_types_dues_land_fields_and_property_type_matching(self) -> None:
+        from services.content_generator import generate_social_pack
+        from services.formatting import format_property_card
+
+        shop = self.db.add_property(
+            {
+                "listing_type": "devren_kiralik",
+                "property_type": "İşyeri",  # legacy spelling should normalize to İş Yeri
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Alipaşa",
+                "title": "Cadde Üzeri Devren Kiralık Kafe",
+                "gross_sqm": 140,
+                "net_sqm": 120,
+                "dues": 1500,
+                "building_age": "5-10",
+                "heating": "Kombi (Doğalgaz)",
+                "price": 950000,
+                "created_by": self.uid,
+            }
+        )
+        self.assertEqual(shop["listing_type"], "devren_kiralik")
+        self.assertEqual(shop["property_type"], "İş Yeri")
+        self.assertEqual(shop["dues"], 1500)
+
+        land = self.db.add_property(
+            {
+                "listing_type": "kat_karsiligi",
+                "property_type": "Arsa",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Bölücek",
+                "title": "Köşe Parsel Konut İmarlı Arsa",
+                "area_sqm": 620,
+                "ada_no": "142",
+                "parsel_no": "8",
+                "zoning_status": "Konut İmarlı",
+                "price": 3200000,
+                "created_by": self.uid,
+            }
+        )
+        self.assertEqual(land["listing_type"], "kat_karsiligi")
+        self.assertEqual(land["ada_no"], "142")
+        self.assertEqual(land["parsel_no"], "8")
+
+        # Request with "İş Yeri" matches property added as "İşyeri"
+        req = self.db.add_client_request(
+            {
+                "client_name": "Murat K.",
+                "listing_type": "devren_kiralik",
+                "property_type": "İş Yeri",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "max_price": 1000000,
+                "created_by": self.uid,
+            }
+        )
+        matches = self.db.find_matching_properties(req)
+        self.assertEqual([m["id"] for m in matches], [shop["id"]])
+
+        card_shop = format_property_card(shop, lang="tr")
+        self.assertIn("DEVREN KİRALIK", card_shop)
+        self.assertIn("Aidat: 1.500 TL", card_shop)
+        self.assertIn("Kombi (Doğalgaz)", card_shop)
+
+        card_land = format_property_card(land, lang="tr")
+        self.assertIn("KAT KARŞILIĞI", card_land)
+        self.assertIn("Ada/Parsel: 142/8", card_land)
+        self.assertIn("Konut İmarlı", card_land)
+
+        pack_de = generate_social_pack(shop, lang="de")
+        self.assertIn("ABLÖSE MIETE", pack_de["instagram"])
+        self.assertIn("Hausgeld", pack_de["instagram"])
+

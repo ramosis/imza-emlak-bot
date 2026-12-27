@@ -16,11 +16,7 @@ def _slug_tag(text: str) -> str:
 
 def _badge_for_lang(listing_type: str, lang: str) -> str:
     lt = (listing_type or "satilik").lower()
-    if lang == "de":
-        return "ZU VERMIETEN" if lt == "kiralik" else "ZU VERKAUFEN"
-    if lang == "en":
-        return "FOR RENT" if lt == "kiralik" else "FOR SALE"
-    return listing_label(lt, "tr")
+    return listing_label(lt, lang if lang in ("tr", "de", "en") else "tr")
 
 
 def generate_social_pack(prop: Dict[str, Any], lang: str = "tr") -> Dict[str, str]:
@@ -118,6 +114,23 @@ def generate_social_pack(prop: Dict[str, Any], lang: str = "tr") -> Dict[str, st
         ig_lines.append(f"▪️ {lbl_area}: {area}")
     if floor:
         ig_lines.append(f"▪️ {lbl_floor}: {floor}")
+    if prop.get("building_age"):
+        lbl_age = "Alter" if use_lang == "de" else ("Building Age" if use_lang == "en" else "Bina Yaşı")
+        ig_lines.append(f"▪️ {lbl_age}: {prop['building_age']}")
+    if prop.get("heating"):
+        lbl_heat = "Heizung" if use_lang == "de" else ("Heating" if use_lang == "en" else "Isıtma")
+        ig_lines.append(f"▪️ {lbl_heat}: {prop['heating']}")
+    dues_val = int(prop.get("dues") or 0)
+    if dues_val > 0:
+        lbl_dues = "Hausgeld" if use_lang == "de" else ("Dues" if use_lang == "en" else "Aidat")
+        ig_lines.append(f"▪️ {lbl_dues}: {format_price(dues_val, prop.get('currency', 'TL'))}")
+    ada_no = str(prop.get("ada_no") or "").strip()
+    parsel_no = str(prop.get("parsel_no") or "").strip()
+    if ada_no or parsel_no:
+        ig_lines.append(f"▪️ Ada / Parsel: {ada_no or '-'} / {parsel_no or '-'}")
+    if prop.get("zoning_status"):
+        lbl_zon = "Widmung" if use_lang == "de" else ("Zoning" if use_lang == "en" else "İmar Durumu")
+        ig_lines.append(f"▪️ {lbl_zon}: {prop['zoning_status']}")
     for feat in feature_list[:6]:
         ig_lines.append(f"▪️ {feat}")
 

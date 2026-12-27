@@ -124,6 +124,11 @@ async def add_prop_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                     InlineKeyboardButton("🏷 Satılık", callback_data="lt:satilik"),
                     InlineKeyboardButton("🔑 Kiralık", callback_data="lt:kiralik"),
                 ],
+                [
+                    InlineKeyboardButton("🏪 Devren Satılık", callback_data="lt:devren_satilik"),
+                    InlineKeyboardButton("🏪 Devren Kiralık", callback_data="lt:devren_kiralik"),
+                ],
+                [InlineKeyboardButton("🏗 Kat Karşılığı", callback_data="lt:kat_karsiligi")],
                 [InlineKeyboardButton("❌ İptal Et", callback_data="cancel")],
             ]
         ),
@@ -155,10 +160,17 @@ async def add_prop_listing_type(update: Update, context: ContextTypes.DEFAULT_TY
                     InlineKeyboardButton("🏡 Villa", callback_data="pt:Villa"),
                 ],
                 [
-                    InlineKeyboardButton("🏗 Arsa", callback_data="pt:Arsa"),
-                    InlineKeyboardButton("🌾 Tarla", callback_data="pt:Tarla"),
+                    InlineKeyboardButton("🏠 Müstakil Ev", callback_data="pt:Müstakil Ev"),
+                    InlineKeyboardButton("🏬 Dükkan & Mağaza", callback_data="pt:Dükkan & Mağaza"),
                 ],
-                [InlineKeyboardButton("🏪 İşyeri", callback_data="pt:İşyeri")],
+                [
+                    InlineKeyboardButton("🏪 İş Yeri", callback_data="pt:İş Yeri"),
+                    InlineKeyboardButton("🏗 Arsa", callback_data="pt:Arsa"),
+                ],
+                [
+                    InlineKeyboardButton("🌾 Tarla", callback_data="pt:Tarla"),
+                    InlineKeyboardButton("🌳 Bağ & Bahçe", callback_data="pt:Bağ & Bahçe"),
+                ],
             ]
         ),
         lang=lang,

@@ -286,6 +286,19 @@ class SchemaMixin:
                 conn.execute("ALTER TABLE properties ADD COLUMN gross_sqm INTEGER DEFAULT 0")
             if "net_sqm" not in prop_cols:
                 conn.execute("ALTER TABLE properties ADD COLUMN net_sqm INTEGER DEFAULT 0")
+            if "dues" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN dues INTEGER DEFAULT 0")
+            if "building_age" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN building_age TEXT DEFAULT ''")
+            if "heating" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN heating TEXT DEFAULT ''")
+            if "ada_no" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN ada_no TEXT DEFAULT ''")
+            if "parsel_no" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN parsel_no TEXT DEFAULT ''")
+            if "zoning_status" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN zoning_status TEXT DEFAULT ''")
+            conn.execute("UPDATE properties SET property_type = 'İş Yeri' WHERE property_type = 'İşyeri'")
 
             req_cols = {
                 row["name"]

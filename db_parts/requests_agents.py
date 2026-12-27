@@ -25,6 +25,9 @@ from services.normalizer import (
 class RequestsAgentsMixin:
     def add_client_request(self, data: Dict[str, Any]) -> Dict[str, Any]:
         now = datetime.now().isoformat(timespec="seconds")
+        raw_pt = str(data.get("property_type", "") or "").strip()
+        norm_pt = "" if (not raw_pt or tr_norm(raw_pt) == "farketmez") else normalize_property_type(raw_pt)
+        norm_lt = normalize_listing_type(str(data.get("listing_type", "") or "")) or data["listing_type"]
         with self.connect() as conn:
             cur = conn.execute(
                 """
@@ -38,8 +41,8 @@ class RequestsAgentsMixin:
                     int(data.get("telegram_user_id", 0) or 0),
                     data["client_name"],
                     data.get("phone", ""),
-                    data["listing_type"],
-                    data.get("property_type", ""),
+                    norm_lt,
+                    norm_pt,
                     data.get("city", ""),
                     data.get("district", ""),
                     data.get("neighborhood", ""),
@@ -69,9 +72,11 @@ class RequestsAgentsMixin:
         if tr_norm(str(prop.get("listing_type") or "")) != tr_norm(str(req.get("listing_type") or "")):
             return False
 
-        req_ptype = tr_norm(req.get("property_type") or "")
-        if req_ptype and req_ptype != "farketmez":
-            if req_ptype != tr_norm(prop.get("property_type") or ""):
+        req_ptype_raw = str(req.get("property_type") or "").strip()
+        if req_ptype_raw and tr_norm(req_ptype_raw) != "farketmez":
+            if tr_norm(normalize_property_type(req_ptype_raw)) != tr_norm(
+                normalize_property_type(str(prop.get("property_type") or ""))
+            ):
                 return False
 
         req_city = tr_norm(req.get("city") or "")

@@ -210,6 +210,19 @@
     <button class="focus-btn active" data-lt="" data-i18n="focus_all" onclick="setClientLt('', this)">Tümü</button>
     <button class="focus-btn" data-lt="satilik" data-i18n="focus_sale" onclick="setClientLt('satilik', this)">🏷 Satılık</button>
     <button class="focus-btn" data-lt="kiralik" data-i18n="focus_rent" onclick="setClientLt('kiralik', this)">🔑 Kiralık</button>
+    <button class="focus-btn" data-lt="devren_satilik" data-i18n="devren_sale_short" onclick="setClientLt('devren_satilik', this)">🏪 Devren Sat.</button>
+    <button class="focus-btn" data-lt="devren_kiralik" data-i18n="devren_rent_short" onclick="setClientLt('devren_kiralik', this)">🏪 Devren Kir.</button>
+    <select id="client-pt">
+      <option value="" data-i18n="pt_all">Tip: Tümü</option>
+      <option value="Daire">Daire</option>
+      <option value="Villa">Villa</option>
+      <option value="Müstakil Ev">Müstakil Ev</option>
+      <option value="Dükkan & Mağaza">Dükkan & Mağaza</option>
+      <option value="İş Yeri">İş Yeri</option>
+      <option value="Arsa">Arsa</option>
+      <option value="Tarla">Tarla</option>
+      <option value="Bağ & Bahçe">Bağ & Bahçe</option>
+    </select>
     <input id="client-q" type="text" placeholder="🔎 Bölge, oda, başlık..." style="flex:1;min-width:120px;" />
   </div>
 
@@ -245,10 +258,24 @@
 
   <div class="focus-row hidden" id="listings-filter-row">
     <input id="q-search" type="text" placeholder="🔎 Kod, başlık, mahalle..." style="flex:1;min-width:110px;" />
+    <select id="pt-filter">
+      <option value="" data-i18n="pt_all">Tip: Tümü</option>
+      <option value="Daire">Daire</option>
+      <option value="Villa">Villa</option>
+      <option value="Müstakil Ev">Müstakil Ev</option>
+      <option value="Dükkan & Mağaza">Dükkan & Mağaza</option>
+      <option value="İş Yeri">İş Yeri</option>
+      <option value="Arsa">Arsa</option>
+      <option value="Tarla">Tarla</option>
+      <option value="Bağ & Bahçe">Bağ & Bahçe</option>
+    </select>
     <select id="lt-filter">
       <option value="" data-i18n="lt_all">Tür: Tümü</option>
       <option value="satilik" data-i18n="sale_lbl">Satılık</option>
       <option value="kiralik" data-i18n="rent_lbl">Kiralık</option>
+      <option value="devren_satilik" data-i18n="devren_sale_lbl">Devren Satılık</option>
+      <option value="devren_kiralik" data-i18n="devren_rent_lbl">Devren Kiralık</option>
+      <option value="kat_karsiligi" data-i18n="kat_karsiligi_lbl">Kat Karşılığı</option>
     </select>
     <select id="st-filter">
       <option value="aktif" data-i18n="st_active">🟢 Aktif</option>
@@ -256,6 +283,20 @@
       <option value="satildi" data-i18n="st_sold">🔵 Satıldı/Kir.</option>
       <option value="all" data-i18n="focus_all">Tümü</option>
     </select>
+  </div>
+
+  <div class="focus-row hidden" id="listings-filter-row2">
+    <select id="prop-rooms-filter">
+      <option value="" data-i18n="rooms_all">Oda: Tümü</option>
+      <option value="1+0" data-i18n="rooms_studio">1+0 / Stüdyo</option>
+      <option value="1+1">1+1</option>
+      <option value="2+1">2+1</option>
+      <option value="3+1">3+1</option>
+      <option value="4+1">4+1</option>
+      <option value="5+" data-i18n="rooms_5p">5+ ve üzeri</option>
+    </select>
+    <input id="prop-min-price" type="number" inputmode="numeric" placeholder="Min TL" style="width:82px;" />
+    <input id="prop-max-price" type="number" inputmode="numeric" placeholder="Max TL" style="width:82px;" />
     <button class="focus-btn active" id="btn-view-cards" data-i18n="btn_view_cards" onclick="setListingsView('cards')">🃏 Kart</button>
     <button class="focus-btn" id="btn-view-list" data-i18n="btn_view_list" onclick="setListingsView('list')">📋 Liste</button>
     <button class="present-badge" type="button" data-i18n="btn_present_mode" onclick="toggleClientMode(true)">✨ Sunum</button>
@@ -408,6 +449,35 @@
         open_browser: "🔗 İlanı Tarayıcıda Aç",
         sale_lbl: "Satılık",
         rent_lbl: "Kiralık",
+        devren_sale_lbl: "Devren Satılık",
+        devren_rent_lbl: "Devren Kiralık",
+        kat_karsiligi_lbl: "Kat Karşılığı",
+        devren_sale_short: "🏪 Devren Sat.",
+        devren_rent_short: "🏪 Devren Kir.",
+        pt_all: "Tip: Tümü",
+        ph_floor: "Kat (ör. 3. Kat)",
+        ph_dues: "Aidat TL",
+        ph_age: "Bina Yaşı (ör. 5)",
+        ph_heating: "Isıtma (ör. Kombi)",
+        ph_ada: "Ada No",
+        ph_parsel: "Parsel No",
+        ph_zoning: "İmar Durumu (ör. Konut İmarlı)",
+        ph_area_land: "Alan (m²)",
+        ph_desc: "Açıklama...",
+        ph_features: "Özellikler (virgülle)...",
+        ph_owner_name: "Mal Sahibi Adı (Gizli)",
+        ph_owner_phone: "Mal Sahibi Tel (Gizli)",
+        lbl_dues: "Aidat",
+        lbl_age: "Yaş",
+        lbl_ada_parsel: "Ada/Parsel",
+        lbl_zoning: "İmar",
+        lbl_not_configured: "Kurulu değil",
+        lbl_copy_text: "📋 İlan Metni Kopyala:",
+        msg_copied: "✅ Metin panoya kopyalandı!",
+        btn_del_prop: "🗑 Portföyü Sil",
+        btn_del_prop_req: "🗑 Silme Talebi Gönder",
+        confirm_del_prop: "Bu portföy silinsin mi / silme talebi gönderilsin mi?",
+        msg_del_requested: "📩 Silme talebiniz yönetici onayına gönderildi.",
         listings_loading: "Portföyler yükleniyor...",
         listings_empty: 'Portföy bulunamadı. "➕ Yeni İlan" ile ekleyebilirsiniz.',
         detail_loading: "Detay açılıyor...",
@@ -583,6 +653,35 @@
         open_browser: "🔗 Inserat im Browser öffnen",
         sale_lbl: "Kauf",
         rent_lbl: "Miete",
+        devren_sale_lbl: "Ablöse Kauf",
+        devren_rent_lbl: "Ablöse Miete",
+        kat_karsiligi_lbl: "Gegen Wohnung",
+        devren_sale_short: "🏪 Ablöse Kauf",
+        devren_rent_short: "🏪 Ablöse Miete",
+        pt_all: "Typ: Alle",
+        ph_floor: "Etage (z.B. 3. OG)",
+        ph_dues: "Hausgeld TL",
+        ph_age: "Baujahr / Alter",
+        ph_heating: "Heizung (z.B. Gas)",
+        ph_ada: "Flur (Ada)",
+        ph_parsel: "Flurstück (Parsel)",
+        ph_zoning: "Widmung / Bauland",
+        ph_area_land: "Fläche (m²)",
+        ph_desc: "Beschreibung...",
+        ph_features: "Ausstattung (kommagetrennt)...",
+        ph_owner_name: "Eigentümer (Intern)",
+        ph_owner_phone: "Eigentümer Tel. (Intern)",
+        lbl_dues: "Hausgeld",
+        lbl_age: "Alter",
+        lbl_ada_parsel: "Ada/Parsel",
+        lbl_zoning: "Widmung",
+        lbl_not_configured: "Nicht eingerichtet",
+        lbl_copy_text: "📋 Inseratstext kopieren:",
+        msg_copied: "✅ Text kopiert!",
+        btn_del_prop: "🗑 Objekt löschen",
+        btn_del_prop_req: "🗑 Löschanfrage senden",
+        confirm_del_prop: "Objekt wirklich löschen / Löschanfrage senden?",
+        msg_del_requested: "📩 Löschanfrage an Admin gesendet.",
         listings_loading: "Objekte werden geladen...",
         listings_empty: 'Keine Objekte gefunden. Über "➕ Neues Objekt" anlegen.',
         detail_loading: "Details werden geladen...",
@@ -769,6 +868,7 @@
       document.getElementById("action-bar").classList.toggle("hidden", clientMode || !isFsbo);
       document.getElementById("nb-select").classList.toggle("hidden", clientMode || !isFsbo);
       document.getElementById("listings-filter-row").classList.toggle("hidden", clientMode || currentHub !== "listings");
+      document.getElementById("listings-filter-row2").classList.toggle("hidden", clientMode || currentHub !== "listings");
       document.getElementById("requests-filter-row").classList.toggle("hidden", clientMode || currentHub !== "requests");
       document.getElementById("recs-filter-row").classList.toggle("hidden", clientMode || currentHub !== "recs");
     }
@@ -1230,15 +1330,43 @@
       loadListings();
     }
 
+    const LAND_PROP_TYPES = new Set(["Arsa", "Tarla", "Bağ & Bahçe", "Zeytinlik"]);
+
+    function ltLabel(lt) {
+      const k = String(lt || "satilik").toLowerCase();
+      if (k === "kiralik") return `🔑 ${t("rent_lbl")}`;
+      if (k === "devren_satilik") return `🏪 ${t("devren_sale_lbl")}`;
+      if (k === "devren_kiralik") return `🏪 ${t("devren_rent_lbl")}`;
+      if (k === "kat_karsiligi") return `🏗 ${t("kat_karsiligi_lbl")}`;
+      return `🏷 ${t("sale_lbl")}`;
+    }
+
+    function togglePropTypeFields(prefix) {
+      const ptEl = document.getElementById(`${prefix}-pt`);
+      const isLand = ptEl ? LAND_PROP_TYPES.has(ptEl.value) : false;
+      document.querySelectorAll(`.${prefix}-bldg-only`).forEach(el => el.classList.toggle("hidden", isLand));
+      document.querySelectorAll(`.${prefix}-land-only`).forEach(el => el.classList.toggle("hidden", !isLand));
+    }
+
     function buildListingsQuery(offset = 0, limitOverride = BATCH_SIZE) {
       const q = clientMode ? document.getElementById("client-q").value.trim() : document.getElementById("q-search").value.trim();
       const status = clientMode ? "aktif" : document.getElementById("st-filter").value;
       const lt = clientMode ? clientLt : document.getElementById("lt-filter").value;
+      const pt = clientMode
+        ? (document.getElementById("client-pt") ? document.getElementById("client-pt").value : "")
+        : (document.getElementById("pt-filter") ? document.getElementById("pt-filter").value : "");
+      const rooms = clientMode ? "" : (document.getElementById("prop-rooms-filter") ? document.getElementById("prop-rooms-filter").value : "");
+      const minP = clientMode ? "" : (document.getElementById("prop-min-price") ? document.getElementById("prop-min-price").value.trim() : "");
+      const maxP = clientMode ? "" : (document.getElementById("prop-max-price") ? document.getElementById("prop-max-price").value.trim() : "");
       const qs = new URLSearchParams({
         uid,
         status,
         q,
         listing_type: lt,
+        property_type: pt,
+        rooms,
+        min_price: minP,
+        max_price: maxP,
         limit: String(limitOverride),
         offset: String(Math.max(0, offset)),
         client_mode: clientMode ? "1" : "0",
@@ -1397,12 +1525,17 @@
 
       const loc = [p.city, p.district, p.neighborhood].filter(Boolean).join(" / ") || "-";
       const chips = [];
-      chips.push(`<span class="spec-chip">${p.listing_type === "kiralik" ? `🔑 ${t("rent_lbl")}` : `🏷 ${t("sale_lbl")}`} • ${esc(p.property_type || "Daire")}</span>`);
+      chips.push(`<span class="spec-chip">${ltLabel(p.listing_type)} • ${esc(p.property_type || "Daire")}</span>`);
       if (p.rooms) chips.push(`<span class="spec-chip">🛏 ${esc(p.rooms)}</span>`);
       if (p.gross_sqm) chips.push(`<span class="spec-chip">📐 ${t("gross")}: ${p.gross_sqm} m²</span>`);
       if (p.net_sqm) chips.push(`<span class="spec-chip">📐 ${t("net")}: ${p.net_sqm} m²</span>`);
       if (!p.gross_sqm && !p.net_sqm && p.area_sqm) chips.push(`<span class="spec-chip">📐 ${p.area_sqm} m²</span>`);
       if (p.floor) chips.push(`<span class="spec-chip">🏢 ${esc(p.floor)}</span>`);
+      if (p.building_age) chips.push(`<span class="spec-chip">🏗 ${t("lbl_age")}: ${esc(p.building_age)}</span>`);
+      if (p.heating) chips.push(`<span class="spec-chip">🔥 ${esc(p.heating)}</span>`);
+      if (Number(p.dues || 0) > 0) chips.push(`<span class="spec-chip">💳 ${t("lbl_dues")}: ${Number(p.dues).toLocaleString("tr-TR")} TL</span>`);
+      if (p.ada_no || p.parsel_no) chips.push(`<span class="spec-chip">🗺 ${t("lbl_ada_parsel")}: ${esc(p.ada_no || "-")}/${esc(p.parsel_no || "-")}</span>`);
+      if (p.zoning_status) chips.push(`<span class="spec-chip">📜 ${t("lbl_zoning")}: ${esc(p.zoning_status)}</span>`);
 
       const featItems = String(p.features || "").split(",").map(s => s.trim()).filter(Boolean);
       const featHtml = featItems.length
@@ -1476,6 +1609,19 @@
       const pubHist = (p.publish_history || []).slice(0, 4).map(h =>
         `<div>• ${h.platform}: <b>${h.status}</b> ${h.error_msg ? '(' + h.error_msg.slice(0,40) + ')' : ''}</div>`
       ).join("");
+      const cfg = p.configured_platforms || { instagram: true, facebook: true, whatsapp: false, tiktok: false };
+      const platPill = (val, label, enabled) => enabled
+        ? `<label class="chk-pill"><input type="checkbox" class="pub-chk" value="${val}" checked /> ${label}</label>`
+        : `<label class="chk-pill" style="opacity:0.45;"><input type="checkbox" class="pub-chk" value="${val}" disabled /> ${label} (${t("lbl_not_configured")})</label>`;
+      const ptOpts = ["Daire", "Villa", "Müstakil Ev", "Dükkan & Mağaza", "İş Yeri", "Arsa", "Tarla", "Bağ & Bahçe"]
+        .map(opt => `<option value="${opt}" ${(p.property_type || "Daire") === opt ? "selected" : ""}>${opt}</option>`).join("");
+      const ltOpts = [
+        ["satilik", t("sale_lbl")],
+        ["kiralik", t("rent_lbl")],
+        ["devren_satilik", t("devren_sale_lbl")],
+        ["devren_kiralik", t("devren_rent_lbl")],
+        ["kat_karsiligi", t("kat_karsiligi_lbl")],
+      ].map(([v, lbl]) => `<option value="${v}" ${(p.listing_type || "satilik") === v ? "selected" : ""}>${lbl}</option>`).join("");
       st.innerHTML = `
         <div class="card">
           <div class="card-body">
@@ -1485,6 +1631,10 @@
             </div>
             <div class="photo-strip">${gallery}</div>
             <div class="form-grid">
+              <div class="form-row">
+                <select id="ed-lt">${ltOpts}</select>
+                <select id="ed-pt" onchange="togglePropTypeFields('ed')">${ptOpts}</select>
+              </div>
               <input id="ed-title" value="${(p.title || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_title")}" />
               <div class="form-row">
                 <input id="ed-price" type="number" value="${p.price || 0}" placeholder="${t("ph_price")}" />
@@ -1494,10 +1644,25 @@
                   <option value="satildi" ${p.status==='satildi'?'selected':''}>${t("st_sold")}</option>
                 </select>
               </div>
-              <div class="form-row">
+              <div class="form-row ed-bldg-only">
+                <input id="ed-rooms" value="${(p.rooms || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_rooms_ex")}" />
                 <input id="ed-gross" type="number" value="${p.gross_sqm || p.area_sqm || 0}" placeholder="${t("ph_gross")}" />
                 <input id="ed-net" type="number" value="${p.net_sqm || 0}" placeholder="${t("ph_net")}" />
               </div>
+              <div class="form-row ed-bldg-only">
+                <input id="ed-floor" value="${(p.floor || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_floor")}" />
+                <input id="ed-dues" type="number" value="${p.dues || 0}" placeholder="${t("ph_dues")}" />
+              </div>
+              <div class="form-row ed-bldg-only">
+                <input id="ed-age" value="${(p.building_age || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_age")}" />
+                <input id="ed-heating" value="${(p.heating || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_heating")}" />
+              </div>
+              <div class="form-row ed-land-only hidden">
+                <input id="ed-area-land" type="number" value="${p.area_sqm || p.gross_sqm || 0}" placeholder="${t("ph_area_land")}" />
+                <input id="ed-ada" value="${(p.ada_no || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_ada")}" />
+                <input id="ed-parsel" value="${(p.parsel_no || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_parsel")}" />
+              </div>
+              <input id="ed-zoning" class="ed-land-only hidden" value="${(p.zoning_status || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_zoning")}" />
               <div class="form-row">
                 <input id="ed-nb" value="${(p.neighborhood || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_nb")}" />
                 <input id="ed-eids" value="${(p.eids_code || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_eids")}" />
@@ -1517,18 +1682,54 @@
                 <button class="act recall" onclick="generateStudio(${p.id}, 'story')">${t("btn_story")}</button>
                 <button class="act recall" onclick="generateStudio(${p.id}, 'post')">${t("btn_post")}</button>
               </div>
+              <div class="meta" style="margin-top:2px;font-weight:700;color:#e5c67e;">${t("lbl_copy_text")}</div>
+              <div class="form-row">
+                <button class="nav-btn" type="button" onclick="copySocialText(${p.id}, 'tr')">🇹🇷 TR</button>
+                <button class="nav-btn" type="button" onclick="copySocialText(${p.id}, 'de')">🇩🇪 DE</button>
+                <button class="nav-btn" type="button" onclick="copySocialText(${p.id}, 'en')">🇬🇧 EN</button>
+              </div>
               <div class="meta" style="margin-top:2px;font-weight:700;color:#e5c67e;">${t("social_head")}</div>
               <div class="chk-grid">
-                <label class="chk-pill"><input type="checkbox" class="pub-chk" value="instagram" checked /> Instagram</label>
-                <label class="chk-pill"><input type="checkbox" class="pub-chk" value="facebook" checked /> Facebook</label>
-                <label class="chk-pill"><input type="checkbox" class="pub-chk" value="whatsapp" checked /> ${t("wa_chan")}</label>
-                <label class="chk-pill"><input type="checkbox" class="pub-chk" value="tiktok" /> TikTok</label>
+                ${platPill("instagram", "Instagram", cfg.instagram)}
+                ${platPill("facebook", "Facebook", cfg.facebook)}
+                ${platPill("whatsapp", t("wa_chan"), cfg.whatsapp)}
+                ${platPill("tiktok", "TikTok", cfg.tiktok)}
               </div>
               <button class="act contacted" onclick="queuePublish(${p.id})">${t("btn_queue_pub")}</button>
+              <button class="skip-mini-btn" style="justify-content:center;width:100%;" type="button" onclick="deleteListingAction(${p.id})">${p.is_admin ? t("btn_del_prop") : t("btn_del_prop_req")}</button>
               <div id="pub-status" class="meta">${pubHist}</div>
             </div>
           </div>
         </div>`;
+      togglePropTypeFields("ed");
+    }
+
+    async function copySocialText(propId, langCode) {
+      const resp = await fetch(`/api/listings/${propId}/texts?uid=${encodeURIComponent(uid)}&lang=${encodeURIComponent(langCode)}`, { headers: apiHeaders() });
+      const data = await resp.json().catch(() => ({}));
+      const txt = data.pack && data.pack.instagram ? data.pack.instagram : "";
+      if (!txt) return;
+      try {
+        await navigator.clipboard.writeText(txt);
+        document.getElementById("pub-status").textContent = `${t("msg_copied")} (${langCode.toUpperCase()})`;
+      } catch {
+        document.getElementById("pub-status").innerHTML = `<textarea style="width:100%;height:90px;">${esc(txt)}</textarea>`;
+      }
+    }
+
+    async function deleteListingAction(propId) {
+      if (!confirm(t("confirm_del_prop"))) return;
+      const resp = await fetch(`/api/listings/${propId}/delete`, {
+        method: "POST",
+        headers: apiHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0 })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (data.ok && data.mode === "deleted") {
+        loadListings();
+      } else if (data.ok && data.mode === "requested") {
+        document.getElementById("pub-status").textContent = t("msg_del_requested");
+      }
     }
 
     function openDetailLightbox(startIdx = 0) {
@@ -1558,15 +1759,28 @@
     }
 
     async function saveListingEdit(propId) {
+      const pt = document.getElementById("ed-pt").value;
+      const isLand = LAND_PROP_TYPES.has(pt);
       const payload = {
         telegram_user_id: parseInt(uid, 10) || 0,
+        listing_type: document.getElementById("ed-lt").value,
+        property_type: pt,
         title: document.getElementById("ed-title").value.trim(),
         price: parseInt(document.getElementById("ed-price").value || "0", 10),
-        gross_sqm: parseInt(document.getElementById("ed-gross").value || "0", 10),
-        net_sqm: parseInt(document.getElementById("ed-net").value || "0", 10),
         status: document.getElementById("ed-status").value,
         neighborhood: document.getElementById("ed-nb").value.trim(),
         eids_code: document.getElementById("ed-eids").value.trim(),
+        rooms: isLand ? "" : document.getElementById("ed-rooms").value.trim(),
+        area_sqm: isLand ? parseInt(document.getElementById("ed-area-land").value || "0", 10) : 0,
+        gross_sqm: isLand ? 0 : parseInt(document.getElementById("ed-gross").value || "0", 10),
+        net_sqm: isLand ? 0 : parseInt(document.getElementById("ed-net").value || "0", 10),
+        floor: isLand ? "" : document.getElementById("ed-floor").value.trim(),
+        dues: isLand ? 0 : parseInt(document.getElementById("ed-dues").value || "0", 10),
+        building_age: isLand ? "" : document.getElementById("ed-age").value.trim(),
+        heating: isLand ? "" : document.getElementById("ed-heating").value.trim(),
+        ada_no: isLand ? document.getElementById("ed-ada").value.trim() : "",
+        parsel_no: isLand ? document.getElementById("ed-parsel").value.trim() : "",
+        zoning_status: isLand ? document.getElementById("ed-zoning").value.trim() : "",
       };
       const resp = await fetch(`/api/listings/${propId}`, {
         method: "PATCH", headers: apiHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload)
@@ -1747,8 +1961,23 @@
           </div>
           <div class="form-grid">
             <div class="form-row">
-              <select id="nw-lt"><option value="satilik">${t("sale_lbl")}</option><option value="kiralik">${t("rent_lbl")}</option></select>
-              <select id="nw-pt"><option value="Daire">Daire</option><option value="Villa">Villa</option><option value="Arsa">Arsa</option><option value="Tarla">Tarla</option><option value="İş Yeri">İş Yeri</option><option value="Müstakil Ev">Müstakil Ev</option></select>
+              <select id="nw-lt">
+                <option value="satilik">${t("sale_lbl")}</option>
+                <option value="kiralik">${t("rent_lbl")}</option>
+                <option value="devren_satilik">${t("devren_sale_lbl")}</option>
+                <option value="devren_kiralik">${t("devren_rent_lbl")}</option>
+                <option value="kat_karsiligi">${t("kat_karsiligi_lbl")}</option>
+              </select>
+              <select id="nw-pt" onchange="togglePropTypeFields('nw')">
+                <option value="Daire">Daire</option>
+                <option value="Villa">Villa</option>
+                <option value="Müstakil Ev">Müstakil Ev</option>
+                <option value="Dükkan & Mağaza">Dükkan & Mağaza</option>
+                <option value="İş Yeri">İş Yeri</option>
+                <option value="Arsa">Arsa</option>
+                <option value="Tarla">Tarla</option>
+                <option value="Bağ & Bahçe">Bağ & Bahçe</option>
+              </select>
             </div>
             <input id="nw-title" placeholder="${t("ph_title_req")}" />
             <div class="form-row">
@@ -1756,10 +1985,33 @@
               <input id="nw-nb" placeholder="${t("ph_nb_ex")}" />
             </div>
             <div class="form-row">
+              <input id="nw-price" type="number" placeholder="${t("ph_price_tl")}" />
+              <input id="nw-eids" placeholder="${t("ph_eids")}" />
+            </div>
+            <div class="form-row nw-bldg-only">
               <input id="nw-rooms" placeholder="${t("ph_rooms_ex")}" />
               <input id="nw-gross" type="number" placeholder="${t("ph_gross")}" />
               <input id="nw-net" type="number" placeholder="${t("ph_net")}" />
-              <input id="nw-price" type="number" placeholder="${t("ph_price_tl")}" />
+            </div>
+            <div class="form-row nw-bldg-only">
+              <input id="nw-floor" placeholder="${t("ph_floor")}" />
+              <input id="nw-dues" type="number" placeholder="${t("ph_dues")}" />
+            </div>
+            <div class="form-row nw-bldg-only">
+              <input id="nw-age" placeholder="${t("ph_age")}" />
+              <input id="nw-heating" placeholder="${t("ph_heating")}" />
+            </div>
+            <div class="form-row nw-land-only hidden">
+              <input id="nw-area-land" type="number" placeholder="${t("ph_area_land")}" />
+              <input id="nw-ada" placeholder="${t("ph_ada")}" />
+              <input id="nw-parsel" placeholder="${t("ph_parsel")}" />
+            </div>
+            <input id="nw-zoning" class="nw-land-only hidden" placeholder="${t("ph_zoning")}" />
+            <input id="nw-features" placeholder="${t("ph_features")}" />
+            <textarea id="nw-desc" rows="2" placeholder="${t("ph_desc")}"></textarea>
+            <div class="form-row">
+              <input id="nw-owner-name" placeholder="${t("ph_owner_name")}" />
+              <input id="nw-owner-phone" placeholder="${t("ph_owner_phone")}" />
             </div>
             <div class="meta" style="font-weight:700;color:#e5c67e;">${t("lbl_staged_photos")}</div>
             <div class="form-row">
@@ -1777,20 +2029,36 @@
             <div id="nw-msg" class="meta"></div>
           </div>
         </div></div>`;
+      togglePropTypeFields("nw");
     }
 
     async function createListing() {
+      const pt = document.getElementById("nw-pt").value;
+      const isLand = LAND_PROP_TYPES.has(pt);
       const payload = {
         telegram_user_id: parseInt(uid, 10) || 0,
         listing_type: document.getElementById("nw-lt").value,
-        property_type: document.getElementById("nw-pt").value,
+        property_type: pt,
         title: document.getElementById("nw-title").value.trim(),
         district: document.getElementById("nw-dist").value.trim(),
         neighborhood: document.getElementById("nw-nb").value.trim(),
-        rooms: document.getElementById("nw-rooms").value.trim(),
-        gross_sqm: parseInt(document.getElementById("nw-gross").value || "0", 10),
-        net_sqm: parseInt(document.getElementById("nw-net").value || "0", 10),
+        rooms: isLand ? "" : document.getElementById("nw-rooms").value.trim(),
+        area_sqm: isLand ? parseInt(document.getElementById("nw-area-land").value || "0", 10) : 0,
+        gross_sqm: isLand ? 0 : parseInt(document.getElementById("nw-gross").value || "0", 10),
+        net_sqm: isLand ? 0 : parseInt(document.getElementById("nw-net").value || "0", 10),
+        floor: isLand ? "" : document.getElementById("nw-floor").value.trim(),
+        dues: isLand ? 0 : parseInt(document.getElementById("nw-dues").value || "0", 10),
+        building_age: isLand ? "" : document.getElementById("nw-age").value.trim(),
+        heating: isLand ? "" : document.getElementById("nw-heating").value.trim(),
+        ada_no: isLand ? document.getElementById("nw-ada").value.trim() : "",
+        parsel_no: isLand ? document.getElementById("nw-parsel").value.trim() : "",
+        zoning_status: isLand ? document.getElementById("nw-zoning").value.trim() : "",
         price: parseInt(document.getElementById("nw-price").value || "0", 10),
+        eids_code: document.getElementById("nw-eids").value.trim(),
+        features: document.getElementById("nw-features").value.trim(),
+        description: document.getElementById("nw-desc").value.trim(),
+        owner_name: document.getElementById("nw-owner-name").value.trim(),
+        owner_phone: document.getElementById("nw-owner-phone").value.trim(),
       };
       const msgEl = document.getElementById("nw-msg");
       const saveBtn = document.getElementById("nw-save-btn");
@@ -2034,6 +2302,11 @@
     document.getElementById("max-price").addEventListener("input", () => { clearTimeout(window._pt); window._pt = setTimeout(loadCards, 380); });
     document.getElementById("st-filter").addEventListener("change", loadListings);
     document.getElementById("lt-filter").addEventListener("change", loadListings);
+    document.getElementById("pt-filter").addEventListener("change", loadListings);
+    document.getElementById("prop-rooms-filter").addEventListener("change", loadListings);
+    document.getElementById("prop-min-price").addEventListener("input", () => { clearTimeout(window._ppt); window._ppt = setTimeout(loadListings, 380); });
+    document.getElementById("prop-max-price").addEventListener("input", () => { clearTimeout(window._ppt); window._ppt = setTimeout(loadListings, 380); });
+    document.getElementById("client-pt").addEventListener("change", loadListings);
     document.getElementById("q-search").addEventListener("input", () => { clearTimeout(window._qt); window._qt = setTimeout(loadListings, 300); });
     document.getElementById("client-q").addEventListener("input", () => { clearTimeout(window._cqt); window._cqt = setTimeout(loadListings, 300); });
     applyMiniAppLang();

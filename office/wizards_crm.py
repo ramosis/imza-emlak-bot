@@ -225,13 +225,18 @@ async def fsbo_phone(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
                     InlineKeyboardButton("🏡 Villa", callback_data="fpt:Villa"),
                 ],
                 [
-                    InlineKeyboardButton("🏗 Arsa", callback_data="fpt:Arsa"),
-                    InlineKeyboardButton("🌾 Tarla", callback_data="fpt:Tarla"),
+                    InlineKeyboardButton("🏠 Müstakil Ev", callback_data="fpt:Müstakil Ev"),
+                    InlineKeyboardButton("🏬 Dükkan & Mağaza", callback_data="fpt:Dükkan & Mağaza"),
                 ],
                 [
-                    InlineKeyboardButton("🏪 İşyeri", callback_data="fpt:İşyeri"),
-                    InlineKeyboardButton("❌ İptal", callback_data="cancel"),
+                    InlineKeyboardButton("🏪 İş Yeri", callback_data="fpt:İş Yeri"),
+                    InlineKeyboardButton("🏗 Arsa", callback_data="fpt:Arsa"),
                 ],
+                [
+                    InlineKeyboardButton("🌾 Tarla", callback_data="fpt:Tarla"),
+                    InlineKeyboardButton("🌳 Bağ & Bahçe", callback_data="fpt:Bağ & Bahçe"),
+                ],
+                [InlineKeyboardButton("❌ İptal", callback_data="cancel")],
             ]
         ),
     )
@@ -381,6 +386,11 @@ async def add_req_phone(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
                     InlineKeyboardButton("🏷 Satılık Arıyor", callback_data="rlt:satilik"),
                     InlineKeyboardButton("🔑 Kiralık Arıyor", callback_data="rlt:kiralik"),
                 ],
+                [
+                    InlineKeyboardButton("🏪 Devren Satılık", callback_data="rlt:devren_satilik"),
+                    InlineKeyboardButton("🏪 Devren Kiralık", callback_data="rlt:devren_kiralik"),
+                ],
+                [InlineKeyboardButton("🏗 Kat Karşılığı", callback_data="rlt:kat_karsiligi")],
                 [InlineKeyboardButton("❌ İptal", callback_data="cancel")],
             ]
         ),
@@ -404,13 +414,18 @@ async def add_req_listing_type(update: Update, context: ContextTypes.DEFAULT_TYP
                     InlineKeyboardButton("🏡 Villa", callback_data="rpt:Villa"),
                 ],
                 [
-                    InlineKeyboardButton("🏗 Arsa", callback_data="rpt:Arsa"),
-                    InlineKeyboardButton("🌾 Tarla", callback_data="rpt:Tarla"),
+                    InlineKeyboardButton("🏠 Müstakil Ev", callback_data="rpt:Müstakil Ev"),
+                    InlineKeyboardButton("🏬 Dükkan & Mağaza", callback_data="rpt:Dükkan & Mağaza"),
                 ],
                 [
-                    InlineKeyboardButton("🏪 İşyeri", callback_data="rpt:İşyeri"),
-                    InlineKeyboardButton("🌐 Farketmez", callback_data="rpt:Farketmez"),
+                    InlineKeyboardButton("🏪 İş Yeri", callback_data="rpt:İş Yeri"),
+                    InlineKeyboardButton("🏗 Arsa", callback_data="rpt:Arsa"),
                 ],
+                [
+                    InlineKeyboardButton("🌾 Tarla", callback_data="rpt:Tarla"),
+                    InlineKeyboardButton("🌳 Bağ & Bahçe", callback_data="rpt:Bağ & Bahçe"),
+                ],
+                [InlineKeyboardButton("🌐 Farketmez", callback_data="rpt:Farketmez")],
                 [InlineKeyboardButton("❌ İptal", callback_data="cancel")],
             ]
         ),

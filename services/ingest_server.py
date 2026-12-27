@@ -360,6 +360,21 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     self._send_json(403, {"ok": False, "error": "agent_not_approved"})
                     return
                 parts = [p for p in path_only.split("/") if p]
+                if len(parts) == 4 and parts[3] == "texts":
+                    try:
+                        prop_id = int(parts[2])
+                    except ValueError:
+                        self._send_json(400, {"ok": False, "error": "bad_id"})
+                        return
+                    prop = db.get_property(prop_id)
+                    if not prop:
+                        self._send_json(404, {"ok": False, "error": "not_found"})
+                        return
+                    from services.content_generator import generate_social_pack
+                    req_lang = ((qs.get("lang") or ["tr"])[0] or "tr").strip().lower()
+                    pack = generate_social_pack(prop, lang=req_lang)
+                    self._send_json(200, {"ok": True, "lang": req_lang, "pack": pack})
+                    return
                 if len(parts) == 3:
                     try:
                         prop_id = int(parts[2])
@@ -375,7 +390,25 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         m["public_url"] = f"/media/prop/{int(m['id'])}"
                         m["external_url"] = build_public_media_url(m["id"])
                     pub_hist = db.list_property_publish_history(prop_id)
-                    self._send_json(200, {"ok": True, "item": {**prop, "media": media, "publish_history": pub_hist}})
+                    configured_platforms = {
+                        "instagram": bool(settings.ig_user_id and settings.ig_access_token),
+                        "facebook": bool(settings.fb_page_id and settings.fb_page_token),
+                        "whatsapp": bool(settings.waha_url and settings.whatsapp_channel_id),
+                        "tiktok": bool(settings.tiktok_access_token),
+                    }
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "item": {
+                                **prop,
+                                "media": media,
+                                "publish_history": pub_hist,
+                                "configured_platforms": configured_platforms,
+                                "is_admin": db.is_admin(auth_uid),
+                            },
+                        },
+                    )
                     return
                 lang = db.get_agent_lang(auth_uid)
                 status_f = ((qs.get("status") or ["aktif"])[0] or "").strip() or None
@@ -419,7 +452,13 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     limit=0,
                 )
                 if pt_f:
-                    props = [p for p in props if pt_f in (p.get("property_type") or "").lower()]
+                    norm_pt_f = tr_norm(normalize_property_type(pt_f))
+                    props = [
+                        p
+                        for p in props
+                        if tr_norm(normalize_property_type(str(p.get("property_type") or ""))) == norm_pt_f
+                        or pt_f in tr_norm(str(p.get("property_type") or ""))
+                    ]
                 if min_p > 0:
                     props = [p for p in props if int(p.get("price") or 0) >= min_p]
                 if nb_f:
@@ -839,7 +878,33 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 self._send_json(404, {"ok": False, "error": "not_found"})
                 return
             allowed_patch = {}
-            for k in ("title", "price", "status", "description", "features", "rooms", "area_sqm", "gross_sqm", "net_sqm", "floor", "neighborhood", "district", "eids_code", "portal_url", "listing_type", "property_type"):
+            for k in (
+                "title",
+                "price",
+                "status",
+                "description",
+                "features",
+                "rooms",
+                "area_sqm",
+                "gross_sqm",
+                "net_sqm",
+                "floor",
+                "dues",
+                "building_age",
+                "heating",
+                "ada_no",
+                "parsel_no",
+                "zoning_status",
+                "owner_name",
+                "owner_phone",
+                "owner_notes",
+                "neighborhood",
+                "district",
+                "eids_code",
+                "portal_url",
+                "listing_type",
+                "property_type",
+            ):
                 if k in data and data[k] is not None:
                     allowed_patch[k] = data[k]
             if ("gross_sqm" in allowed_patch or "net_sqm" in allowed_patch) and "area_sqm" not in allowed_patch:
@@ -880,17 +945,58 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "gross_sqm": int(data.get("gross_sqm") or 0),
                         "net_sqm": int(data.get("net_sqm") or 0),
                         "floor": str(data.get("floor") or ""),
+                        "dues": int(data.get("dues") or 0),
+                        "building_age": str(data.get("building_age") or ""),
+                        "heating": str(data.get("heating") or ""),
+                        "ada_no": str(data.get("ada_no") or ""),
+                        "parsel_no": str(data.get("parsel_no") or ""),
+                        "zoning_status": str(data.get("zoning_status") or ""),
                         "price": int(data.get("price") or 0),
                         "features": str(data.get("features") or ""),
                         "description": str(data.get("description") or ""),
                         "owner_name": str(data.get("owner_name") or ""),
                         "owner_phone": str(data.get("owner_phone") or ""),
+                        "owner_notes": str(data.get("owner_notes") or ""),
+                        "eids_code": str(data.get("eids_code") or ""),
                         "created_by": auth_uid,
                     }
                 )
                 if prop.get("status", "aktif") not in ("pasif", "satildi"):
                     db.ensure_photo_task(prop["id"], prop["code"], prop["title"], auth_uid)
                 self._send_json(200, {"ok": True, "item": prop})
+                return
+
+            if path_only.startswith("/api/listings/") and path_only.endswith("/delete") and len([p for p in path_only.split("/") if p]) == 4:
+                parts = [p for p in path_only.split("/") if p]
+                try:
+                    prop_id = int(parts[2])
+                except ValueError:
+                    self._send_json(400, {"ok": False, "error": "bad_id"})
+                    return
+                data = self._read_json_body(max_bytes=50_000) or {}
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                prop = db.get_property(prop_id)
+                if not prop:
+                    self._send_json(404, {"ok": False, "error": "not_found"})
+                    return
+                if db.is_admin(auth_uid):
+                    import shutil as _shutil
+                    deleted = db.delete_property(prop_id)
+                    if deleted:
+                        pdir = MEDIA_DIR / deleted["code"]
+                        if pdir.exists():
+                            _shutil.rmtree(pdir, ignore_errors=True)
+                    self._send_json(200, {"ok": True, "mode": "deleted"})
+                else:
+                    reason = str(data.get("reason") or "Mini App silme talebi")[:160]
+                    req_row = db.add_delete_request(prop_id, prop["code"], prop["title"], auth_uid, reason)
+                    self._send_json(200, {"ok": True, "mode": "requested", "request_id": req_row["id"]})
                 return
 
             if path_only.startswith("/api/listings/") and path_only.endswith("/publish"):

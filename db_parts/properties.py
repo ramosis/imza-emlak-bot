@@ -32,6 +32,7 @@ class PropertiesMixin:
         now = datetime.now().isoformat(timespec="seconds")
         norm_nb = normalize_neighborhood(data.get("neighborhood", ""))
         norm_lt = normalize_listing_type(data.get("listing_type", "")) or data["listing_type"]
+        norm_pt = normalize_property_type(data.get("property_type", "Daire"))
         norm_rooms = normalize_rooms(data.get("rooms", ""))
         gross_sqm = int(data.get("gross_sqm", 0) or 0)
         net_sqm = int(data.get("net_sqm", 0) or 0)
@@ -42,15 +43,17 @@ class PropertiesMixin:
                 """
                 INSERT INTO properties (
                     code, listing_type, property_type, city, district, neighborhood,
-                    title, rooms, area_sqm, gross_sqm, net_sqm, floor, price, currency, features,
+                    title, rooms, area_sqm, gross_sqm, net_sqm, floor,
+                    dues, building_age, heating, ada_no, parsel_no, zoning_status,
+                    price, currency, features,
                     description, owner_name, owner_phone, owner_notes,
                     status, created_by, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     code,
                     norm_lt,
-                    data.get("property_type", "Daire"),
+                    norm_pt,
                     data.get("city", ""),
                     data.get("district", ""),
                     norm_nb,
@@ -60,6 +63,12 @@ class PropertiesMixin:
                     gross_sqm,
                     net_sqm,
                     data.get("floor", ""),
+                    int(data.get("dues", 0) or 0),
+                    str(data.get("building_age", "") or "").strip()[:30],
+                    str(data.get("heating", "") or "").strip()[:40],
+                    str(data.get("ada_no", "") or "").strip()[:24],
+                    str(data.get("parsel_no", "") or "").strip()[:24],
+                    str(data.get("zoning_status", "") or "").strip()[:50],
                     int(data.get("price", 0) or 0),
                     data.get("currency", "TL"),
                     data.get("features", ""),
@@ -232,6 +241,12 @@ class PropertiesMixin:
             "gross_sqm",
             "net_sqm",
             "floor",
+            "dues",
+            "building_age",
+            "heating",
+            "ada_no",
+            "parsel_no",
+            "zoning_status",
             "price",
             "title",
             "description",
@@ -251,6 +266,10 @@ class PropertiesMixin:
             value = normalize_neighborhood(str(value or ""))
         elif field == "rooms":
             value = normalize_rooms(str(value or ""))
+        elif field == "property_type":
+            value = normalize_property_type(str(value or "Daire"))
+        elif field == "listing_type":
+            value = normalize_listing_type(str(value or "")) or str(value or "satilik")
         with self.connect() as conn:
             conn.execute(f"UPDATE properties SET {field} = ? WHERE id = ?", (value, property_id))
 

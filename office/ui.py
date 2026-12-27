@@ -153,7 +153,7 @@ LAND_SURVEY_ITEMS: List[Tuple[str, str]] = [
 ]
 
 SURVEY_LABEL_MAP = dict(SURVEY_ITEMS + LAND_SURVEY_ITEMS)
-LAND_TYPES = {"Arsa", "Tarla"}
+LAND_TYPES = {"Arsa", "Tarla", "Bağ & Bahçe"}
 
 # Hızlı Reels'te otomatik hariç tutulacak servis alanları
 EXCLUDED_QUICK_REELS_ROOMS = {"alaturka wc", "kiler"}
@@ -190,7 +190,7 @@ def _build_room_queue(prop_type: str, rooms: str, survey_keys: List[str]) -> Lis
     """Seçilen mülk tipi, oda sayısı ve anket maddelerine göre dinamik fotoğraf çekim listesi üretir."""
     if prop_type in LAND_TYPES:
         return ["Genel Görünüm", "Yol / Cephe", "Çevre / Manzara", "Parsel / Harita"]
-    if prop_type == "İşyeri":
+    if prop_type in ("İşyeri", "İş Yeri", "Dükkan & Mağaza"):
         return ["Genel Görünüm", "İç Mekan / Detay", "Cephe / Çevre"]
 
     bedroom_count = 0
@@ -374,8 +374,7 @@ def _bottom_reply_kb(user_id: int = 0) -> ReplyKeyboardMarkup:
         rows.append([KeyboardButton("🚀 Ofis Paneli (Mini App)", web_app=WebAppInfo(url=mini_url))])
     rows.extend(
         [
-            ["➕ Portföy Ekle", "📋 Portföyler", "📞 FSBO"],
-            ["📸 Foto Görevleri", "🏠 Ana Menü"],
+            ["➕ Portföy Ekle", "🏠 Ana Menü"],
         ]
     )
     return _kb_for(

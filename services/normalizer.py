@@ -165,10 +165,16 @@ def parse_location_text(location_text: str) -> dict[str, str]:
 
 
 def normalize_listing_type(raw_or_blob: str, price: int = 0) -> str:
-    norm = tr_norm(raw_or_blob)
+    norm = tr_norm(raw_or_blob).replace("_", " ").replace("-", " ")
+    if "devren" in norm:
+        if "kiralik" in norm:
+            return "devren_kiralik"
+        return "devren_satilik"
+    if "kat karsiligi" in norm:
+        return "kat_karsiligi"
     if "kiralik" in norm or "gunluk" in norm or "sezonluk" in norm:
         return "kiralik"
-    if "satilik" in norm or "kat karsiligi" in norm:
+    if "satilik" in norm:
         return "satilik"
     if price > 0:
         return "kiralik" if price < 150_000 else "satilik"
