@@ -22,6 +22,7 @@ from config import BASE_DIR, DATA_DIR, MEDIA_DIR, settings
 from database import db
 from services.formatting import format_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS, fsbo_status_label
+from services.hook_extractor import extract_listing_hooks
 from services.market_analytics import (
     build_market_benchmarks,
     compute_market_index,
@@ -499,6 +500,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         mev = evaluate_item_vs_market(p_copy, mkt_bench)
                         if mev:
                             p_copy["market_eval"] = mev
+                    p_copy["hooks"] = extract_listing_hooks(p_copy, include_internal=False)["hooks"][:6]
                     p_copy["media_count"] = len(media)
                     p_copy["video_count"] = len(videos)
                     p_copy["cover_url"] = f"/media/prop/{int(photos[0]['id'])}" if photos else ""
@@ -565,9 +567,11 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "location_text": x.get("district") or "",
                         "neighborhood_std": x.get("neighborhood_std") or "",
                         "property_type": x.get("property_type") or "Daire",
+                        "listing_type": x.get("listing_type") or "",
                         "building_age": x.get("building_age") or "",
                         "in_site": int(x.get("in_site") or 0),
                         "builder_name": x.get("builder_name") or "",
+                        "description": x.get("description") or "",
                         "specs_text": x.get("specs_text") or "",
                         "advertiser_name": x.get("advertiser_name") or x.get("owner_name") or "",
                         "advertiser_phone": x.get("phone") or "",
@@ -583,6 +587,11 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     mev = evaluate_item_vs_market(card_d, fsbo_bench)
                     if mev:
                         card_d["market_eval"] = mev
+                    h_info = extract_listing_hooks(card_d, include_internal=False)
+                    card_d["hooks"] = h_info["hooks"][:6]
+                    card_d["_hook_keys"] = sorted(h_info["keys"])
+                    if h_info["builder_name"] and not card_d["builder_name"]:
+                        card_d["builder_name"] = h_info["builder_name"]
                     return card_d
 
                 if tab == "recall":
@@ -622,15 +631,16 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 def _matches_focus(it: Dict[str, Any]) -> bool:
                     if focus == "all":
                         return True
-                    blob = f"{it.get('title', '')} {it.get('specs_text', '')} {it.get('url', '')}".lower()
+                    hkeys = set(it.get("_hook_keys") or [])
+                    blob = tr_norm(f"{it.get('title', '')} {it.get('specs_text', '')} {it.get('description', '')} {it.get('url', '')}")
                     if focus == "takas":
-                        return "takas" in blob
+                        return "swap" in hkeys
                     if focus == "acil":
-                        return any(w in blob for w in ("acil", "kelepir", "fırsat", "firsat"))
+                        return "urgent" in hkeys
                     if focus == "satilik":
-                        return "satilik" in blob or "satılık" in blob
+                        return "satilik" in blob
                     if focus == "kiralik":
-                        return "kiralik" in blob or "kiralık" in blob
+                        return "kiralik" in blob
                     if focus == "talep_eslesen":
                         return bool(it.get("matched_requests"))
                     return True
@@ -689,6 +699,9 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         it["matched_requests"] = db.match_fsbo_with_requests(
                             it, flex_ratio=0.15, requests_pool=requests_pool
                         )
+
+                for it in page_items:
+                    it.pop("_hook_keys", None)
 
                 self._send_json(200, {
                     "ok": True,
@@ -1486,8 +1499,14 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "sahibinden_city_id": c_id,
                         "sahibinden_town_id": t_id,
                         "sahibinden_neighborhood_id": n_id,
+                        "lat": float(raw_item.get("lat") or 0),
+                        "lng": float(raw_item.get("lng") or 0),
+                        "building_age": str(raw_item.get("building_age") or "")[:30],
+                        "in_site": 1 if int(raw_item.get("in_site") or 0) else 0,
+                        "builder_name": str(raw_item.get("builder_name") or "")[:60],
+                        "description": str(raw_item.get("description") or "")[:1800],
                         "listing_date": str(raw_item.get("listing_date") or "")[:40],
-                        "specs_text": str(raw_item.get("specs_text") or "")[:120],
+                        "specs_text": str(raw_item.get("specs_text") or "")[:260],
                         "photo_url": str(raw_item.get("photo_url") or "")[:400],
                         "photo_urls": raw_item.get("photo_urls") or [],
                         "advertiser_name": str(raw_item.get("advertiser_name") or "")[:100],

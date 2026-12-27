@@ -6,6 +6,7 @@ import sqlite3
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from services.hook_extractor import extract_listing_hooks
 from services.normalizer import (
     clean_listing_photo_urls,
     get_fsbo_missing_bits,
@@ -111,10 +112,23 @@ class ReviewIngestMixin:
         loc_parsed = parse_location_text(loc_in)
         nb_std = normalize_neighborhood(data.get("neighborhood_std") or data.get("neighborhood") or loc_parsed.get("neighborhood") or "")
         specs_in = str(data.get("specs_text") or "").strip()
+        desc_in = str(data.get("description") or "").strip()[:1800]
         listing_date_in = str(data.get("listing_date") or "").strip()
         inferred_ptype = normalize_property_type(
             f"{data.get('property_type', '')} {title_in} {url} {specs_in}"
         )
+        hook_meta = extract_listing_hooks(
+            {
+                "title": title_in,
+                "specs_text": specs_in,
+                "description": desc_in,
+                "building_age": data.get("building_age") or "",
+                "in_site": data.get("in_site") or 0,
+                "builder_name": data.get("builder_name") or "",
+            }
+        )
+        eff_in_site = 1 if (int(data.get("in_site") or 0) == 1 or hook_meta["in_site"]) else 0
+        eff_builder = str(data.get("builder_name") or "").strip()[:60] or hook_meta["builder_name"]
 
         clean_urls = clean_listing_photo_urls(
             data.get("photo_urls_json") or data.get("photo_urls") or [],
@@ -164,6 +178,7 @@ class ReviewIngestMixin:
                     ("external_id", ext_id),
                     ("portal", portal),
                     ("title", title_in),
+                    ("description", desc_in),
                     ("listing_date", listing_date_in),
                     ("advertiser_name", cleaned_adv),
                     ("seller_type", seller_type_in),
@@ -238,11 +253,13 @@ class ReviewIngestMixin:
                         updates["lat"] = round(lat_in, 6)
                         updates["lng"] = round(lng_in, 6)
 
-                for meta_str in ("building_age", "builder_name"):
-                    mv = str(data.get(meta_str) or "").strip()[:60]
-                    if mv and mv != str(ex.get(meta_str) or "").strip():
-                        updates[meta_str] = mv
-                if int(data.get("in_site") or 0) == 1 and int(ex.get("in_site") or 0) != 1:
+                for meta_str, mv_raw in (
+                    ("building_age", str(data.get("building_age") or "").strip()[:30]),
+                    ("builder_name", eff_builder),
+                ):
+                    if mv_raw and mv_raw != str(ex.get(meta_str) or "").strip():
+                        updates[meta_str] = mv_raw
+                if eff_in_site == 1 and int(ex.get("in_site") or 0) != 1:
                     updates["in_site"] = 1
 
                 merged_preview = {**ex, **updates}
@@ -283,10 +300,10 @@ class ReviewIngestMixin:
                     created_by, assigned_to, title, owner_name, phone, district, neighborhood, neighborhood_std,
                     property_type, price, gross_sqm, net_sqm, listing_url, portal, listing_date,
                     sahibinden_city_id, sahibinden_town_id, sahibinden_neighborhood_id,
-                    lat, lng, building_age, in_site, builder_name,
+                    lat, lng, building_age, in_site, builder_name, description,
                     photo_url, photo_urls_json, external_id, specs_text, advertiser_name, seller_type,
                     next_call_at, status, notes, reminded, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
                 """,
                 (
                     created_by,
@@ -310,8 +327,9 @@ class ReviewIngestMixin:
                     round(lat_ins, 6) if lat_ins else 0.0,
                     round(lng_ins, 6) if lng_ins else 0.0,
                     str(data.get("building_age") or "").strip()[:30],
-                    1 if int(data.get("in_site") or 0) else 0,
-                    str(data.get("builder_name") or "").strip()[:60],
+                    eff_in_site,
+                    eff_builder,
+                    desc_in,
                     cover_url,
                     urls_json,
                     ext_id,
@@ -347,6 +365,11 @@ class ReviewIngestMixin:
                 row["external_id"],
                 row["listing_date"],
                 row["status"],
+                row["description"] if "description" in row.keys() else "",
+                row["lat"] if "lat" in row.keys() else 0.0,
+                row["lng"] if "lng" in row.keys() else 0.0,
+                row["builder_name"] if "builder_name" in row.keys() else "",
+                row["in_site"] if "in_site" in row.keys() else 0,
             )
 
     def upsert_fsbo_batch(self, items: List[Dict[str, Any]]) -> Dict[str, Any]:

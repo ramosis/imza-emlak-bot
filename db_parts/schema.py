@@ -383,6 +383,8 @@ class SchemaMixin:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN in_site INTEGER DEFAULT 0")
             if "builder_name" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN builder_name TEXT DEFAULT ''")
+            if "description" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN description TEXT DEFAULT ''")
             try:
                 conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_fsbo_external_id ON fsbo_leads(external_id)"

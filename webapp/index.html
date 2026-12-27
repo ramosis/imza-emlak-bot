@@ -195,6 +195,14 @@
     .mkt-badge.deal { background: rgba(34,197,94,0.14); border: 1px solid #4ade80; color: #86efac; }
     .mkt-badge.high { background: rgba(248,113,113,0.14); border: 1px solid #f87171; color: #fca5a5; }
     .mkt-badge.fair { background: rgba(229,198,126,0.10); border: 1px solid rgba(229,198,126,0.35); color: #e5c67e; }
+    .hook-chip {
+      border-radius: 6px; padding: 2px 7px; font-size: 10px; font-weight: 600;
+      background: #1c2433; border: 1px solid #313d54; color: #dbe2ed;
+    }
+    .hook-chip.urgency { background: rgba(234,88,12,0.16); border-color: #fb923c; color: #fed7aa; }
+    .hook-chip.social, .hook-chip.positive { background: rgba(34,197,94,0.12); border-color: rgba(74,222,128,0.45); color: #86efac; }
+    .hook-chip.risk { background: rgba(220,38,38,0.16); border-color: rgba(248,113,113,0.55); color: #fecaca; }
+    .hook-chip.location, .hook-chip.commercial, .hook-chip.land { background: rgba(59,130,246,0.14); border-color: rgba(96,165,250,0.45); color: #bfdbfe; }
     .bar-track { width: 100%; height: 6px; background: #1c2433; border-radius: 999px; overflow: hidden; margin-top: 3px; }
     .bar-fill { height: 100%; background: linear-gradient(90deg, #b89246, #e5c67e); border-radius: 999px; }
     #mkt-map { width: 100%; height: 220px; border-radius: 10px; border: 1px solid #263144; z-index: 1; }
@@ -445,6 +453,7 @@
         mkt_nb_head: "📍 MAHALLE BAZLI m² FİYAT ENDEKSİ (MEDYAN)",
         mkt_age_head: "🏗 BİNA YAŞINA GÖRE m² DEĞERİ",
         mkt_builder_head: "🏢 MÜTEAHHİT / PROJE BAZLI m² DEĞERİ",
+        mkt_feat_head: "🏷 ÖZELLİK & DURUM ETKİSİ (TL/m²)",
         mkt_deal: "🔥 Fırsat",
         mkt_high: "⚠️ Piyasa Üstü",
         mkt_fair: "📊 Piyasa",
@@ -672,6 +681,7 @@
         mkt_nb_head: "📍 m²-PREISINDEX NACH STADTTEIL (MEDIAN)",
         mkt_age_head: "🏗 m²-WERT NACH GEBÄUDEALTER",
         mkt_builder_head: "🏢 m²-WERT NACH BAUTRÄGER / PROJEKT",
+        mkt_feat_head: "🏷 MERKMAL- & ZUSTANDSEFFEKT (TL/m²)",
         mkt_deal: "🔥 Gelegenheit",
         mkt_high: "⚠️ Über Markt",
         mkt_fair: "📊 Markt",
@@ -1109,12 +1119,7 @@
       if (gen !== deckGen) return;
       if (data.lang && data.lang !== uiLang) {
         uiLang = data.lang;
-        document.getElementById("mkt-lt").addEventListener("change", loadMarket);
-    document.getElementById("mkt-pt").addEventListener("change", loadMarket);
-    document.getElementById("mkt-age").addEventListener("change", loadMarket);
-    document.getElementById("mkt-site").addEventListener("change", loadMarket);
-    document.getElementById("mkt-rooms").addEventListener("change", loadMarket);
-    applyMiniAppLang();
+        applyMiniAppLang();
       }
       const incoming = data.items || [];
       const srvTotal = Number(data.total ?? incoming.length);
@@ -1302,6 +1307,7 @@
       if (c.gross_sqm) m2Bits.push(`${t("gross")}: ${c.gross_sqm} m²`);
       if (c.net_sqm) m2Bits.push(`${t("net")}: ${c.net_sqm} m²`);
       const m2Line = m2Bits.length ? `<div class="meta">📐 <b>${m2Bits.join(" • ")}</b></div>` : "";
+      const fsboHookHtml = renderHookChips(c.hooks, c.builder_name);
       const mktHtml = renderMarketEvalBadge(c.market_eval);
       const statusTag = `<span class="status-tag">${t("status_prefix")} ${c.status_label || t("unreviewed_pill")}${c.next_call_at ? " • " + c.next_call_at : ""}</span>`;
       const isOff = (c.seller_type || "").toLowerCase().includes("yayında değil");
@@ -1321,6 +1327,7 @@
             <div class="title">${c.title}</div>
             <div class="meta">📍 ${c.location_text || "-"} • ${c.specs_text || "-"}</div>
             ${m2Line}
+            ${fsboHookHtml}
             ${mktHtml}
             <div class="meta">👤 ${c.advertiser_name || "-"} • 🗓 ${c.listing_date || "-"}</div>
             ${oppHtml}
@@ -1494,12 +1501,7 @@
       if (gen !== propDeckGen) return;
       if (data.lang && data.lang !== uiLang) {
         uiLang = data.lang;
-        document.getElementById("mkt-lt").addEventListener("change", loadMarket);
-    document.getElementById("mkt-pt").addEventListener("change", loadMarket);
-    document.getElementById("mkt-age").addEventListener("change", loadMarket);
-    document.getElementById("mkt-site").addEventListener("change", loadMarket);
-    document.getElementById("mkt-rooms").addEventListener("change", loadMarket);
-    applyMiniAppLang();
+        applyMiniAppLang();
       }
       const incoming = data.items || [];
       const srvTotal = Number(data.total ?? incoming.length);
@@ -1573,7 +1575,7 @@
         <div class="prop-row" style="cursor:pointer;" onclick="openListingCardAt(${i})">
           <img class="prop-thumb" src="${p.cover_url || ''}" onerror="this.style.visibility='hidden'" />
           <div class="prop-info">
-            <div class="prop-code">${p.code} • ${p.property_type} (${p.listing_type === 'kiralik' ? t("rent_lbl") : t("sale_lbl")})</div>
+            <div class="prop-code">${p.code} • ${p.property_type} (${ltLabel(p.listing_type)})</div>
             <div class="title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.title}</div>
             <div class="meta">💰 ${Number(p.price || 0).toLocaleString("tr-TR")} ${p.currency || "TL"} • 📐 ${m2Txt} • 📍 ${p.neighborhood || p.district || '-'}</div>
           </div>
@@ -1649,6 +1651,7 @@
       if (p.ada_no || p.parsel_no) chips.push(`<span class="spec-chip">🗺 ${t("lbl_ada_parsel")}: ${esc(p.ada_no || "-")}/${esc(p.parsel_no || "-")}</span>`);
       if (p.zoning_status) chips.push(`<span class="spec-chip">📜 ${t("lbl_zoning")}: ${esc(p.zoning_status)}</span>`);
       if (p.builder_name) chips.push(`<span class="spec-chip">🏢 ${esc(p.builder_name)}</span>`);
+      const propHookHtml = renderHookChips(p.hooks, "");
       const propMktHtml = clientMode ? "" : renderMarketEvalBadge(p.market_eval);
 
       const featItems = String(p.features || "").split(",").map(s => s.trim()).filter(Boolean);
@@ -1690,6 +1693,7 @@
             <div class="title">${esc(p.title)}</div>
             <div class="meta">📍 ${esc(loc)}</div>
             <div class="spec-chips">${chips.join("")}</div>
+            ${propHookHtml}
             ${propMktHtml}
             ${featHtml}
             ${descHtml}
@@ -2381,6 +2385,13 @@
     // -------------------- PİYASA RADARI & CANLI HARİTA --------------------
     let _mktMapInst = null;
 
+    function renderHookChips(hooks, extraBuilder) {
+      const list = Array.isArray(hooks) ? hooks : [];
+      const chips = list.map(h => `<span class="hook-chip ${esc(h.category || "")}">${esc(h.label || h.key)}</span>`);
+      if (extraBuilder) chips.push(`<span class="hook-chip social">🏢 ${esc(extraBuilder)}</span>`);
+      return chips.length ? `<div class="spec-chips">${chips.join("")}</div>` : "";
+    }
+
     function renderMarketEvalBadge(mev) {
       if (!mev || !mev.bench_median_m2) return "";
       const pps = Number(mev.price_per_sqm || 0).toLocaleString("tr-TR");
@@ -2412,6 +2423,7 @@
       const nbs = data.by_neighborhood || [];
       const ages = data.by_age || [];
       const builders = data.by_builder || [];
+      const features = data.by_feature || [];
       const pts = data.map_points || [];
       if (!s.total_samples) {
         st.innerHTML = `<div class="empty">${t("mkt_empty")}</div>`;
@@ -2444,6 +2456,15 @@
           <span style="color:#e5c67e;font-weight:700;">${Number(b.median_m2).toLocaleString("tr-TR")} TL/m²</span>
         </div>`).join("");
 
+      const featRows = features.map(f => {
+        const sign = f.delta_pct > 0 ? `+${f.delta_pct}%` : `${f.delta_pct}%`;
+        const col = f.delta_pct <= -10 ? "#fca5a5" : (f.delta_pct >= 8 ? "#86efac" : "#e5c67e");
+        return `<div class="meta" style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+          <span>${esc(f.label)} (${f.count})</span>
+          <span style="color:${col};font-weight:700;">${Number(f.median_m2).toLocaleString("tr-TR")} TL/m² (${sign})</span>
+        </div>`;
+      }).join("");
+
       const sitePremTxt = s.site_median_m2 && s.std_median_m2
         ? `${s.site_premium_pct >= 0 ? "+" : ""}${s.site_premium_pct}%`
         : "—";
@@ -2464,6 +2485,7 @@
           ${nbRows}
         </div>
         ${ages.length ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">${t("mkt_age_head")}</div>${ageRows}</div>` : ""}
+        ${featRows ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">${t("mkt_feat_head")}</div>${featRows}</div>` : ""}
         ${builders.length ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">${t("mkt_builder_head")}</div>${bldRows}</div>` : ""}
       </div>`;
 
@@ -2508,12 +2530,7 @@
       if (!data.ok) { st.innerHTML = `<div class="empty">${t("stats_err")}</div>`; return; }
       if (data.lang && data.lang !== uiLang) {
         uiLang = data.lang;
-        document.getElementById("mkt-lt").addEventListener("change", loadMarket);
-    document.getElementById("mkt-pt").addEventListener("change", loadMarket);
-    document.getElementById("mkt-age").addEventListener("change", loadMarket);
-    document.getElementById("mkt-site").addEventListener("change", loadMarket);
-    document.getElementById("mkt-rooms").addEventListener("change", loadMarket);
-    applyMiniAppLang();
+        applyMiniAppLang();
       }
       const s = data.stats || {};
       const p = data.publish || {};

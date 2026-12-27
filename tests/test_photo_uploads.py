@@ -484,11 +484,141 @@ class PhotoUploadFlowsTests(unittest.TestCase):
                     payload = json.loads(r.read().decode("utf-8"))
                 self.assertTrue(payload["ok"])
                 self.assertEqual(payload["summary"]["median_m2"], 40000)
+                feat_keys = {f["key"] for f in payload.get("by_feature") or []}
+                self.assertIn("in_site", feat_keys)
+                self.assertIn("pool_sport", feat_keys)
         finally:
             if srv:
                 srv.shutdown()
                 srv.server_close()
             loop.close()
+
+    def test_typo_resilient_hook_extractor_negations_and_ingest_http(self) -> None:
+        from services.hook_extractor import extract_builder_name, extract_listing_hooks
+
+        # 1. Rapid mobile typing with character swaps, repeated letters, dropped vowels & spaceless compounds
+        noisy = extract_listing_hooks(
+            {
+                "title": "AİCL İHTYAÇDAN KELEPR Altınpark Konakları",
+                "description": (
+                    "Acilll borcdan satılık. Taks olur, pazrlik payı var. "
+                    "Ebebeyn banyolu, yerdnisitma, asonsörlü, otapark mevcut, "
+                    "sehirhastanesi karşısında masrafsz."
+                ),
+            }
+        )
+        keys = noisy["keys"]
+        for expected_k in (
+            "urgent",
+            "swap",
+            "negotiable",
+            "parent_bath",
+            "floor_heating",
+            "elevator",
+            "parking",
+            "kutahya_hospital",
+            "no_expense",
+        ):
+            self.assertIn(expected_k, keys, f"Missing hook: {expected_k}")
+        self.assertEqual(noisy["builder_name"], "Altınpark Konakları")
+        # Positive phrases should NOT trigger their negative twins
+        self.assertNotIn("no_elevator", keys)
+        self.assertNotIn("needs_renovation", keys)
+
+        # 2. Negations must suppress false positives and activate risk signals instead
+        neg = extract_listing_hooks(
+            {
+                "title": "Sahibinden 2+1 Daire",
+                "description": (
+                    "Takas olmaz tek fiyat. Asansor yok, iskan yok, "
+                    "krediye uygun degil, tadilat ister."
+                ),
+            }
+        )
+        neg_keys = neg["keys"]
+        self.assertNotIn("swap", neg_keys)
+        self.assertNotIn("negotiable", neg_keys)
+        self.assertNotIn("elevator", neg_keys)
+        self.assertNotIn("credit_ok", neg_keys)
+        self.assertNotIn("no_expense", neg_keys)
+        self.assertIn("no_elevator", neg_keys)
+        self.assertIn("no_credit", neg_keys)
+        self.assertIn("needs_renovation", neg_keys)
+
+        # Noise filter for builder extractor ("Yeni Sitesi" is generic -> ignored)
+        self.assertEqual(extract_builder_name(["Yeni Sitesi Sahibinden Acil Satılık"]), "")
+
+        # 3. Full HTTP ingest forwards description, lat/lng, age, site, builder -> swipe-cards focus filters match typos!
+        loop = asyncio.new_event_loop()
+        srv = None
+        try:
+            with (
+                patch.object(ingest_server, "db", self.db),
+                patch.object(config.settings, "ingest_api_key", "test-key"),
+                patch.object(config.settings, "ingest_port", 0),
+                patch.object(config.settings, "admin_ids", (self.uid,)),
+            ):
+                srv = ingest_server.start_ingest_server(None, loop)
+                port = srv.server_address[1]
+                ingest_payload = {
+                    "telegram_user_id": self.uid,
+                    "items": [
+                        {
+                            "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-777001122/detay",
+                            "title": "Zafertepe AİCL İHTYAÇTAN 3+1",
+                            "price": 3600000,
+                            "gross_sqm": 130,
+                            "net_sqm": 110,
+                            "location_text": "Kütahya / Merkez / Zafertepe Mah.",
+                            "lat": 39.415,
+                            "lng": 29.992,
+                            "building_age": "0",
+                            "in_site": 1,
+                            "description": "Taks olur, Altınpark Konakları site içinde asonsörlü.",
+                            "seller_type": "Sahibinden",
+                        },
+                        {
+                            "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-777001123/detay",
+                            "title": "Fatih 2+1 Standart",
+                            "price": 2500000,
+                            "gross_sqm": 95,
+                            "location_text": "Kütahya / Merkez / Fatih Mah.",
+                            "description": "Takas olmaz, pazarlik yok.",
+                            "seller_type": "Sahibinden",
+                        },
+                    ],
+                }
+                req_ing = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/fsbo-ingest",
+                    data=json.dumps(ingest_payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Api-Key": "test-key"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_ing, timeout=5) as r:
+                    res_ing = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(res_ing["added"], 2)
+
+                # focus=takas catches "Taks olur" and excludes "Takas olmaz"
+                with urllib.request.urlopen(
+                    urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/swipe-cards?uid={self.uid}&focus=takas",
+                        headers={"X-Api-Key": "test-key"},
+                    ),
+                    timeout=5,
+                ) as r:
+                    sw_swap = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(len(sw_swap["items"]), 1)
+                card0 = sw_swap["items"][0]
+                self.assertAlmostEqual(card0["lat"], 39.415, places=3)
+                self.assertEqual(card0["builder_name"], "Altınpark Konakları")
+                self.assertTrue(any(h["key"] == "urgent" for h in card0["hooks"]))
+                self.assertNotIn("_hook_keys", card0)
+        finally:
+            if srv:
+                srv.shutdown()
+                srv.server_close()
+            loop.close()
+
 
 
 

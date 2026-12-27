@@ -504,6 +504,16 @@
       }
       const photoUrls = Array.from(gallerySet).slice(0, 10);
       const coords = extractCoordsFromPage();
+      const descText = cleanText(
+        document.querySelector("#classifiedDescription, .classifiedDescription")
+      ).slice(0, 1600);
+      const selectedFeats = Array.from(
+        document.querySelectorAll("#classifiedProperties li.selected, .classifiedProperties li.selected, ul.properties li.selected")
+      )
+        .map((li) => cleanText(li))
+        .filter((t) => t && t.length < 40)
+        .slice(0, 14);
+      const fullSpecs = [...specs, ...selectedFeats].filter(Boolean).join(" | ").slice(0, 260);
 
       items.push({
         is_detail: true,
@@ -521,8 +531,9 @@
         building_age: buildingAge,
         in_site: inSite,
         builder_name: builderName,
+        description: descText,
         listing_date: listingDate,
-        specs_text: specs.join(" | "),
+        specs_text: fullSpecs,
         gross_sqm: grossSqm,
         net_sqm: netSqm,
         photo_url: photoUrls[0] || "",
@@ -637,6 +648,7 @@
         if (heGross) heSpecs.push(`Brüt: ${heGross} m²`);
         if (heNet) heSpecs.push(`Net: ${heNet} m²`);
         const heCoords = extractCoordsFromPage();
+        const heDesc = cleanText(document.querySelector(".description-content, #description, .detail-description")).slice(0, 1600);
         items.push({
           is_detail: true,
           url: absUrl(location.href),
@@ -647,6 +659,7 @@
           location_text: cleanText(document.querySelector(".detail-info-location")),
           lat: heCoords.lat || 0,
           lng: heCoords.lng || 0,
+          description: heDesc,
           listing_date: "",
           specs_text: heSpecs.join(" | "),
           gross_sqm: heGross,

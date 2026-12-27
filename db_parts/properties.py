@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, Generator, List, Optional
 
 from config import DB_PATH, settings
+from services.hook_extractor import extract_builder_name
 from services.normalizer import (
     BUDGET_FLEXIBILITY,
     budget_ok,
@@ -37,6 +38,9 @@ class PropertiesMixin:
         gross_sqm = int(data.get("gross_sqm", 0) or 0)
         net_sqm = int(data.get("net_sqm", 0) or 0)
         area_sqm = int(data.get("area_sqm", 0) or 0) or net_sqm or gross_sqm
+        builder_val = str(data.get("builder_name", "") or "").strip()[:60]
+        if not builder_val:
+            builder_val = extract_builder_name([data.get("title", ""), data.get("description", "")])
         with self.connect() as conn:
             code = self._next_property_code(conn)
             cur = conn.execute(
@@ -70,7 +74,7 @@ class PropertiesMixin:
                     str(data.get("ada_no", "") or "").strip()[:24],
                     str(data.get("parsel_no", "") or "").strip()[:24],
                     str(data.get("zoning_status", "") or "").strip()[:50],
-                    str(data.get("builder_name", "") or "").strip()[:60],
+                    builder_val,
                     int(data.get("price", 0) or 0),
                     data.get("currency", "TL"),
                     data.get("features", ""),

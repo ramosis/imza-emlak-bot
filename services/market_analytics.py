@@ -4,6 +4,7 @@ import re
 from statistics import median
 from typing import Any, Dict, List, Optional, Tuple
 
+from services.hook_extractor import extract_listing_hooks
 from services.normalizer import (
     normalize_listing_type,
     normalize_neighborhood,
@@ -17,21 +18,6 @@ AGE_BUCKET_LABELS = {
     "6-15": "6–15 Yaş (Orta)",
     "16+": "16+ Yaş (Eski)",
 }
-
-_SITE_KEYWORDS = (
-    "site ici",
-    "site icerisinde",
-    "site icinde",
-    "havuz",
-    "guvenlik",
-    "7/24",
-    "kapali otopark",
-    "sosyal tesis",
-    "spor salonu",
-    "sauna",
-    "hamam",
-    "cocuk oyun",
-)
 
 
 def classify_age_bucket(raw_age: str) -> str:
@@ -56,17 +42,7 @@ def classify_age_bucket(raw_age: str) -> str:
 
 def detect_in_site(row: Dict[str, Any]) -> bool:
     """İlanın site içi / sosyal imkanlı olup olmadığını belirler."""
-    if int(row.get("in_site") or 0) == 1:
-        return True
-    blob = tr_norm(
-        " ".join(
-            str(row.get(k) or "")
-            for k in ("features", "specs_text", "title", "description", "builder_name")
-        )
-    )
-    if "site icerisinde: hayir" in blob or "site icinde degil" in blob:
-        return False
-    return any(kw in blob for kw in _SITE_KEYWORDS)
+    return bool(extract_listing_hooks(row)["in_site"])
 
 
 def _extract_effective_sqm(row: Dict[str, Any], sqm_mode: str = "auto") -> int:
@@ -134,6 +110,7 @@ def _collect_market_rows(db_obj: Any, sqm_mode: str = "auto") -> List[Dict[str, 
             continue
         nb = normalize_neighborhood(str(d.get("neighborhood") or ""))
         pt = normalize_property_type(str(d.get("property_type") or "Daire"))
+        hmeta = extract_listing_hooks(d)
         rows.append(
             {
                 "id": int(d["id"]),
@@ -147,8 +124,10 @@ def _collect_market_rows(db_obj: Any, sqm_mode: str = "auto") -> List[Dict[str, 
                 "sqm": sqm,
                 "pps": round(pps),
                 "age_bucket": _extract_age_from_row(d),
-                "in_site": detect_in_site(d),
-                "builder_name": str(d.get("builder_name") or "").strip(),
+                "in_site": hmeta["in_site"],
+                "builder_name": hmeta["builder_name"],
+                "hooks": hmeta["hooks"],
+                "hook_keys": hmeta["keys"],
                 "lat": float(d.get("lat") or 0),
                 "lng": float(d.get("lng") or 0),
             }
@@ -170,6 +149,7 @@ def _collect_market_rows(db_obj: Any, sqm_mode: str = "auto") -> List[Dict[str, 
             if len(parts) >= 3:
                 nb = normalize_neighborhood(parts[-1])
         pt = normalize_property_type(str(d.get("property_type") or "Daire"))
+        hmeta = extract_listing_hooks(d)
         rows.append(
             {
                 "id": int(d["id"]),
@@ -183,8 +163,10 @@ def _collect_market_rows(db_obj: Any, sqm_mode: str = "auto") -> List[Dict[str, 
                 "sqm": sqm,
                 "pps": round(pps),
                 "age_bucket": _extract_age_from_row(d),
-                "in_site": detect_in_site(d),
-                "builder_name": str(d.get("builder_name") or "").strip(),
+                "in_site": hmeta["in_site"],
+                "builder_name": hmeta["builder_name"],
+                "hooks": hmeta["hooks"],
+                "hook_keys": hmeta["keys"],
                 "lat": float(d.get("lat") or 0),
                 "lng": float(d.get("lng") or 0),
             }
@@ -376,8 +358,36 @@ def compute_market_index(
         )
     by_builder.sort(key=lambda x: (-x["median_m2"], -x["count"], x["builder_name"]))
 
-    # 4. Harita pinleri (koordinatı olan ilanlar)
+    # 3b. Özellik / Hook bazlı m² etkisi
     global_med = int(round(median(all_pps))) if all_pps else 0
+    feat_groups: Dict[str, Dict[str, Any]] = {}
+    for r in filtered:
+        for h in r.get("hooks") or ():
+            fk = h["key"]
+            if fk in ("urgent", "swap", "negotiable"):
+                continue
+            fg = feat_groups.setdefault(fk, {"label": h["label"], "category": h["category"], "vals": []})
+            fg["vals"].append(r["pps"])
+    by_feature = []
+    for fk, fg in feat_groups.items():
+        vals = fg["vals"]
+        if not vals:
+            continue
+        f_med = int(round(median(vals)))
+        diff_pct = round(((f_med - global_med) / global_med) * 100.0) if global_med > 0 else 0
+        by_feature.append(
+            {
+                "key": fk,
+                "label": fg["label"],
+                "category": fg["category"],
+                "count": len(vals),
+                "median_m2": f_med,
+                "delta_pct": int(diff_pct),
+            }
+        )
+    by_feature.sort(key=lambda x: (-x["count"], -x["delta_pct"]))
+
+    # 4. Harita pinleri (koordinatı olan ilanlar)
     map_points: List[Dict[str, Any]] = []
     for r in filtered:
         if 35.0 <= r["lat"] <= 43.0 and 25.0 <= r["lng"] <= 46.0:
@@ -431,5 +441,6 @@ def compute_market_index(
         "by_neighborhood": by_neighborhood[:40],
         "by_age": by_age,
         "by_builder": by_builder[:20],
+        "by_feature": by_feature[:16],
         "map_points": map_points,
     }
