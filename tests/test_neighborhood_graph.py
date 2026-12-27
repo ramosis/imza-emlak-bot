@@ -273,7 +273,7 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
                     {"external_id": "999000111", "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-999000111/detay"},
                 ]
             )
-            self.assertEqual([r["state"] for r in chk], ["needs_detail", "agency", "complete", "new"])
+            self.assertEqual([r["state"] for r in chk], ["needs_detail", "agency_needs_detail", "complete", "new"])
             self.assertTrue(chk[2]["has_detail"])
             self.assertFalse(chk[0]["has_detail"])
 
