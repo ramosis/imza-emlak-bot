@@ -727,6 +727,83 @@ class PhotoUploadFlowsTests(unittest.TestCase):
         self.assertEqual(idx_ag["summary"]["total_samples"], 1)
         self.assertEqual(idx_ag["summary"]["median_m2"], 50000)
 
+    def test_rapid_valuation_radius_fallback_and_harita_http(self) -> None:
+        from services.market_analytics import valuate_property
+
+        # 3 nearby Alipaşa comps (~35k, 40k, 45k TL/m2) + 1 rental comp (200 TL/m2) + 1 far away comp
+        samples = [
+            ("890001", "Alipaşa 1", 3500000, 100, "Kütahya / Merkez / Alipaşa Mah.", 39.4200, 29.9800, "Sahibinden"),
+            ("890002", "Alipaşa 2", 4000000, 100, "Kütahya / Merkez / Alipaşa Mah.", 39.4210, 29.9810, "Emlak Ofisi / Firma"),
+            ("890003", "Alipaşa 3", 4500000, 100, "Kütahya / Merkez / Alipaşa Mah.", 39.4220, 29.9820, "Sahibinden"),
+            ("890004", "Alipaşa Kiralık", 20000, 100, "Kütahya / Merkez / Alipaşa Mah.", 39.4205, 29.9805, "Sahibinden"),
+            ("890005", "Uzak Bölücek", 8000000, 100, "Kütahya / Merkez / Bölücek Mah.", 39.4700, 29.9300, "Sahibinden"),
+        ]
+        for eid, title, price, sqm, loc, lat, lng, stype in samples:
+            self.db.upsert_fsbo_ingest(
+                {
+                    "url": f"https://www.sahibinden.com/ilan/emlak-konut-{'kiralik' if price < 100000 else 'satilik'}-{eid}/detay",
+                    "title": title,
+                    "price": price,
+                    "net_sqm": sqm,
+                    "location_text": loc,
+                    "lat": lat,
+                    "lng": lng,
+                    "seller_type": stype,
+                }
+            )
+
+        res = valuate_property(
+            self.db,
+            lat=39.4208,
+            lng=29.9808,
+            radius_m=500,
+            listing_type="satilik",
+            property_type="Daire",
+            sqm=110,
+            days=90,
+        )
+        self.assertTrue(res["has_estimate"])
+        self.assertEqual(res["scope"], "radius")
+        self.assertEqual(res["sample_count"], 3)
+        self.assertEqual(res["estimate"]["m2_median"], 40000)
+        self.assertEqual(res["estimate"]["fair_price"], 4400000)
+        self.assertEqual(res["estimate"]["est_rent"], 22000)
+        self.assertGreater(res["estimate"]["amort_years"], 10.0)
+        self.assertEqual(res["source_counts"]["fsbo"], 2)
+        self.assertEqual(res["source_counts"]["agency"], 1)
+
+        # HTTP check: /harita, /harita-manifest.json, /api/valuate
+        loop = asyncio.new_event_loop()
+        srv = None
+        try:
+            with (
+                patch.object(ingest_server, "db", self.db),
+                patch.object(config.settings, "ingest_api_key", "test-key"),
+                patch.object(config.settings, "ingest_port", 0),
+                patch.object(config.settings, "admin_ids", (self.uid,)),
+            ):
+                srv = ingest_server.start_ingest_server(None, loop)
+                port = srv.server_address[1]
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/harita", timeout=5) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertIn("HIZLI DEĞERLEME", r.read().decode("utf-8"))
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/harita-manifest.json", timeout=5) as r:
+                    man = json.loads(r.read().decode("utf-8"))
+                    self.assertEqual(man["start_url"], "/harita")
+                req_v = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/valuate?lat=39.4208&lng=29.9808&radius_m=500&sqm=110",
+                    headers={"X-Api-Key": "test-key"},
+                )
+                with urllib.request.urlopen(req_v, timeout=5) as r:
+                    vdata = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(vdata["ok"])
+                self.assertEqual(vdata["estimate"]["fair_price"], 4400000)
+        finally:
+            if srv:
+                srv.shutdown()
+                srv.server_close()
+            loop.close()
+
 
 
 

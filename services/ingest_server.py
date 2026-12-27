@@ -27,6 +27,7 @@ from services.market_analytics import (
     build_market_benchmarks,
     compute_market_index,
     evaluate_item_vs_market,
+    valuate_property,
 )
 from services.neighborhood_graph import default_graph
 from services.normalizer import (
@@ -319,6 +320,27 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+            elif path_only in ("/harita", "/map"):
+                map_file = BASE_DIR / "webapp" / "map.html"
+                if not map_file.exists():
+                    self._send_json(404, {"ok": False, "error": "map_webapp_missing"})
+                    return
+                body = map_file.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif path_only == "/harita-manifest.json":
+                manifest = {
+                    "name": f"{settings.office_name} — Hızlı Değerleme & Harita",
+                    "short_name": "İmza Harita",
+                    "start_url": "/harita",
+                    "display": "standalone",
+                    "background_color": "#0e1116",
+                    "theme_color": "#0e1116",
+                }
+                self._send_json(200, manifest)
             elif path_only.startswith("/media/prop/"):
                 try:
                     media_id = int(path_only.split("/")[-1])
@@ -944,6 +966,42 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     source_filter=src_q,
                 )
                 self._send_json(200, {"ok": True, "lang": db.get_agent_lang(auth_uid), **res})
+            elif path_only == "/api/valuate":
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                def _pf(name: str, default: float = 0.0) -> float:
+                    try:
+                        return float((qs.get(name) or [str(default)])[0] or default)
+                    except ValueError:
+                        return default
+                def _pi(name: str, default: int = 0) -> int:
+                    try:
+                        return int((qs.get(name) or [str(default)])[0] or default)
+                    except ValueError:
+                        return default
+                res = valuate_property(
+                    db,
+                    lat=_pf("lat", 0.0),
+                    lng=_pf("lng", 0.0),
+                    radius_m=_pi("radius_m", 500),
+                    neighborhood=((qs.get("neighborhood") or [""])[0] or "").strip(),
+                    listing_type=((qs.get("listing_type") or ["satilik"])[0] or "satilik").strip(),
+                    property_type=((qs.get("property_type") or ["Daire"])[0] or "Daire").strip(),
+                    sqm=_pi("sqm", 100),
+                    rooms=((qs.get("rooms") or [""])[0] or "").strip(),
+                    age_bucket=((qs.get("age_bucket") or [""])[0] or "").strip(),
+                    in_site=((qs.get("in_site") or [""])[0] or "").strip(),
+                    days=max(0, _pi("days", 90)),
+                    source_filter=((qs.get("source") or ["all"])[0] or "all").strip(),
+                )
+                self._send_json(200, res)
             elif path_only == "/api/publish-stats":
                 qs = parse_qs(urlparse(self.path).query)
                 uid_q = int((qs.get("uid") or ["0"])[0] or 0)

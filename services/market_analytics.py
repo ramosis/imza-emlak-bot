@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime, timedelta
 from statistics import median
@@ -156,6 +157,7 @@ def _collect_market_rows(
                 "hook_keys": hmeta["keys"],
                 "lat": float(d.get("lat") or 0),
                 "lng": float(d.get("lng") or 0),
+                "url": str(d.get("portal_url") or ""),
             }
         )
 
@@ -202,6 +204,7 @@ def _collect_market_rows(
                 "hook_keys": hmeta["keys"],
                 "lat": float(d.get("lat") or 0),
                 "lng": float(d.get("lng") or 0),
+                "url": str(d.get("listing_url") or ""),
             }
         )
     return rows
@@ -496,4 +499,314 @@ def compute_market_index(
         "by_builder": by_builder[:20],
         "by_feature": by_feature[:16],
         "map_points": map_points,
+    }
+
+
+def _haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> int:
+    """İki GPS koordinatı arasındaki kuş uçuşu mesafeyi metre cinsinden hesaplar."""
+    r = 6_371_000.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return int(round(2.0 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))))
+
+
+def _percentile(sorted_vals: List[int], q: float) -> int:
+    if not sorted_vals:
+        return 0
+    if len(sorted_vals) == 1:
+        return int(sorted_vals[0])
+    pos = (len(sorted_vals) - 1) * max(0.0, min(1.0, q))
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return int(sorted_vals[lo])
+    frac = pos - lo
+    return int(round(sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * frac))
+
+
+def valuate_property(
+    db_obj: Any,
+    lat: float = 0.0,
+    lng: float = 0.0,
+    radius_m: int = 500,
+    neighborhood: str = "",
+    listing_type: str = "satilik",
+    property_type: str = "Daire",
+    sqm: int = 100,
+    rooms: str = "",
+    age_bucket: str = "",
+    in_site: str = "",
+    days: int = 90,
+    source_filter: str = "all",
+    sqm_mode: str = "auto",
+) -> Dict[str, Any]:
+    """
+    Hızlı Değerleme & Emsal Motoru:
+    Haritada seçilen nokta (veya mahalle) çevresindeki benzer emsalleri bulup
+    Hızlı Satış / Adil Piyasa / Liste bandı, kira/amortisman ve emsal listesi üretir.
+    """
+    eff_sqm = max(15, int(sqm or 100))
+    eff_radius = max(150, min(10_000, int(radius_m or 500)))
+    lt_f = normalize_listing_type(listing_type) or "satilik"
+    pt_f = normalize_property_type(property_type) if property_type and tr_norm(property_type) != "tumu" else ""
+    nb_f = normalize_neighborhood(neighborhood) if neighborhood else ""
+    has_coord = 35.0 <= float(lat or 0) <= 43.0 and 25.0 <= float(lng or 0) <= 46.0
+
+    all_rows = _collect_market_rows(
+        db_obj, sqm_mode=sqm_mode, days=days, source_filter=source_filter
+    )
+    if not all_rows and days > 0:
+        all_rows = _collect_market_rows(
+            db_obj, sqm_mode=sqm_mode, days=0, source_filter=source_filter
+        )
+
+    # Aynı işlem + mülk tipi havuzu
+    pool: List[Dict[str, Any]] = []
+    rent_pool: List[Dict[str, Any]] = []
+    for r in all_rows:
+        if pt_f and r["property_type"] != pt_f:
+            continue
+        if r["listing_type"] == "kiralik":
+            rent_pool.append(r)
+        if r["listing_type"] != lt_f:
+            continue
+        item = dict(r)
+        if has_coord and 35.0 <= r["lat"] <= 43.0 and 25.0 <= r["lng"] <= 46.0:
+            item["distance_m"] = _haversine_m(float(lat), float(lng), r["lat"], r["lng"])
+        else:
+            item["distance_m"] = None
+        pool.append(item)
+
+    # Kademeli kapsam seçimi (Yarıçap -> Geniş Yarıçap -> Mahalle -> Kütahya Geneli)
+    selected: List[Dict[str, Any]] = []
+    scope = "city"
+    scope_label = "Kütahya Geneli"
+    inferred_nb = nb_f
+
+    if has_coord:
+        with_dist = [x for x in pool if x["distance_m"] is not None]
+        with_dist.sort(key=lambda x: x["distance_m"])
+        in_rad = [x for x in with_dist if x["distance_m"] <= eff_radius]
+        if len(in_rad) >= 3:
+            selected = in_rad
+            scope = "radius"
+            scope_label = f"{eff_radius} m yarıçap"
+        else:
+            exp_r = max(eff_radius * 2, 1500)
+            in_exp = [x for x in with_dist if x["distance_m"] <= exp_r]
+            if len(in_exp) >= 3:
+                selected = in_exp
+                scope = "expanded_radius"
+                scope_label = f"{exp_r} m genişletilmiş yarıçap"
+            elif with_dist and not inferred_nb:
+                for cand in with_dist[:5]:
+                    if cand.get("neighborhood"):
+                        inferred_nb = cand["neighborhood"]
+                        break
+
+    if not selected and inferred_nb:
+        in_nb = [x for x in pool if x.get("neighborhood") == inferred_nb]
+        if len(in_nb) >= 2:
+            selected = in_nb
+            scope = "neighborhood"
+            scope_label = f"{inferred_nb} Mahallesi"
+
+    if not selected:
+        selected = list(pool)
+        scope = "city"
+        scope_label = "Kütahya Geneli"
+
+    # Oda filtresi varsa, yeterli örnek kalıyorsa daralt
+    if rooms:
+        room_sub = [x for x in selected if rooms_match(x.get("rooms") or "", rooms)]
+        if len(room_sub) >= 3:
+            selected = room_sub
+            scope_label = f"{scope_label} • {rooms}"
+
+    pps_vals = sorted(x["pps"] for x in selected if x["pps"] > 0)
+    if not pps_vals:
+        return {
+            "ok": True,
+            "has_estimate": False,
+            "scope": scope,
+            "scope_label": scope_label,
+            "inferred_neighborhood": inferred_nb,
+            "sample_count": 0,
+            "confidence": "none",
+            "estimate": {},
+            "adjustments": [],
+            "comparables": [],
+            "all_map_points": [],
+            "neighborhoods": sorted({x["neighborhood"] for x in pool if x.get("neighborhood")}),
+        }
+
+    base_p25 = _percentile(pps_vals, 0.25)
+    base_med = _percentile(pps_vals, 0.50)
+    base_p75 = _percentile(pps_vals, 0.75)
+
+    # Şeffaf bina yaşı ve site içi düzeltme çarpanları (yalnızca seçili kümede temsil azsa uygula)
+    adjustments: List[Dict[str, Any]] = []
+    mult = 1.0
+    city_med = int(round(median(x["pps"] for x in pool))) if pool else base_med
+
+    if age_bucket in AGE_BUCKET_LABELS:
+        sel_age_ratio = sum(1 for x in selected if x.get("age_bucket") == age_bucket) / max(1, len(selected))
+        age_pool = [x["pps"] for x in pool if x.get("age_bucket") == age_bucket]
+        if sel_age_ratio < 0.6 and len(age_pool) >= 3 and city_med > 0:
+            age_med = int(round(median(age_pool)))
+            raw_pct = round(((age_med - city_med) / float(city_med)) * 100.0)
+            capped = max(-20, min(25, int(raw_pct)))
+            if abs(capped) >= 2:
+                mult *= 1.0 + (capped / 100.0)
+                adjustments.append({"label": f"Bina Yaşı ({AGE_BUCKET_LABELS[age_bucket]})", "pct": capped})
+
+    if in_site in ("1", "0"):
+        want_site = in_site == "1"
+        sel_site_ratio = sum(1 for x in selected if bool(x.get("in_site")) == want_site) / max(1, len(selected))
+        site_vals = [x["pps"] for x in pool if x.get("in_site")]
+        std_vals = [x["pps"] for x in pool if not x.get("in_site")]
+        if sel_site_ratio < 0.6 and len(site_vals) >= 3 and len(std_vals) >= 3:
+            s_med = median(site_vals)
+            st_med = median(std_vals)
+            if st_med > 0:
+                prem = round(((s_med - st_med) / float(st_med)) * 100.0)
+                delta = prem if want_site else -round(prem * 0.5)
+                capped = max(-15, min(20, int(delta)))
+                if abs(capped) >= 2:
+                    mult *= 1.0 + (capped / 100.0)
+                    adjustments.append(
+                        {"label": "Site İçi Primi" if want_site else "Standart Bina Ayarı", "pct": capped}
+                    )
+
+    adj_p25 = int(round(base_p25 * mult))
+    adj_med = int(round(base_med * mult))
+    adj_p75 = int(round(base_p75 * mult))
+
+    # Tahmini aylık kira & amortisman (yalnızca satılık için)
+    est_rent = 0
+    amort_years = 0.0
+    if lt_f == "satilik" and rent_pool:
+        r_candidates: List[int] = []
+        if has_coord:
+            for rr in rent_pool:
+                if 35.0 <= rr["lat"] <= 43.0 and 25.0 <= rr["lng"] <= 46.0:
+                    if _haversine_m(float(lat), float(lng), rr["lat"], rr["lng"]) <= max(eff_radius * 2, 1500):
+                        r_candidates.append(rr["pps"])
+        if len(r_candidates) < 2 and inferred_nb:
+            r_candidates = [rr["pps"] for rr in rent_pool if rr.get("neighborhood") == inferred_nb]
+        if not r_candidates:
+            r_candidates = [rr["pps"] for rr in rent_pool]
+        if r_candidates:
+            rent_m2 = int(round(median(r_candidates)))
+            est_rent = int(round(rent_m2 * eff_sqm / 500.0) * 500)
+            if est_rent > 0 and adj_med > 0:
+                amort_years = round((adj_med * eff_sqm) / (est_rent * 12.0), 1)
+
+    # Güven derecesi
+    n_cnt = len(selected)
+    if scope in ("radius", "neighborhood") and n_cnt >= 8:
+        confidence = "high"
+    elif n_cnt >= 4:
+        confidence = "medium"
+    else:
+        confidence = "low"
+
+    # Emsal sıralaması (yakınlık + m² benzerliği)
+    selected.sort(
+        key=lambda x: (
+            x["distance_m"] if x["distance_m"] is not None else 999_999,
+            abs(x["sqm"] - eff_sqm),
+        )
+    )
+    selected_ids = {(x["source"], x["id"]) for x in selected}
+
+    comparables = [
+        {
+            "id": x["id"],
+            "source": x["source"],
+            "title": x["title"][:90],
+            "neighborhood": x["neighborhood"],
+            "property_type": x["property_type"],
+            "rooms": x["rooms"],
+            "price": x["price"],
+            "sqm": x["sqm"],
+            "price_per_sqm": x["pps"],
+            "price_date": x.get("price_date") or "",
+            "age_bucket": x["age_bucket"],
+            "in_site": x["in_site"],
+            "builder_name": x["builder_name"],
+            "lat": x["lat"],
+            "lng": x["lng"],
+            "distance_m": x["distance_m"],
+            "url": x.get("url") or "",
+            "delta_pct": int(round(((x["pps"] - adj_med) / float(adj_med)) * 100.0)) if adj_med > 0 else 0,
+        }
+        for x in selected[:30]
+    ]
+
+    all_map_points = []
+    for x in pool:
+        if 35.0 <= x["lat"] <= 43.0 and 25.0 <= x["lng"] <= 46.0:
+            d_pct = int(round(((x["pps"] - adj_med) / float(adj_med)) * 100.0)) if adj_med > 0 else 0
+            band = "deal" if d_pct <= -12 else ("high" if d_pct >= 15 else "fair")
+            all_map_points.append(
+                {
+                    "id": x["id"],
+                    "source": x["source"],
+                    "title": x["title"][:80],
+                    "neighborhood": x["neighborhood"],
+                    "price": x["price"],
+                    "sqm": x["sqm"],
+                    "price_per_sqm": x["pps"],
+                    "price_date": x.get("price_date") or "",
+                    "age_bucket": x["age_bucket"],
+                    "in_site": x["in_site"],
+                    "lat": x["lat"],
+                    "lng": x["lng"],
+                    "distance_m": x["distance_m"],
+                    "in_scope": (x["source"], x["id"]) in selected_ids,
+                    "band": band,
+                    "delta_pct": d_pct,
+                    "url": x.get("url") or "",
+                }
+            )
+            if len(all_map_points) >= 400:
+                break
+
+    def _round_price(v: float) -> int:
+        if lt_f == "kiralik":
+            return int(round(v / 500.0) * 500)
+        return int(round(v / 10_000.0) * 10_000)
+
+    return {
+        "ok": True,
+        "has_estimate": True,
+        "scope": scope,
+        "scope_label": scope_label,
+        "inferred_neighborhood": inferred_nb,
+        "sample_count": n_cnt,
+        "source_counts": {
+            "fsbo": sum(1 for x in selected if x["source"] == "fsbo"),
+            "agency": sum(1 for x in selected if x["source"] == "agency"),
+            "portfolio": sum(1 for x in selected if x["source"] == "portfolio"),
+        },
+        "confidence": confidence,
+        "estimate": {
+            "sqm": eff_sqm,
+            "m2_low": adj_p25,
+            "m2_median": adj_med,
+            "m2_high": adj_p75,
+            "quick_sale_price": _round_price(adj_p25 * eff_sqm),
+            "fair_price": _round_price(adj_med * eff_sqm),
+            "list_price": _round_price(adj_p75 * eff_sqm),
+            "est_rent": est_rent,
+            "amort_years": amort_years,
+        },
+        "adjustments": adjustments,
+        "comparables": comparables,
+        "all_map_points": all_map_points,
+        "neighborhoods": sorted({x["neighborhood"] for x in pool if x.get("neighborhood")}),
     }
