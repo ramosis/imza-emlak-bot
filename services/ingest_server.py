@@ -22,6 +22,11 @@ from config import BASE_DIR, DATA_DIR, MEDIA_DIR, settings
 from database import db
 from services.formatting import format_price
 from services.fsbo_scripts import FSBO_STATUS_LABELS, fsbo_status_label
+from services.market_analytics import (
+    build_market_benchmarks,
+    compute_market_index,
+    evaluate_item_vs_market,
+)
 from services.neighborhood_graph import default_graph
 from services.normalizer import (
     clean_listing_photo_urls,
@@ -481,6 +486,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     has_more = bool(limit_req > 0 and (offset_req + len(page_props)) < total_matching)
 
                 enriched = []
+                mkt_bench = {} if client_mode else build_market_benchmarks(db)
                 for p in page_props:
                     media = db.get_property_media(p["id"])
                     photos = [m for m in media if m.get("media_type") == "photo"]
@@ -489,6 +495,10 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     if client_mode:
                         for secret_k in ("owner_name", "owner_phone", "owner_notes", "eids_code", "portal_url", "lat", "lng"):
                             p_copy.pop(secret_k, None)
+                    else:
+                        mev = evaluate_item_vs_market(p_copy, mkt_bench)
+                        if mev:
+                            p_copy["market_eval"] = mev
                     p_copy["media_count"] = len(media)
                     p_copy["video_count"] = len(videos)
                     p_copy["cover_url"] = f"/media/prop/{int(photos[0]['id'])}" if photos else ""
@@ -537,11 +547,13 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     if tok.strip().isdigit()
                 }
 
+                fsbo_bench = build_market_benchmarks(db)
+
                 def _to_fsbo_card(x: Dict[str, Any], src_name: str) -> Dict[str, Any]:
                     photos = _get_item_photo_urls(x)
                     st = x.get("status") or "yeni"
                     fallback_title = "FSBO-Inserat" if lang == "de" else "FSBO İlanı"
-                    return {
+                    card_d = {
                         "id": x["id"],
                         "source": src_name,
                         "status": st,
@@ -552,6 +564,10 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "net_sqm": x.get("net_sqm") or 0,
                         "location_text": x.get("district") or "",
                         "neighborhood_std": x.get("neighborhood_std") or "",
+                        "property_type": x.get("property_type") or "Daire",
+                        "building_age": x.get("building_age") or "",
+                        "in_site": int(x.get("in_site") or 0),
+                        "builder_name": x.get("builder_name") or "",
                         "specs_text": x.get("specs_text") or "",
                         "advertiser_name": x.get("advertiser_name") or x.get("owner_name") or "",
                         "advertiser_phone": x.get("phone") or "",
@@ -564,6 +580,10 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "photo_urls": photos,
                         "seller_type": x.get("seller_type") or "",
                     }
+                    mev = evaluate_item_vs_market(card_d, fsbo_bench)
+                    if mev:
+                        card_d["market_eval"] = mev
+                    return card_d
 
                 if tab == "recall":
                     raw_leads = db.list_fsbo_leads_by_statuses(
@@ -839,6 +859,32 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "lang": db.get_agent_lang(auth_uid),
                     },
                 )
+            elif path_only == "/api/market-index":
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                lt_q = ((qs.get("listing_type") or ["satilik"])[0] or "satilik").strip()
+                pt_q = ((qs.get("property_type") or ["Daire"])[0] or "Daire").strip()
+                age_q = ((qs.get("age_bucket") or [""])[0] or "").strip()
+                site_q = ((qs.get("in_site") or [""])[0] or "").strip()
+                rooms_q = ((qs.get("rooms") or [""])[0] or "").strip()
+                sqm_q = ((qs.get("sqm_mode") or ["auto"])[0] or "auto").strip()
+                res = compute_market_index(
+                    db,
+                    listing_type=lt_q,
+                    property_type=pt_q,
+                    age_bucket=age_q,
+                    in_site=site_q,
+                    rooms=rooms_q,
+                    sqm_mode=sqm_q,
+                )
+                self._send_json(200, {"ok": True, "lang": db.get_agent_lang(auth_uid), **res})
             elif path_only == "/api/publish-stats":
                 qs = parse_qs(urlparse(self.path).query)
                 uid_q = int((qs.get("uid") or ["0"])[0] or 0)
@@ -897,6 +943,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 "ada_no",
                 "parsel_no",
                 "zoning_status",
+                "builder_name",
                 "owner_name",
                 "owner_phone",
                 "owner_notes",
@@ -953,6 +1000,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "ada_no": str(data.get("ada_no") or ""),
                         "parsel_no": str(data.get("parsel_no") or ""),
                         "zoning_status": str(data.get("zoning_status") or ""),
+                        "builder_name": str(data.get("builder_name") or ""),
                         "price": int(data.get("price") or 0),
                         "features": str(data.get("features") or ""),
                         "description": str(data.get("description") or ""),

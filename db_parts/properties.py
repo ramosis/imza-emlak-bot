@@ -44,12 +44,12 @@ class PropertiesMixin:
                 INSERT INTO properties (
                     code, listing_type, property_type, city, district, neighborhood,
                     title, rooms, area_sqm, gross_sqm, net_sqm, floor,
-                    dues, building_age, heating, ada_no, parsel_no, zoning_status,
+                    dues, building_age, heating, ada_no, parsel_no, zoning_status, builder_name,
                     price, currency, features,
                     description, owner_name, owner_phone, owner_notes,
                     eids_code, portal_url, lat, lng,
                     status, created_by, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     code,
@@ -70,6 +70,7 @@ class PropertiesMixin:
                     str(data.get("ada_no", "") or "").strip()[:24],
                     str(data.get("parsel_no", "") or "").strip()[:24],
                     str(data.get("zoning_status", "") or "").strip()[:50],
+                    str(data.get("builder_name", "") or "").strip()[:60],
                     int(data.get("price", 0) or 0),
                     data.get("currency", "TL"),
                     data.get("features", ""),
@@ -252,6 +253,7 @@ class PropertiesMixin:
             "ada_no",
             "parsel_no",
             "zoning_status",
+            "builder_name",
             "price",
             "title",
             "description",

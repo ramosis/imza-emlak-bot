@@ -323,6 +323,9 @@
       const specs = [];
       let grossSqm = 0;
       let netSqm = 0;
+      let buildingAge = "";
+      let inSite = 0;
+      let builderName = "";
       document.querySelectorAll(".classifiedInfoList .classifiedInfoItem, .classifiedInfoList li").forEach((row) => {
         const k = cleanText(row.querySelector("dt, strong")).toLowerCase();
         const v = cleanText(row.querySelector("dd, span"));
@@ -331,6 +334,22 @@
         if (k.includes("ilan tarihi")) listingDate = v;
         if (k.includes("kimden")) kimden = v;
         if (k.includes("oda")) specs.push(v);
+        if (k.includes("bina yaşı") || k.includes("bina yasi")) {
+          buildingAge = v;
+          specs.push(`Yaş: ${v}`);
+        }
+        if (k.includes("site içerisinde") || k.includes("site icerisinde")) {
+          if (v.toLowerCase().includes("evet")) {
+            inSite = 1;
+            specs.push("Site İçi");
+          }
+        }
+        if (k.includes("site adı") || k.includes("site adi")) {
+          const vn = v.toLowerCase();
+          if (vn && !vn.includes("belirtilmemi") && vn !== "-" && vn !== "yok") {
+            builderName = v;
+          }
+        }
         if (k.includes("brüt")) {
           const g = parseDigits(v);
           if (g) {
@@ -499,6 +518,9 @@
         sahibinden_neighborhood_id: pageLocMeta.neighborhood_id || 0,
         lat: coords.lat || 0,
         lng: coords.lng || 0,
+        building_age: buildingAge,
+        in_site: inSite,
+        builder_name: builderName,
         listing_date: listingDate,
         specs_text: specs.join(" | "),
         gross_sqm: grossSqm,

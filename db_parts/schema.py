@@ -298,6 +298,8 @@ class SchemaMixin:
                 conn.execute("ALTER TABLE properties ADD COLUMN parsel_no TEXT DEFAULT ''")
             if "zoning_status" not in prop_cols:
                 conn.execute("ALTER TABLE properties ADD COLUMN zoning_status TEXT DEFAULT ''")
+            if "builder_name" not in prop_cols:
+                conn.execute("ALTER TABLE properties ADD COLUMN builder_name TEXT DEFAULT ''")
             conn.execute("UPDATE properties SET property_type = 'İş Yeri' WHERE property_type = 'İşyeri'")
 
             req_cols = {
@@ -375,6 +377,12 @@ class SchemaMixin:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN lat REAL DEFAULT 0")
             if "lng" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN lng REAL DEFAULT 0")
+            if "building_age" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN building_age TEXT DEFAULT ''")
+            if "in_site" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN in_site INTEGER DEFAULT 0")
+            if "builder_name" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN builder_name TEXT DEFAULT ''")
             try:
                 conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_fsbo_external_id ON fsbo_leads(external_id)"

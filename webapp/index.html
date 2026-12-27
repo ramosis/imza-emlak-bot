@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>İmza GYO — Tek Ekran Ofis Paneli</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -187,6 +189,15 @@
     }
     .tiny-btn.cover { color: #e5c67e; border-color: rgba(229,198,126,0.45); }
     .tiny-btn.del { color: #fda4af; border-color: rgba(248,113,113,0.4); }
+    .mkt-badge {
+      border-radius: 8px; padding: 5px 8px; font-size: 11px; font-weight: 600; line-height: 1.35; margin-top: 2px;
+    }
+    .mkt-badge.deal { background: rgba(34,197,94,0.14); border: 1px solid #4ade80; color: #86efac; }
+    .mkt-badge.high { background: rgba(248,113,113,0.14); border: 1px solid #f87171; color: #fca5a5; }
+    .mkt-badge.fair { background: rgba(229,198,126,0.10); border: 1px solid rgba(229,198,126,0.35); color: #e5c67e; }
+    .bar-track { width: 100%; height: 6px; background: #1c2433; border-radius: 999px; overflow: hidden; margin-top: 3px; }
+    .bar-fill { height: 100%; background: linear-gradient(90deg, #b89246, #e5c67e); border-radius: 999px; }
+    #mkt-map { width: 100%; height: 220px; border-radius: 10px; border: 1px solid #263144; z-index: 1; }
     .hidden { display: none !important; }
     .empty { text-align: center; color: #9ea7b5; padding: 30px; line-height: 1.6; }
   </style>
@@ -203,6 +214,7 @@
     <button class="tab-btn" data-hub="requests" data-i18n="tab_requests" onclick="setHub('requests', this)">👥 Talepler</button>
     <button class="tab-btn" data-hub="sellers" data-i18n="tab_sellers" onclick="setHub('sellers', this)">🤝 Satıcılar</button>
     <button class="tab-btn" data-hub="recs" data-i18n="tab_recs" onclick="setHub('recs', this)">🧭 Bölge Öneri</button>
+    <button class="tab-btn" data-hub="market" data-i18n="tab_market" onclick="setHub('market', this)">📈 Piyasa</button>
     <button class="tab-btn" data-hub="stats" data-i18n="tab_stats" onclick="setHub('stats', this)">📊 Özet</button>
   </div>
 
@@ -323,6 +335,45 @@
     <button class="focus-btn active" data-i18n="btn_calc" onclick="loadRecs()">Hesapla</button>
   </div>
 
+  <div class="focus-row hidden" id="market-filter-row">
+    <select id="mkt-lt">
+      <option value="satilik" data-i18n="sale_lbl">Satılık</option>
+      <option value="kiralik" data-i18n="rent_lbl">Kiralık</option>
+      <option value="devren_satilik" data-i18n="devren_sale_lbl">Devren Satılık</option>
+      <option value="devren_kiralik" data-i18n="devren_rent_lbl">Devren Kiralık</option>
+    </select>
+    <select id="mkt-pt">
+      <option value="Daire">Daire</option>
+      <option value="Villa">Villa</option>
+      <option value="Müstakil Ev">Müstakil Ev</option>
+      <option value="Dükkan & Mağaza">Dükkan & Mağaza</option>
+      <option value="İş Yeri">İş Yeri</option>
+      <option value="Arsa">Arsa</option>
+      <option value="Tarla">Tarla</option>
+      <option value="Bağ & Bahçe">Bağ & Bahçe</option>
+      <option value="tumu" data-i18n="pt_all">Tip: Tümü</option>
+    </select>
+    <select id="mkt-age">
+      <option value="" data-i18n="age_all">Yaş: Tümü</option>
+      <option value="0-5">0–5 Yaş</option>
+      <option value="6-15">6–15 Yaş</option>
+      <option value="16+">16+ Yaş</option>
+    </select>
+    <select id="mkt-site">
+      <option value="" data-i18n="site_all">Site: Tümü</option>
+      <option value="1" data-i18n="site_yes">🏢 Site İçi</option>
+      <option value="0" data-i18n="site_no">🏠 Standart</option>
+    </select>
+    <select id="mkt-rooms">
+      <option value="" data-i18n="rooms_all">Oda: Tümü</option>
+      <option value="1+1">1+1</option>
+      <option value="2+1">2+1</option>
+      <option value="3+1">3+1</option>
+      <option value="4+1">4+1</option>
+      <option value="5+">5+</option>
+    </select>
+  </div>
+
   <div class="nav-row" id="nav-row">
     <button class="nav-btn" data-i18n="btn_prev" onclick="moveCard(-1)">◀️ Önceki</button>
     <span id="counter">0 / 0</span>
@@ -376,7 +427,29 @@
         tab_requests: "👥 Talepler",
         tab_sellers: "🤝 Satıcılar",
         tab_recs: "🧭 Bölge Öneri",
+        tab_market: "📈 Piyasa",
         tab_stats: "📊 Özet",
+        age_all: "Yaş: Tümü",
+        site_all: "Site: Tümü",
+        site_yes: "🏢 Site İçi",
+        site_no: "🏠 Standart",
+        ph_builder: "Müteahhit / Site / Proje Adı",
+        mkt_loading: "Kütahya piyasa endeksi hesaplanıyor...",
+        mkt_empty: "Bu filtre için yeterli m² verisi yok.",
+        mkt_med_m2: "Medyan TL/m²",
+        mkt_samples: "Örneklem İlan",
+        mkt_site_prem: "Site İçi Primi",
+        mkt_mapped: "Haritada Konumlu",
+        mkt_map_head: "🗺 KÜTAHYA CANLI m² HARİTASI",
+        mkt_map_empty: "Haritada gösterilecek koordinatlı ilan henüz yok (yeni detay çekildikçe pinler otomatik düşer).",
+        mkt_nb_head: "📍 MAHALLE BAZLI m² FİYAT ENDEKSİ (MEDYAN)",
+        mkt_age_head: "🏗 BİNA YAŞINA GÖRE m² DEĞERİ",
+        mkt_builder_head: "🏢 MÜTEAHHİT / PROJE BAZLI m² DEĞERİ",
+        mkt_deal: "🔥 Fırsat",
+        mkt_high: "⚠️ Piyasa Üstü",
+        mkt_fair: "📊 Piyasa",
+        mkt_amort: "Amortisman",
+        mkt_yr: "yıl",
         sub_unreviewed: "🆕 İncelenmemiş",
         sub_recall: "⏰ Yeniden Ara",
         sub_agency: "🏢 Ofis Arşivi",
@@ -581,7 +654,29 @@
         tab_requests: "👥 Gesuche",
         tab_sellers: "🤝 Eigentümer",
         tab_recs: "🧭 Lagen-Tipp",
+        tab_market: "📈 Markt",
         tab_stats: "📊 Übersicht",
+        age_all: "Alter: Alle",
+        site_all: "Anlage: Alle",
+        site_yes: "🏢 Anlage/Site",
+        site_no: "🏠 Standard",
+        ph_builder: "Bauträger / Projektname",
+        mkt_loading: "Marktindex wird berechnet...",
+        mkt_empty: "Nicht genügend m²-Daten für diesen Filter.",
+        mkt_med_m2: "Median TL/m²",
+        mkt_samples: "Inserate",
+        mkt_site_prem: "Anlagen-Prämie",
+        mkt_mapped: "Auf Karte",
+        mkt_map_head: "🗺 LIVE m²-KARTE KÜTAHYA",
+        mkt_map_empty: "Noch keine Inserate mit GPS-Koordinaten vorhanden.",
+        mkt_nb_head: "📍 m²-PREISINDEX NACH STADTTEIL (MEDIAN)",
+        mkt_age_head: "🏗 m²-WERT NACH GEBÄUDEALTER",
+        mkt_builder_head: "🏢 m²-WERT NACH BAUTRÄGER / PROJEKT",
+        mkt_deal: "🔥 Gelegenheit",
+        mkt_high: "⚠️ Über Markt",
+        mkt_fair: "📊 Markt",
+        mkt_amort: "Rendite",
+        mkt_yr: "J.",
         sub_unreviewed: "🆕 Ungeprüft",
         sub_recall: "⏰ Wiedervorlage",
         sub_agency: "🏢 Makler-Archiv",
@@ -873,6 +968,7 @@
       document.getElementById("listings-filter-row2").classList.toggle("hidden", clientMode || currentHub !== "listings");
       document.getElementById("requests-filter-row").classList.toggle("hidden", clientMode || currentHub !== "requests");
       document.getElementById("recs-filter-row").classList.toggle("hidden", clientMode || currentHub !== "recs");
+      document.getElementById("market-filter-row").classList.toggle("hidden", clientMode || currentHub !== "market");
     }
 
     function setHub(hub, btn) {
@@ -887,6 +983,7 @@
       else if (hub === "requests") loadRequests();
       else if (hub === "sellers") loadSellers();
       else if (hub === "recs") loadRecs();
+      else if (hub === "market") loadMarket();
       else if (hub === "stats") loadOverview();
     }
 
@@ -1012,7 +1109,12 @@
       if (gen !== deckGen) return;
       if (data.lang && data.lang !== uiLang) {
         uiLang = data.lang;
-        applyMiniAppLang();
+        document.getElementById("mkt-lt").addEventListener("change", loadMarket);
+    document.getElementById("mkt-pt").addEventListener("change", loadMarket);
+    document.getElementById("mkt-age").addEventListener("change", loadMarket);
+    document.getElementById("mkt-site").addEventListener("change", loadMarket);
+    document.getElementById("mkt-rooms").addEventListener("change", loadMarket);
+    applyMiniAppLang();
       }
       const incoming = data.items || [];
       const srvTotal = Number(data.total ?? incoming.length);
@@ -1200,6 +1302,7 @@
       if (c.gross_sqm) m2Bits.push(`${t("gross")}: ${c.gross_sqm} m²`);
       if (c.net_sqm) m2Bits.push(`${t("net")}: ${c.net_sqm} m²`);
       const m2Line = m2Bits.length ? `<div class="meta">📐 <b>${m2Bits.join(" • ")}</b></div>` : "";
+      const mktHtml = renderMarketEvalBadge(c.market_eval);
       const statusTag = `<span class="status-tag">${t("status_prefix")} ${c.status_label || t("unreviewed_pill")}${c.next_call_at ? " • " + c.next_call_at : ""}</span>`;
       const isOff = (c.seller_type || "").toLowerCase().includes("yayında değil");
       const offTag = isOff ? `<span class="off-tag">${t("off_market")}</span>` : "";
@@ -1218,6 +1321,7 @@
             <div class="title">${c.title}</div>
             <div class="meta">📍 ${c.location_text || "-"} • ${c.specs_text || "-"}</div>
             ${m2Line}
+            ${mktHtml}
             <div class="meta">👤 ${c.advertiser_name || "-"} • 🗓 ${c.listing_date || "-"}</div>
             ${oppHtml}
             ${matchHtml}
@@ -1390,7 +1494,12 @@
       if (gen !== propDeckGen) return;
       if (data.lang && data.lang !== uiLang) {
         uiLang = data.lang;
-        applyMiniAppLang();
+        document.getElementById("mkt-lt").addEventListener("change", loadMarket);
+    document.getElementById("mkt-pt").addEventListener("change", loadMarket);
+    document.getElementById("mkt-age").addEventListener("change", loadMarket);
+    document.getElementById("mkt-site").addEventListener("change", loadMarket);
+    document.getElementById("mkt-rooms").addEventListener("change", loadMarket);
+    applyMiniAppLang();
       }
       const incoming = data.items || [];
       const srvTotal = Number(data.total ?? incoming.length);
@@ -1539,6 +1648,8 @@
       if (Number(p.dues || 0) > 0) chips.push(`<span class="spec-chip">💳 ${t("lbl_dues")}: ${Number(p.dues).toLocaleString("tr-TR")} TL</span>`);
       if (p.ada_no || p.parsel_no) chips.push(`<span class="spec-chip">🗺 ${t("lbl_ada_parsel")}: ${esc(p.ada_no || "-")}/${esc(p.parsel_no || "-")}</span>`);
       if (p.zoning_status) chips.push(`<span class="spec-chip">📜 ${t("lbl_zoning")}: ${esc(p.zoning_status)}</span>`);
+      if (p.builder_name) chips.push(`<span class="spec-chip">🏢 ${esc(p.builder_name)}</span>`);
+      const propMktHtml = clientMode ? "" : renderMarketEvalBadge(p.market_eval);
 
       const featItems = String(p.features || "").split(",").map(s => s.trim()).filter(Boolean);
       const featHtml = featItems.length
@@ -1579,6 +1690,7 @@
             <div class="title">${esc(p.title)}</div>
             <div class="meta">📍 ${esc(loc)}</div>
             <div class="spec-chips">${chips.join("")}</div>
+            ${propMktHtml}
             ${featHtml}
             ${descHtml}
             ${adminBlock}
@@ -1664,6 +1776,7 @@
                 <input id="ed-age" value="${(p.building_age || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_age")}" />
                 <input id="ed-heating" value="${(p.heating || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_heating")}" />
               </div>
+              <input id="ed-builder" class="ed-bldg-only" value="${(p.builder_name || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_builder")}" />
               <div class="form-row ed-land-only hidden">
                 <input id="ed-area-land" type="number" value="${p.area_sqm || p.gross_sqm || 0}" placeholder="${t("ph_area_land")}" />
                 <input id="ed-ada" value="${(p.ada_no || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_ada")}" />
@@ -1785,6 +1898,7 @@
         dues: isLand ? 0 : parseInt(document.getElementById("ed-dues").value || "0", 10),
         building_age: isLand ? "" : document.getElementById("ed-age").value.trim(),
         heating: isLand ? "" : document.getElementById("ed-heating").value.trim(),
+        builder_name: isLand ? "" : (document.getElementById("ed-builder") ? document.getElementById("ed-builder").value.trim() : ""),
         ada_no: isLand ? document.getElementById("ed-ada").value.trim() : "",
         parsel_no: isLand ? document.getElementById("ed-parsel").value.trim() : "",
         zoning_status: isLand ? document.getElementById("ed-zoning").value.trim() : "",
@@ -2008,6 +2122,7 @@
               <input id="nw-age" placeholder="${t("ph_age")}" />
               <input id="nw-heating" placeholder="${t("ph_heating")}" />
             </div>
+            <input id="nw-builder" class="nw-bldg-only" placeholder="${t("ph_builder")}" />
             <div class="form-row nw-land-only hidden">
               <input id="nw-area-land" type="number" placeholder="${t("ph_area_land")}" />
               <input id="nw-ada" placeholder="${t("ph_ada")}" />
@@ -2057,6 +2172,7 @@
         dues: isLand ? 0 : parseInt(document.getElementById("nw-dues").value || "0", 10),
         building_age: isLand ? "" : document.getElementById("nw-age").value.trim(),
         heating: isLand ? "" : document.getElementById("nw-heating").value.trim(),
+        builder_name: isLand ? "" : (document.getElementById("nw-builder") ? document.getElementById("nw-builder").value.trim() : ""),
         ada_no: isLand ? document.getElementById("nw-ada").value.trim() : "",
         parsel_no: isLand ? document.getElementById("nw-parsel").value.trim() : "",
         zoning_status: isLand ? document.getElementById("nw-zoning").value.trim() : "",
@@ -2262,6 +2378,127 @@
       st.innerHTML = `<div class="list-scroll">${html}</div>`;
     }
 
+    // -------------------- PİYASA RADARI & CANLI HARİTA --------------------
+    let _mktMapInst = null;
+
+    function renderMarketEvalBadge(mev) {
+      if (!mev || !mev.bench_median_m2) return "";
+      const pps = Number(mev.price_per_sqm || 0).toLocaleString("tr-TR");
+      const bench = Number(mev.bench_median_m2 || 0).toLocaleString("tr-TR");
+      const sign = mev.delta_pct > 0 ? `+${mev.delta_pct}%` : `${mev.delta_pct}%`;
+      const tag = mev.band === "deal" ? t("mkt_deal") : (mev.band === "high" ? t("mkt_high") : t("mkt_fair"));
+      return `<div class="mkt-badge ${mev.band}">${tag} (${sign}) • <b>${pps} TL/m²</b> (${esc(mev.bench_label)}: ${bench} TL/m², n=${mev.sample_count})</div>`;
+    }
+
+    async function loadMarket() {
+      const st = document.getElementById("stage");
+      st.innerHTML = `<div class="empty">${t("mkt_loading")}</div>`;
+      if (_mktMapInst) {
+        try { _mktMapInst.remove(); } catch {}
+        _mktMapInst = null;
+      }
+      const qs = new URLSearchParams({
+        uid,
+        listing_type: document.getElementById("mkt-lt").value,
+        property_type: document.getElementById("mkt-pt").value,
+        age_bucket: document.getElementById("mkt-age").value,
+        in_site: document.getElementById("mkt-site").value,
+        rooms: document.getElementById("mkt-rooms").value,
+      });
+      const resp = await fetch(`/api/market-index?${qs.toString()}`, { headers: apiHeaders() });
+      const data = await resp.json();
+      if (!data.ok) { st.innerHTML = `<div class="empty">${t("mkt_empty")}</div>`; return; }
+      const s = data.summary || {};
+      const nbs = data.by_neighborhood || [];
+      const ages = data.by_age || [];
+      const builders = data.by_builder || [];
+      const pts = data.map_points || [];
+      if (!s.total_samples) {
+        st.innerHTML = `<div class="empty">${t("mkt_empty")}</div>`;
+        return;
+      }
+      const maxNbM2 = Math.max(...nbs.map(x => x.median_m2 || 0), 1);
+      const nbRows = nbs.map(n => {
+        const pct = Math.max(8, Math.round((n.median_m2 / maxNbM2) * 100));
+        const amortTxt = n.amort_years > 0 ? ` • ⏱ ${t("mkt_amort")}: <b>${n.amort_years} ${t("mkt_yr")}</b>` : "";
+        return `
+          <div style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <span style="font-size:12px;font-weight:700;">${esc(n.neighborhood)} <span class="meta">(${n.count})</span></span>
+              <span style="font-size:12px;font-weight:700;color:#e5c67e;">${Number(n.median_m2).toLocaleString("tr-TR")} TL/m²</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:${pct}%;"></div></div>
+            <div class="meta" style="font-size:10px;margin-top:2px;">Min ${Number(n.min_m2).toLocaleString("tr-TR")} – Max ${Number(n.max_m2).toLocaleString("tr-TR")} TL/m²${amortTxt}</div>
+          </div>`;
+      }).join("") || `<div class="meta">${t("mkt_empty")}</div>`;
+
+      const ageRows = ages.map(a => `
+        <div class="meta" style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+          <span><b>${esc(a.label)}</b> (${a.count})</span>
+          <span style="color:#e5c67e;font-weight:700;">${Number(a.median_m2).toLocaleString("tr-TR")} TL/m²</span>
+        </div>`).join("");
+
+      const bldRows = builders.map(b => `
+        <div class="meta" style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+          <span><b>${esc(b.builder_name)}</b> (${b.count}) <span style="opacity:.75;">${esc((b.neighborhoods || []).join(", "))}</span></span>
+          <span style="color:#e5c67e;font-weight:700;">${Number(b.median_m2).toLocaleString("tr-TR")} TL/m²</span>
+        </div>`).join("");
+
+      const sitePremTxt = s.site_median_m2 && s.std_median_m2
+        ? `${s.site_premium_pct >= 0 ? "+" : ""}${s.site_premium_pct}%`
+        : "—";
+
+      st.innerHTML = `<div class="list-scroll">
+        <div class="kpi-grid">
+          <div class="kpi"><div class="kpi-num">${Number(s.median_m2 || 0).toLocaleString("tr-TR")}</div><div class="meta">${t("mkt_med_m2")}</div></div>
+          <div class="kpi"><div class="kpi-num">${s.total_samples || 0}</div><div class="meta">${t("mkt_samples")}</div></div>
+          <div class="kpi"><div class="kpi-num">${sitePremTxt}</div><div class="meta">${t("mkt_site_prem")} (${s.site_count || 0} vs ${s.std_count || 0})</div></div>
+          <div class="kpi"><div class="kpi-num">${s.mapped_count || 0}</div><div class="meta">${t("mkt_mapped")}</div></div>
+        </div>
+        <div class="prop-row" style="flex-direction:column;align-items:stretch;">
+          <div class="prop-code">${t("mkt_map_head")} (${pts.length})</div>
+          ${pts.length ? `<div id="mkt-map"></div>` : `<div class="meta">${t("mkt_map_empty")}</div>`}
+        </div>
+        <div class="prop-row" style="flex-direction:column;align-items:stretch;">
+          <div class="prop-code">${t("mkt_nb_head")}</div>
+          ${nbRows}
+        </div>
+        ${ages.length ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">${t("mkt_age_head")}</div>${ageRows}</div>` : ""}
+        ${builders.length ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">${t("mkt_builder_head")}</div>${bldRows}</div>` : ""}
+      </div>`;
+
+      if (pts.length && window.L) {
+        const mapEl = document.getElementById("mkt-map");
+        if (mapEl) {
+          _mktMapInst = window.L.map(mapEl).setView([pts[0].lat, pts[0].lng], 13);
+          window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            attribution: "&copy; OpenStreetMap",
+            maxZoom: 18,
+          }).addTo(_mktMapInst);
+          const bounds = [];
+          pts.forEach(pt => {
+            const color = pt.band === "deal" ? "#22c55e" : (pt.band === "high" ? "#f87171" : "#e5c67e");
+            const marker = window.L.circleMarker([pt.lat, pt.lng], {
+              radius: 7,
+              fillColor: color,
+              color: "#0e1116",
+              weight: 1.5,
+              opacity: 1,
+              fillOpacity: 0.9,
+            }).addTo(_mktMapInst);
+            const sign = pt.delta_pct > 0 ? `+${pt.delta_pct}%` : `${pt.delta_pct}%`;
+            marker.bindPopup(
+              `<b>${esc(pt.title)}</b><br/>` +
+              `${esc(pt.neighborhood)} • ${pt.sqm} m²<br/>` +
+              `<b>${Number(pt.price).toLocaleString("tr-TR")} TL</b> (${Number(pt.price_per_sqm).toLocaleString("tr-TR")} TL/m², ${sign})`
+            );
+            bounds.push([pt.lat, pt.lng]);
+          });
+          if (bounds.length > 1) _mktMapInst.fitBounds(bounds, { padding: [18, 18], maxZoom: 15 });
+        }
+      }
+    }
+
     // -------------------- OFİS ÖZETİ & YAYIN KUYRUĞU --------------------
     async function loadOverview() {
       const st = document.getElementById("stage");
@@ -2271,7 +2508,12 @@
       if (!data.ok) { st.innerHTML = `<div class="empty">${t("stats_err")}</div>`; return; }
       if (data.lang && data.lang !== uiLang) {
         uiLang = data.lang;
-        applyMiniAppLang();
+        document.getElementById("mkt-lt").addEventListener("change", loadMarket);
+    document.getElementById("mkt-pt").addEventListener("change", loadMarket);
+    document.getElementById("mkt-age").addEventListener("change", loadMarket);
+    document.getElementById("mkt-site").addEventListener("change", loadMarket);
+    document.getElementById("mkt-rooms").addEventListener("change", loadMarket);
+    applyMiniAppLang();
       }
       const s = data.stats || {};
       const p = data.publish || {};
@@ -2316,6 +2558,11 @@
     document.getElementById("client-pt").addEventListener("change", loadListings);
     document.getElementById("q-search").addEventListener("input", () => { clearTimeout(window._qt); window._qt = setTimeout(loadListings, 300); });
     document.getElementById("client-q").addEventListener("input", () => { clearTimeout(window._cqt); window._cqt = setTimeout(loadListings, 300); });
+    document.getElementById("mkt-lt").addEventListener("change", loadMarket);
+    document.getElementById("mkt-pt").addEventListener("change", loadMarket);
+    document.getElementById("mkt-age").addEventListener("change", loadMarket);
+    document.getElementById("mkt-site").addEventListener("change", loadMarket);
+    document.getElementById("mkt-rooms").addEventListener("change", loadMarket);
     applyMiniAppLang();
     loadCards();
   </script>

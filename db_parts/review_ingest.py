@@ -238,6 +238,13 @@ class ReviewIngestMixin:
                         updates["lat"] = round(lat_in, 6)
                         updates["lng"] = round(lng_in, 6)
 
+                for meta_str in ("building_age", "builder_name"):
+                    mv = str(data.get(meta_str) or "").strip()[:60]
+                    if mv and mv != str(ex.get(meta_str) or "").strip():
+                        updates[meta_str] = mv
+                if int(data.get("in_site") or 0) == 1 and int(ex.get("in_site") or 0) != 1:
+                    updates["in_site"] = 1
+
                 merged_preview = {**ex, **updates}
                 if ex.get("status") == "yeni" and self.is_agency_item(merged_preview):
                     updates["status"] = "emlak_ofisi"
@@ -276,10 +283,10 @@ class ReviewIngestMixin:
                     created_by, assigned_to, title, owner_name, phone, district, neighborhood, neighborhood_std,
                     property_type, price, gross_sqm, net_sqm, listing_url, portal, listing_date,
                     sahibinden_city_id, sahibinden_town_id, sahibinden_neighborhood_id,
-                    lat, lng,
+                    lat, lng, building_age, in_site, builder_name,
                     photo_url, photo_urls_json, external_id, specs_text, advertiser_name, seller_type,
                     next_call_at, status, notes, reminded, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
                 """,
                 (
                     created_by,
@@ -302,6 +309,9 @@ class ReviewIngestMixin:
                     int(data.get("sahibinden_neighborhood_id") or 0),
                     round(lat_ins, 6) if lat_ins else 0.0,
                     round(lng_ins, 6) if lng_ins else 0.0,
+                    str(data.get("building_age") or "").strip()[:30],
+                    1 if int(data.get("in_site") or 0) else 0,
+                    str(data.get("builder_name") or "").strip()[:60],
                     cover_url,
                     urls_json,
                     ext_id,

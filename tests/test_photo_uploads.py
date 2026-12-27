@@ -389,4 +389,106 @@ class PhotoUploadFlowsTests(unittest.TestCase):
         self.assertAlmostEqual(float(prop["lat"]), 39.419955, places=5)
         self.assertAlmostEqual(float(prop["lng"]), 29.985732, places=5)
 
+    def test_market_index_age_site_builder_amortization_and_http(self) -> None:
+        from services.market_analytics import build_market_benchmarks, compute_market_index, evaluate_item_vs_market
+
+        # Satılık daireler: yeni site içi vs eski standart + müteahhit + koordinat
+        self.db.add_property(
+            {
+                "listing_type": "satilik",
+                "property_type": "Daire",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Alipaşa",
+                "title": "Park Evleri Site İçi 3+1",
+                "rooms": "3+1",
+                "net_sqm": 100,
+                "price": 5000000,  # 50.000 TL/m2
+                "building_age": "0 (Sıfır)",
+                "features": "Site İçi, Kapalı Otopark, Havuz",
+                "builder_name": "Çınar Yapı",
+                "lat": 39.4201,
+                "lng": 29.9851,
+                "created_by": self.uid,
+            }
+        )
+        self.db.add_property(
+            {
+                "listing_type": "satilik",
+                "property_type": "Daire",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Alipaşa",
+                "title": "Alipaşa Eski Standart 3+1",
+                "rooms": "3+1",
+                "net_sqm": 100,
+                "price": 3000000,  # 30.000 TL/m2
+                "building_age": "21-25",
+                "features": "Balkon",
+                "lat": 39.4212,
+                "lng": 29.9862,
+                "created_by": self.uid,
+            }
+        )
+        # Aynı mahallede kiralık -> amortisman hesabı
+        self.db.add_property(
+            {
+                "listing_type": "kiralik",
+                "property_type": "Daire",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Alipaşa",
+                "title": "Alipaşa Kiralık 3+1",
+                "rooms": "3+1",
+                "net_sqm": 100,
+                "price": 20000,  # 200 TL/m2 -> 40.000 / (200*12) = 16.7 yıl
+                "created_by": self.uid,
+            }
+        )
+
+        idx = compute_market_index(self.db, listing_type="satilik", property_type="Daire")
+        self.assertEqual(idx["summary"]["total_samples"], 2)
+        self.assertEqual(idx["summary"]["median_m2"], 40000)
+        self.assertGreater(idx["summary"]["site_premium_pct"], 50)
+        self.assertEqual(idx["by_neighborhood"][0]["neighborhood"], "Alipaşa")
+        self.assertAlmostEqual(idx["by_neighborhood"][0]["amort_years"], 16.7, places=1)
+        self.assertEqual(len(idx["by_age"]), 2)
+        self.assertEqual(idx["by_builder"][0]["builder_name"], "Çınar Yapı")
+        self.assertEqual(len(idx["map_points"]), 2)
+
+        bench = build_market_benchmarks(self.db)
+        deal_eval = evaluate_item_vs_market(
+            {"listing_type": "satilik", "property_type": "Daire", "neighborhood": "Alipaşa", "net_sqm": 100, "price": 3200000},
+            bench,
+        )
+        self.assertIsNotNone(deal_eval)
+        self.assertEqual(deal_eval["band"], "deal")
+
+        # HTTP endpoint check
+        loop = asyncio.new_event_loop()
+        srv = None
+        try:
+            with (
+                patch.object(ingest_server, "db", self.db),
+                patch.object(config.settings, "ingest_api_key", "test-key"),
+                patch.object(config.settings, "ingest_port", 0),
+                patch.object(config.settings, "admin_ids", (self.uid,)),
+            ):
+                srv = ingest_server.start_ingest_server(None, loop)
+                port = srv.server_address[1]
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/market-index?uid={self.uid}&listing_type=satilik&property_type=Daire",
+                    headers={"X-Api-Key": "test-key"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    payload = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(payload["ok"])
+                self.assertEqual(payload["summary"]["median_m2"], 40000)
+        finally:
+            if srv:
+                srv.shutdown()
+                srv.server_close()
+            loop.close()
+
+
 
