@@ -56,7 +56,16 @@ from services.media_generator import (
     generate_sold_card,
 )
 from services.notifier import notify_admins, notify_matching_customers, notify_price_drop_customers
-from services.telegram_media import cleanup_paths, download_media_to_temp, has_media_source, resolve_reels_music_to_temp
+from services.telegram_media import (
+    archive_and_cleanup_staged_media,
+    classify_message_media,
+    cleanup_paths,
+    download_media_to_temp,
+    extract_message_media_entry,
+    has_media_source,
+    normalize_image_bytes,
+    resolve_reels_music_to_temp,
+)
 
 logger = logging.getLogger(__name__)
 from office.ui import (
@@ -114,13 +123,20 @@ async def custom_reels_start(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def custom_reels_receive(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     uid = update.effective_user.id if update.effective_user else 0
     lang = _lang_for(uid)
-    items: List[Dict[str, str]] = context.user_data.setdefault("custom_reels_items", [])
-    if update.message.photo:
-        items.append({"type": "photo", "file_id": update.message.photo[-1].file_id})
-    elif update.message.video:
-        items.append({"type": "video", "file_id": update.message.video.file_id})
-    else:
+    items: List[Dict[str, Any]] = context.user_data.setdefault("custom_reels_items", [])
+    mtype, file_id, is_doc, ext = classify_message_media(update.message)
+    if is_doc and mtype is None:
+        await update.message.reply_text(
+            ui_t(
+                lang,
+                "⚠️ Bu dosya geçerli bir fotoğraf veya video değil. Lütfen fotoğraf/video gönderin.",
+                "⚠️ Keine gültige Bild-/Videodatei. Bitte Foto oder Video senden.",
+            )
+        )
         return CUSTOM_REELS_MEDIA
+    if not mtype or not file_id:
+        return CUSTOM_REELS_MEDIA
+    items.append({"type": mtype, "file_id": file_id, "is_doc": is_doc, "ext": ext})
 
     kb = _kb_for(
         uid,
@@ -170,7 +186,11 @@ async def custom_reels_go(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             tg_file = await context.bot.get_file(it["file_id"])
             ext = ".mp4" if it["type"] == "video" else ".jpg"
             dest = tmp_dir / f"in_{idx:02d}{ext}"
-            await tg_file.download_to_drive(custom_path=str(dest))
+            if it["type"] == "photo" and it.get("is_doc"):
+                raw = bytes(await tg_file.download_as_bytearray())
+                dest.write_bytes(normalize_image_bytes(raw))
+            else:
+                await tg_file.download_to_drive(custom_path=str(dest))
             if it["type"] == "video" and video_path is None:
                 video_path = dest
             elif it["type"] == "photo":
@@ -248,17 +268,40 @@ async def add_more_media_receive(update: Update, context: ContextTypes.DEFAULT_T
     if not prop:
         return ConversationHandler.END
 
-    if update.message.photo:
-        file_id = update.message.photo[-1].file_id
-        mtype = "photo"
-    elif update.message.video:
-        file_id = update.message.video.file_id
-        mtype = "video"
-    else:
+    try:
+        entry = await extract_message_media_entry(context.bot, update.message, MEDIA_DIR / prop["code"])
+    except ValueError:
+        await update.message.reply_text(
+            ui_t(
+                lang,
+                "⚠️ Bu dosya geçerli bir fotoğraf veya video değil. Lütfen fotoğraf/video gönderin.",
+                "⚠️ Keine gültige Bild-/Videodatei. Bitte Foto oder Video senden.",
+            )
+        )
+        return ADD_MORE_MEDIA
+    if not entry:
         return ADD_MORE_MEDIA
 
-    mid = db.add_media(prop_id, mtype, file_path="", telegram_file_id=file_id, room_label="Genel")
-    await archive_raw_media(context.bot, prop, mid, mtype, telegram_file_id=file_id, room_label="Genel")
+    existing_photos = [m for m in db.get_property_media(prop_id) if m.get("media_type") == "photo"]
+    is_cover_flag = 1 if (entry["type"] == "photo" and len(existing_photos) == 0) else 0
+    mid = db.add_media(
+        prop_id,
+        entry["type"],
+        file_path=entry.get("file_path", ""),
+        telegram_file_id=entry.get("file_id", ""),
+        room_label="Genel",
+        is_cover=is_cover_flag,
+    )
+    await archive_and_cleanup_staged_media(
+        context.bot,
+        db,
+        prop,
+        mid,
+        entry["type"],
+        file_path_str=entry.get("file_path", ""),
+        telegram_file_id=entry.get("file_id", ""),
+        room_label="Genel",
+    )
 
     cnt = context.user_data.get("add_more_count", 0) + 1
     context.user_data["add_more_count"] = cnt

@@ -56,7 +56,13 @@ from services.media_generator import (
     generate_sold_card,
 )
 from services.notifier import notify_admins, notify_matching_customers, notify_price_drop_customers
-from services.telegram_media import cleanup_paths, download_media_to_temp, has_media_source
+from services.telegram_media import (
+    archive_and_cleanup_staged_media,
+    cleanup_paths,
+    download_media_to_temp,
+    extract_message_media_entry,
+    has_media_source,
+)
 
 logger = logging.getLogger(__name__)
 from office.ui import (
@@ -811,19 +817,31 @@ async def add_prop_receive_media(update: Update, context: ContextTypes.DEFAULT_T
     idx: int = context.user_data.get("room_idx", 0)
     room_name = queue[idx] if (upload_mode == "room" and idx < len(queue)) else "Genel"
 
-    item_idx = len(media_list)
-    if update.message.photo:
-        photo = update.message.photo[-1]
-        media_list.append(
-            {"type": "photo", "file_id": photo.file_id, "room": room_name, "is_cover": False, "deleted": False}
+    try:
+        entry = await extract_message_media_entry(context.bot, update.message, MEDIA_DIR / "_staging")
+    except ValueError:
+        await update.message.reply_text(
+            ui_t(
+                lang,
+                "⚠️ Bu dosya geçerli bir fotoğraf veya video değil. Lütfen fotoğraf/video gönderin.",
+                "⚠️ Keine gültige Bild-/Videodatei. Bitte Foto oder Video senden.",
+            )
         )
-    elif update.message.video:
-        video = update.message.video
-        media_list.append(
-            {"type": "video", "file_id": video.file_id, "room": room_name, "is_cover": False, "deleted": False}
-        )
-    else:
         return P_MEDIA
+    if not entry:
+        return P_MEDIA
+
+    item_idx = len(media_list)
+    media_list.append(
+        {
+            "type": entry["type"],
+            "file_id": entry.get("file_id", ""),
+            "file_path": entry.get("file_path", ""),
+            "room": room_name,
+            "is_cover": False,
+            "deleted": False,
+        }
+    )
 
     active_count = len([m for m in media_list if not m["deleted"]])
     rows = [
@@ -868,6 +886,10 @@ async def add_prop_shot_action(update: Update, context: ContextTypes.DEFAULT_TYP
     if action == "del":
         media_list[item_idx]["deleted"] = True
         media_list[item_idx]["is_cover"] = False
+        staged_fp = (media_list[item_idx].get("file_path") or "").strip()
+        if staged_fp:
+            cleanup_paths(Path(staged_fp))
+            media_list[item_idx]["file_path"] = ""
         active_count = len([m for m in media_list if not m["deleted"]])
         del_rows = []
         if upload_mode == "room" and idx + 1 < len(queue):
@@ -945,24 +967,44 @@ async def add_prop_finish(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     raw_media: List[Dict[str, Any]] = context.user_data.get("new_prop_media", [])
     kept_media = [m for m in raw_media if not m.get("deleted")]
 
+    if not any(m.get("is_cover") for m in kept_media):
+        first_photo = next((m for m in kept_media if m["type"] == "photo"), None)
+        if first_photo:
+            first_photo["is_cover"] = True
+
     prop = db.add_property(prop_data)
 
     archived_raw_count = 0
     for item in kept_media:
+        staged_fp = (item.get("file_path") or "").strip()
+        final_fp_str = ""
+        if staged_fp and Path(staged_fp).exists():
+            src_p = Path(staged_fp)
+            prop_dir = MEDIA_DIR / prop["code"]
+            prop_dir.mkdir(parents=True, exist_ok=True)
+            dest_p = prop_dir / src_p.name
+            try:
+                shutil.move(str(src_p), str(dest_p))
+                final_fp_str = str(dest_p)
+            except OSError:
+                final_fp_str = staged_fp
+
         mid = db.add_media(
             prop["id"],
             item["type"],
-            file_path="",
-            telegram_file_id=item["file_id"],
+            file_path=final_fp_str,
+            telegram_file_id=item.get("file_id", ""),
             room_label=item.get("room", ""),
             is_cover=1 if item.get("is_cover") else 0,
         )
-        if await archive_raw_media(
+        if await archive_and_cleanup_staged_media(
             context.bot,
+            db,
             prop,
             mid,
             item["type"],
-            telegram_file_id=item["file_id"],
+            file_path_str=final_fp_str,
+            telegram_file_id=item.get("file_id", ""),
             room_label=item.get("room", ""),
         ):
             archived_raw_count += 1

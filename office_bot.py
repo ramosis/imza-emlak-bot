@@ -376,7 +376,7 @@ def build_office_app() -> Application:
             P_OWNER: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_prop_owner)],
             P_MEDIA: [
                 CallbackQueryHandler(add_prop_choose_mode, pattern="^mode:(room|batch)$"),
-                MessageHandler(filters.PHOTO | filters.VIDEO, add_prop_receive_media),
+                MessageHandler(filters.PHOTO | filters.VIDEO | filters.Document.ALL, add_prop_receive_media),
                 CallbackQueryHandler(add_prop_shot_action, pattern="^shot:"),
                 CallbackQueryHandler(add_prop_room_nav, pattern="^room:(next|skip)$"),
                 CallbackQueryHandler(add_prop_finish, pattern="^media:done$"),
@@ -394,7 +394,7 @@ def build_office_app() -> Application:
         entry_points=[CallbackQueryHandler(custom_reels_start, pattern="^creels:start:")],
         states={
             CUSTOM_REELS_MEDIA: [
-                MessageHandler(filters.PHOTO | filters.VIDEO, custom_reels_receive),
+                MessageHandler(filters.PHOTO | filters.VIDEO | filters.Document.ALL, custom_reels_receive),
                 CallbackQueryHandler(custom_reels_go, pattern="^creels:go$"),
             ],
         },
@@ -476,7 +476,7 @@ def build_office_app() -> Application:
         entry_points=[CallbackQueryHandler(add_more_media_start, pattern="^mm:add:")],
         states={
             ADD_MORE_MEDIA: [
-                MessageHandler(filters.PHOTO | filters.VIDEO, add_more_media_receive),
+                MessageHandler(filters.PHOTO | filters.VIDEO | filters.Document.ALL, add_more_media_receive),
                 CallbackQueryHandler(add_more_media_done, pattern="^mm:add_done:"),
             ],
         },

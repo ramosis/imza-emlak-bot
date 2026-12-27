@@ -172,6 +172,21 @@
     .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .kpi { background: #171e2b; border: 1px solid rgba(229,198,126,0.28); border-radius: 12px; padding: 10px; }
     .kpi-num { font-size: 20px; font-weight: 700; color: #e5c67e; }
+    .sr-file { position: fixed; left: -9999px; top: -9999px; width: 1px; height: 1px; opacity: 0; }
+    .photo-strip { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0; align-items: flex-start; }
+    .photo-thumb-card {
+      flex-shrink: 0; width: 92px; display: flex; flex-direction: column; gap: 3px;
+      background: #141923; border: 1px solid #263144; border-radius: 8px; padding: 3px; position: relative;
+    }
+    .photo-thumb-card.is-cover { border-color: #e5c67e; }
+    .photo-thumb-card img { width: 100%; height: 64px; object-fit: cover; border-radius: 6px; cursor: zoom-in; display: block; }
+    .photo-thumb-acts { display: flex; gap: 3px; justify-content: space-between; align-items: center; }
+    .tiny-btn {
+      flex: 1; background: #1c2433; color: #cbd5e1; border: 1px solid #313d54;
+      border-radius: 5px; padding: 2px 4px; font-size: 10px; font-weight: 600; cursor: pointer;
+    }
+    .tiny-btn.cover { color: #e5c67e; border-color: rgba(229,198,126,0.45); }
+    .tiny-btn.del { color: #fda4af; border-color: rgba(248,113,113,0.4); }
     .hidden { display: none !important; }
     .empty { text-align: center; color: #9ea7b5; padding: 30px; line-height: 1.6; }
   </style>
@@ -407,6 +422,12 @@
         ph_eids: "EİDS Kodu",
         btn_save: "💾 Güncelle",
         btn_add_photo: "📸 Foto Ekle",
+        btn_cam_photo: "📷 Foto Çek",
+        btn_gal_photo: "🖼 Galeri (Çoklu)",
+        lbl_staged_photos: "📸 Eklenecek Fotoğraflar:",
+        lbl_cover_badge: "⭐ Kapak",
+        confirm_del_photo: "Bu fotoğraf silinsin mi?",
+        msg_upload_ok_n: "fotoğraf eklendi!",
         btn_story: "🎨 Story Üret → TG",
         btn_post: "🖼 Post Üret → TG",
         social_head: "📣 Sosyal Medyaya Kuyrukla:",
@@ -576,6 +597,12 @@
         ph_eids: "EİDS-Code",
         btn_save: "💾 Speichern",
         btn_add_photo: "📸 Foto hinzufügen",
+        btn_cam_photo: "📷 Kamera",
+        btn_gal_photo: "🖼 Galerie (Mehrfach)",
+        lbl_staged_photos: "📸 Ausgewählte Fotos:",
+        lbl_cover_badge: "⭐ Titelbild",
+        confirm_del_photo: "Dieses Foto löschen?",
+        msg_upload_ok_n: "Foto(s) hochgeladen!",
         btn_story: "🎨 Story → TG",
         btn_post: "🖼 Post → TG",
         social_head: "📣 Social-Media-Warteschlange:",
@@ -681,6 +708,8 @@
     let lbPhotos = [];
     let lbLabels = [];
     let lbIdx = 0;
+    let detailPhotos = [];
+    let stagedNewPhotos = [];
 
     function t(key) {
       const dict = I18N[uiLang] || I18N.tr;
@@ -1432,8 +1461,17 @@
       const data = await resp.json();
       if (!data.ok) { st.innerHTML = `<div class="empty">${t("detail_err")}</div>`; return; }
       const p = data.item;
-      const gallery = (p.media || []).filter(m => m.media_type === "photo").map(m =>
-        `<img src="${m.public_url}" style="height:68px;width:88px;object-fit:cover;border-radius:8px;flex-shrink:0;" />`
+      detailPhotos = (p.media || []).filter(m => m.media_type === "photo");
+      const gallery = detailPhotos.map((m, i) => `
+        <div class="photo-thumb-card ${m.is_cover ? "is-cover" : ""}">
+          <img src="${m.public_url}" onclick="openDetailLightbox(${i})" alt="" />
+          <div class="photo-thumb-acts">
+            ${m.is_cover
+              ? `<span class="meta" style="font-size:10px;color:#e5c67e;font-weight:700;">${t("lbl_cover_badge")}</span>`
+              : `<button type="button" class="tiny-btn cover" onclick="setDetailPhotoCover(${p.id}, ${m.id})">⭐</button>`}
+            <button type="button" class="tiny-btn del" onclick="deleteDetailPhoto(${p.id}, ${m.id})">✕</button>
+          </div>
+        </div>`
       ).join("") || `<span class="meta">${t("no_photo_yet")}</span>`;
       const pubHist = (p.publish_history || []).slice(0, 4).map(h =>
         `<div>• ${h.platform}: <b>${h.status}</b> ${h.error_msg ? '(' + h.error_msg.slice(0,40) + ')' : ''}</div>`
@@ -1445,7 +1483,7 @@
               <span class="prop-code">${p.code} • ${p.status.toUpperCase()}</span>
               <button class="nav-btn" onclick="loadListings()">${t("back_list")}</button>
             </div>
-            <div style="display:flex;gap:6px;overflow-x:auto;padding:4px 0;">${gallery}</div>
+            <div class="photo-strip">${gallery}</div>
             <div class="form-grid">
               <input id="ed-title" value="${(p.title || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_title")}" />
               <div class="form-row">
@@ -1464,11 +1502,15 @@
                 <input id="ed-nb" value="${(p.neighborhood || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_nb")}" />
                 <input id="ed-eids" value="${(p.eids_code || '').replace(/"/g,'&quot;')}" placeholder="${t("ph_eids")}" />
               </div>
+              <button class="act contacted" onclick="saveListingEdit(${p.id})">${t("btn_save")}</button>
               <div class="form-row">
-                <button class="act contacted" onclick="saveListingEdit(${p.id})">${t("btn_save")}</button>
                 <label class="act agency" style="text-align:center;cursor:pointer;">
-                  ${t("btn_add_photo")}
-                  <input type="file" accept="image/*" style="display:none;" onchange="uploadListingPhoto(${p.id}, this)" />
+                  ${t("btn_cam_photo")}
+                  <input type="file" accept="image/*" capture="environment" class="sr-file" onchange="uploadListingPhotos(${p.id}, this)" />
+                </label>
+                <label class="act agency" style="text-align:center;cursor:pointer;">
+                  ${t("btn_gal_photo")}
+                  <input type="file" accept="image/*" multiple class="sr-file" onchange="uploadListingPhotos(${p.id}, this)" />
                 </label>
               </div>
               <div class="form-row">
@@ -1489,6 +1531,32 @@
         </div>`;
     }
 
+    function openDetailLightbox(startIdx = 0) {
+      if (!detailPhotos.length) return;
+      openLightbox(detailPhotos.map(m => m.public_url), detailPhotos.map(m => m.room_label || ""), startIdx);
+    }
+
+    async function setDetailPhotoCover(propId, mediaId) {
+      const resp = await fetch(`/api/listings/${propId}/photos/${mediaId}/cover`, {
+        method: "POST",
+        headers: apiHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0 })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (data.ok) openListingDetail(propId);
+    }
+
+    async function deleteDetailPhoto(propId, mediaId) {
+      if (!confirm(t("confirm_del_photo"))) return;
+      const resp = await fetch(`/api/listings/${propId}/photos/${mediaId}/delete`, {
+        method: "POST",
+        headers: apiHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0 })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (data.ok) openListingDetail(propId);
+    }
+
     async function saveListingEdit(propId) {
       const payload = {
         telegram_user_id: parseInt(uid, 10) || 0,
@@ -1507,21 +1575,143 @@
       document.getElementById("pub-status").innerHTML = data.ok ? t("msg_updated") : t("msg_update_err");
     }
 
-    function uploadListingPhoto(propId, input) {
-      const file = input.files && input.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = async () => {
-        document.getElementById("pub-status").textContent = t("msg_uploading");
-        const resp = await fetch(`/api/listings/${propId}/photos`, {
-          method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0, data_base64: reader.result })
-        });
-        const data = await resp.json();
-        if (data.ok) openListingDetail(propId);
-        else document.getElementById("pub-status").textContent = t("msg_upload_err");
-      };
-      reader.readAsDataURL(file);
+    function readFileAsDataUrl(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("read_error"));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function preparePhotoBase64(file, maxDim = 1600, quality = 0.84) {
+      let bmp = null;
+      let objUrl = "";
+      try {
+        let src = null;
+        let w = 0;
+        let h = 0;
+        if (typeof createImageBitmap === "function") {
+          bmp = await createImageBitmap(file);
+          src = bmp;
+          w = bmp.width;
+          h = bmp.height;
+        } else {
+          objUrl = URL.createObjectURL(file);
+          const img = await new Promise((res, rej) => {
+            const i = new Image();
+            i.onload = () => res(i);
+            i.onerror = rej;
+            i.src = objUrl;
+          });
+          src = img;
+          w = img.naturalWidth || img.width;
+          h = img.naturalHeight || img.height;
+        }
+        if (!w || !h) return await readFileAsDataUrl(file);
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const cw = Math.max(1, Math.round(w * scale));
+        const ch = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return await readFileAsDataUrl(file);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(src, 0, 0, cw, ch);
+        const out = canvas.toDataURL("image/jpeg", quality);
+        if (out && out.startsWith("data:image/")) return out;
+      } catch (e) {
+        // Fallback to raw DataURL if canvas decode fails
+      } finally {
+        if (bmp && typeof bmp.close === "function") bmp.close();
+        if (objUrl) URL.revokeObjectURL(objUrl);
+      }
+      return await readFileAsDataUrl(file);
+    }
+
+    async function uploadListingPhotos(propId, input) {
+      const files = Array.from((input && input.files) || []);
+      if (!files.length) return;
+      const statusEl = document.getElementById("pub-status");
+      let okCount = 0;
+      let lastErr = "";
+      for (let i = 0; i < files.length; i++) {
+        if (statusEl) {
+          statusEl.textContent = files.length > 1
+            ? `${t("msg_uploading")} (${i + 1}/${files.length})`
+            : t("msg_uploading");
+        }
+        try {
+          const b64 = await preparePhotoBase64(files[i]);
+          const resp = await fetch(`/api/listings/${propId}/photos`, {
+            method: "POST",
+            headers: apiHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0, data_base64: b64 })
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (resp.ok && data.ok) {
+            okCount++;
+          } else {
+            lastErr = data.error || `HTTP ${resp.status}`;
+          }
+        } catch (err) {
+          lastErr = String(err || "upload_err");
+        }
+      }
+      if (input) input.value = "";
+      if (okCount > 0) {
+        await openListingDetail(propId);
+        const stAfter = document.getElementById("pub-status");
+        if (stAfter) {
+          stAfter.textContent = lastErr
+            ? `✅ ${okCount}/${files.length} ${t("msg_upload_ok_n")} (⚠️ ${lastErr})`
+            : `✅ ${okCount} ${t("msg_upload_ok_n")}`;
+        }
+      } else if (statusEl) {
+        statusEl.textContent = `${t("msg_upload_err")}${lastErr ? " (" + lastErr + ")" : ""}`;
+      }
+    }
+
+    function clearStagedNewPhotos() {
+      stagedNewPhotos.forEach(item => {
+        if (item && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+      stagedNewPhotos = [];
+    }
+
+    function addStagedNewPhotos(input) {
+      const files = Array.from((input && input.files) || []);
+      for (const f of files) {
+        stagedNewPhotos.push({ file: f, previewUrl: URL.createObjectURL(f) });
+      }
+      if (input) input.value = "";
+      renderStagedNewPhotos();
+    }
+
+    function removeStagedNewPhoto(rmIdx) {
+      const removed = stagedNewPhotos.splice(rmIdx, 1);
+      if (removed[0] && removed[0].previewUrl) URL.revokeObjectURL(removed[0].previewUrl);
+      renderStagedNewPhotos();
+    }
+
+    function renderStagedNewPhotos() {
+      const box = document.getElementById("nw-photo-strip");
+      if (!box) return;
+      if (!stagedNewPhotos.length) {
+        box.innerHTML = `<span class="meta">${t("no_photo_yet")}</span>`;
+        return;
+      }
+      box.innerHTML = stagedNewPhotos.map((item, i) => `
+        <div class="photo-thumb-card ${i === 0 ? "is-cover" : ""}">
+          <img src="${item.previewUrl}" alt="" />
+          <div class="photo-thumb-acts">
+            <span class="meta" style="font-size:10px;color:#e5c67e;">${i === 0 ? t("lbl_cover_badge") : "#" + (i + 1)}</span>
+            <button type="button" class="tiny-btn del" onclick="removeStagedNewPhoto(${i})">✕</button>
+          </div>
+        </div>
+      `).join("");
     }
 
     async function generateStudio(propId, format) {
@@ -1547,12 +1737,13 @@
     }
 
     function openNewListing() {
+      clearStagedNewPhotos();
       document.getElementById("nav-row").classList.add("hidden");
       document.getElementById("stage").innerHTML = `
         <div class="card"><div class="card-body">
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <span class="prop-code">${t("new_prop_head")}</span>
-            <button class="nav-btn" onclick="loadListings()">${t("btn_cancel")}</button>
+            <button class="nav-btn" onclick="clearStagedNewPhotos();loadListings()">${t("btn_cancel")}</button>
           </div>
           <div class="form-grid">
             <div class="form-row">
@@ -1570,7 +1761,19 @@
               <input id="nw-net" type="number" placeholder="${t("ph_net")}" />
               <input id="nw-price" type="number" placeholder="${t("ph_price_tl")}" />
             </div>
-            <button class="act contacted" onclick="createListing()">${t("btn_create_prop")}</button>
+            <div class="meta" style="font-weight:700;color:#e5c67e;">${t("lbl_staged_photos")}</div>
+            <div class="form-row">
+              <label class="act agency" style="text-align:center;cursor:pointer;">
+                ${t("btn_cam_photo")}
+                <input type="file" accept="image/*" capture="environment" class="sr-file" onchange="addStagedNewPhotos(this)" />
+              </label>
+              <label class="act agency" style="text-align:center;cursor:pointer;">
+                ${t("btn_gal_photo")}
+                <input type="file" accept="image/*" multiple class="sr-file" onchange="addStagedNewPhotos(this)" />
+              </label>
+            </div>
+            <div id="nw-photo-strip" class="photo-strip"><span class="meta">${t("no_photo_yet")}</span></div>
+            <button id="nw-save-btn" class="act contacted" onclick="createListing()">${t("btn_create_prop")}</button>
             <div id="nw-msg" class="meta"></div>
           </div>
         </div></div>`;
@@ -1589,13 +1792,52 @@
         net_sqm: parseInt(document.getElementById("nw-net").value || "0", 10),
         price: parseInt(document.getElementById("nw-price").value || "0", 10),
       };
-      if (!payload.title) { document.getElementById("nw-msg").textContent = t("warn_title"); return; }
-      const resp = await fetch("/api/listings", {
-        method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload)
-      });
-      const data = await resp.json();
-      if (data.ok && data.item) openListingDetail(data.item.id);
-      else document.getElementById("nw-msg").textContent = t("err_save");
+      const msgEl = document.getElementById("nw-msg");
+      const saveBtn = document.getElementById("nw-save-btn");
+      if (!payload.title) { msgEl.textContent = t("warn_title"); return; }
+      if (saveBtn) saveBtn.disabled = true;
+      try {
+        const resp = await fetch("/api/listings", {
+          method: "POST", headers: apiHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload)
+        });
+        const data = await resp.json();
+        if (!(data.ok && data.item)) {
+          msgEl.textContent = t("err_save");
+          return;
+        }
+        const propId = data.item.id;
+        let uploaded = 0;
+        let lastErr = "";
+        for (let i = 0; i < stagedNewPhotos.length; i++) {
+          msgEl.textContent = `${t("msg_uploading")} (${i + 1}/${stagedNewPhotos.length})`;
+          try {
+            const b64 = await preparePhotoBase64(stagedNewPhotos[i].file);
+            const uResp = await fetch(`/api/listings/${propId}/photos`, {
+              method: "POST",
+              headers: apiHeaders({ "Content-Type": "application/json" }),
+              body: JSON.stringify({ telegram_user_id: parseInt(uid, 10) || 0, data_base64: b64 })
+            });
+            const uData = await uResp.json().catch(() => ({}));
+            if (uResp.ok && uData.ok) uploaded++;
+            else lastErr = uData.error || `HTTP ${uResp.status}`;
+          } catch (err) {
+            lastErr = String(err || "upload_err");
+          }
+        }
+        const hadPhotos = stagedNewPhotos.length;
+        clearStagedNewPhotos();
+        await openListingDetail(propId);
+        if (hadPhotos > 0) {
+          const stAfter = document.getElementById("pub-status");
+          if (stAfter) {
+            stAfter.textContent = lastErr
+              ? `✅ ${uploaded}/${hadPhotos} ${t("msg_upload_ok_n")} (⚠️ ${lastErr})`
+              : `✅ ${uploaded} ${t("msg_upload_ok_n")}`;
+          }
+        }
+      } finally {
+        if (saveBtn) saveBtn.disabled = false;
+      }
     }
 
     // -------------------- MÜŞTERİ TALEPLERİ --------------------

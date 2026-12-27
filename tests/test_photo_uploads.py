@@ -1,0 +1,269 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from PIL import Image
+
+import config
+from database import Database
+from office import wizard_add_prop, wizard_media_edit
+from services import archive as archive_svc
+from services import ingest_server
+from services.telegram_media import extract_message_media_entry
+
+
+def _make_image_bytes(fmt: str = "PNG", mode: str = "RGBA", size: tuple[int, int] = (40, 24)) -> bytes:
+    im = Image.new(mode, size, (210, 175, 90, 255) if mode == "RGBA" else (210, 175, 90))
+    buf = BytesIO()
+    im.save(buf, format=fmt)
+    return buf.getvalue()
+
+
+class PhotoUploadFlowsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._media_dir = Path(self._tmp.name) / "media"
+        self._media_dir.mkdir(parents=True, exist_ok=True)
+        self.db = Database(Path(self._tmp.name) / "test.db")
+        self.uid = 9223865643
+        self.db.upsert_agent_request(self.uid, "Admin Test", "05550000000")
+        self.db.set_agent_status(self.uid, "approved")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_mini_app_photo_upload_cover_delete_and_serve_http(self) -> None:
+        loop = asyncio.new_event_loop()
+        srv = None
+        try:
+            with (
+                patch.object(ingest_server, "db", self.db),
+                patch.object(ingest_server, "MEDIA_DIR", self._media_dir),
+                patch.object(config.settings, "ingest_api_key", "test-key"),
+                patch.object(config.settings, "ingest_port", 0),
+                patch.object(config.settings, "admin_ids", (self.uid,)),
+            ):
+                srv = ingest_server.start_ingest_server(None, loop)
+                self.assertIsNotNone(srv)
+                port = srv.server_address[1]
+
+                # 1. Create active listing via POST /api/listings -> creates photo_task until photo arrives
+                req_create = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/listings",
+                    data=json.dumps(
+                        {
+                            "telegram_user_id": self.uid,
+                            "listing_type": "satilik",
+                            "property_type": "Daire",
+                            "title": "Mini App Foto Test 3+1",
+                            "price": 4500000,
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Api-Key": "test-key"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_create, timeout=5) as r:
+                    created = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(created["ok"])
+                prop_id = created["item"]["id"]
+                self.assertEqual(len(self.db.list_photo_tasks(self.uid)), 1)
+
+                # 2. Invalid image should return HTTP 400 invalid_image
+                req_bad = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/listings/{prop_id}/photos",
+                    data=json.dumps(
+                        {
+                            "telegram_user_id": self.uid,
+                            "data_base64": "data:image/jpeg;base64," + base64.b64encode(b"not-an-image-payload").decode("ascii"),
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Api-Key": "test-key"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx_err:
+                    urllib.request.urlopen(req_bad, timeout=5)
+                self.assertEqual(ctx_err.exception.code, 400)
+                ctx_err.exception.close()
+
+                # 3. Upload 2 PNG/RGBA images (gallery multi-upload simulation) -> converted to JPEG, file_path set, telegram_file_id empty (NOT swapped!)
+                png_b64 = "data:image/png;base64," + base64.b64encode(_make_image_bytes("PNG", "RGBA")).decode("ascii")
+                mids = []
+                for _ in range(2):
+                    req_up = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/listings/{prop_id}/photos",
+                        data=json.dumps({"telegram_user_id": self.uid, "data_base64": png_b64}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "X-Api-Key": "test-key"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_up, timeout=5) as r:
+                        up_res = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(up_res["ok"])
+                    mids.append(int(up_res["media_id"]))
+
+                self.assertEqual(len(self.db.list_photo_tasks(self.uid)), 0)
+                media_rows = self.db.get_property_media(prop_id)
+                self.assertEqual(len(media_rows), 2)
+                self.assertNotEqual(media_rows[0]["file_path"], "")
+                self.assertEqual(media_rows[0]["telegram_file_id"], "")
+                self.assertTrue(Path(media_rows[0]["file_path"]).exists())
+                self.assertEqual(media_rows[0]["is_cover"], 1)
+                self.assertEqual(media_rows[1]["is_cover"], 0)
+
+                # 4. Serve via GET /media/prop/{id} -> returns valid JPEG
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/media/prop/{mids[0]}", timeout=5) as r:
+                    served = r.read()
+                    self.assertEqual(r.status, 200)
+                    self.assertEqual(r.headers.get("Content-Type"), "image/jpeg")
+                    self.assertTrue(served.startswith(b"\xff\xd8\xff"))
+
+                # 5. Switch cover to second photo
+                req_cov = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/listings/{prop_id}/photos/{mids[1]}/cover",
+                    data=json.dumps({"telegram_user_id": self.uid}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Api-Key": "test-key"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_cov, timeout=5) as r:
+                    self.assertTrue(json.loads(r.read().decode("utf-8"))["ok"])
+                by_id = {m["id"]: m for m in self.db.get_property_media(prop_id)}
+                self.assertEqual(by_id[mids[1]]["is_cover"], 1)
+                self.assertEqual(by_id[mids[0]]["is_cover"], 0)
+
+                # 6. Delete both photos -> removes disk file, removes DB row, restores photo_task on 0 remaining
+                for mid_del in (mids[1], mids[0]):
+                    req_del = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/listings/{prop_id}/photos/{mid_del}/delete",
+                        data=json.dumps({"telegram_user_id": self.uid}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "X-Api-Key": "test-key"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_del, timeout=5) as r:
+                        self.assertTrue(json.loads(r.read().decode("utf-8"))["ok"])
+                self.assertEqual(len(self.db.get_property_media(prop_id)), 0)
+                self.assertEqual(len(self.db.list_photo_tasks(self.uid)), 1)
+        finally:
+            if srv:
+                srv.shutdown()
+                srv.server_close()
+            loop.close()
+
+    def test_telegram_document_gallery_and_camera_wizard_zero_disk_archival(self) -> None:
+        png_bytes = _make_image_bytes("PNG", "RGBA", (30, 20))
+        tg_file_doc = MagicMock()
+        tg_file_doc.download_as_bytearray = AsyncMock(return_value=bytearray(png_bytes))
+
+        mock_bot = MagicMock()
+        mock_bot.get_file = AsyncMock(return_value=tg_file_doc)
+        sent_photo_msg = MagicMock(message_id=777, photo=[SimpleNamespace(file_id="tg_real_photo_fid")])
+        mock_bot.send_photo = AsyncMock(return_value=sent_photo_msg)
+
+        # Unsupported document should raise ValueError
+        bad_doc_msg = SimpleNamespace(
+            photo=[],
+            video=None,
+            document=SimpleNamespace(file_id="doc_pdf", mime_type="application/pdf", file_name="tapu.pdf"),
+        )
+        with self.assertRaises(ValueError):
+            asyncio.run(extract_message_media_entry(mock_bot, bad_doc_msg, self._media_dir / "_staging"))
+
+        # Image uploaded from gallery as Document -> converted to normalized JPEG staging file
+        doc_img_msg = SimpleNamespace(
+            photo=[],
+            video=None,
+            document=SimpleNamespace(file_id="doc_img_1", mime_type="image/png", file_name="salon.png"),
+            message_id=10,
+            reply_text=AsyncMock(return_value=SimpleNamespace(message_id=11)),
+        )
+        native_photo_msg = SimpleNamespace(
+            photo=[SimpleNamespace(file_id="native_cam_fid")],
+            video=None,
+            document=None,
+            message_id=12,
+            reply_text=AsyncMock(return_value=SimpleNamespace(message_id=13)),
+        )
+
+        context = MagicMock()
+        context.bot = mock_bot
+        context.chat_data = {}
+        context.user_data = {
+            "new_prop": {
+                "listing_type": "satilik",
+                "property_type": "Daire",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Alipaşa",
+                "title": "TG Kamera ve Dosya Test",
+                "price": 3900000,
+                "created_by": self.uid,
+            },
+            "new_prop_media": [],
+            "upload_mode": "batch",
+            "room_queue": ["Genel"],
+            "room_idx": 0,
+        }
+
+        upd1 = SimpleNamespace(effective_user=SimpleNamespace(id=self.uid), message=doc_img_msg)
+        upd2 = SimpleNamespace(effective_user=SimpleNamespace(id=self.uid), message=native_photo_msg)
+        fin_query = MagicMock()
+        fin_query.from_user = SimpleNamespace(id=self.uid)
+        fin_query.answer = AsyncMock()
+        fin_query.edit_message_text = AsyncMock()
+        upd_fin = SimpleNamespace(callback_query=fin_query)
+
+        with (
+            patch.object(wizard_add_prop, "db", self.db),
+            patch.object(wizard_add_prop, "MEDIA_DIR", self._media_dir),
+            patch.object(wizard_add_prop, "notify_matching_customers", AsyncMock(return_value=0)),
+            patch.object(archive_svc, "db", self.db),
+            patch.object(config.settings, "raw_archive_channel_id", -100999111222),
+        ):
+            asyncio.run(wizard_add_prop.add_prop_receive_media(upd1, context))
+            asyncio.run(wizard_add_prop.add_prop_receive_media(upd2, context))
+            self.assertEqual(len(context.user_data["new_prop_media"]), 2)
+            staged_path = Path(context.user_data["new_prop_media"][0]["file_path"])
+            self.assertTrue(staged_path.exists())
+            self.assertTrue(staged_path.read_bytes().startswith(b"\xff\xd8\xff"))
+
+            asyncio.run(wizard_add_prop.add_prop_finish(upd_fin, context))
+
+        props = self.db.list_properties(limit=5)
+        self.assertEqual(len(props), 1)
+        media = self.db.get_property_media(props[0]["id"])
+        self.assertEqual(len(media), 2)
+        # First photo auto-marked as cover, archived as real Telegram photo file_id, and disk file cleaned up!
+        self.assertEqual(media[0]["is_cover"], 1)
+        self.assertEqual(media[0]["telegram_file_id"], "tg_real_photo_fid")
+        self.assertEqual(media[0]["file_path"], "")
+        self.assertFalse(staged_path.exists())
+        self.assertEqual(media[1]["telegram_file_id"], "native_cam_fid")
+
+        # Also test add_more_media_receive with Document image
+        doc_img_msg2 = SimpleNamespace(
+            photo=[],
+            video=None,
+            document=SimpleNamespace(file_id="doc_img_2", mime_type="image/png", file_name="mutfak.png"),
+            message_id=20,
+            reply_text=AsyncMock(return_value=SimpleNamespace(message_id=21)),
+        )
+        upd_more = SimpleNamespace(effective_user=SimpleNamespace(id=self.uid), message=doc_img_msg2)
+        ctx_more = MagicMock()
+        ctx_more.bot = mock_bot
+        ctx_more.user_data = {"add_more_prop_id": props[0]["id"], "add_more_count": 0}
+        with (
+            patch.object(wizard_media_edit, "db", self.db),
+            patch.object(wizard_media_edit, "MEDIA_DIR", self._media_dir),
+            patch.object(archive_svc, "db", self.db),
+            patch.object(config.settings, "raw_archive_channel_id", -100999111222),
+        ):
+            asyncio.run(wizard_media_edit.add_more_media_receive(upd_more, ctx_more))
+        self.assertEqual(len(self.db.get_property_media(props[0]["id"])), 3)

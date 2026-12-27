@@ -912,6 +912,12 @@ async def cmd_set_auth_no(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 async def cancel_conv(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     uid = update.effective_user.id if update.effective_user else 0
     lang = _lang_for(uid)
+    for item in context.user_data.get("new_prop_media") or []:
+        fp = (item.get("file_path") or "").strip()
+        if fp:
+            cleanup_paths(Path(fp))
+    for key in ("new_prop", "new_prop_media", "survey_keys", "room_queue", "room_idx", "auto_title", "wiz_hist"):
+        context.user_data.pop(key, None)
     kb = _main_menu_keyboard(uid) if _is_authorized(uid) else None
     done_txt = ui_t(lang, "İşlem iptal edildi.", "Vorgang abgebrochen.")
     if update.callback_query:

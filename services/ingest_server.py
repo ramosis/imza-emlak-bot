@@ -8,6 +8,8 @@ import json
 import logging
 import re
 import threading
+import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -30,6 +32,7 @@ from services.normalizer import (
     rooms_match,
     tr_norm,
 )
+from services.telegram_media import archive_and_cleanup_staged_media, normalize_image_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -321,10 +324,14 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     self._send_json(404, {"ok": False, "error": "media_not_found"})
                     return
                 img_bytes: Optional[bytes] = None
-                fp = row.get("file_path") or ""
+                fp = (row.get("file_path") or "").strip()
                 if fp and Path(fp).exists():
-                    img_bytes = Path(fp).read_bytes()
-                elif row.get("telegram_file_id") and office_app:
+                    try:
+                        img_bytes = Path(fp).read_bytes()
+                    except FileNotFoundError:
+                        img_bytes = None
+                        row = db.get_media_by_id(media_id) or row
+                if img_bytes is None and row.get("telegram_file_id") and office_app:
                     async def _dl() -> bytes:
                         tg_file = await office_app.bot.get_file(row["telegram_file_id"])
                         return bytes(await tg_file.download_as_bytearray())
@@ -881,6 +888,8 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "created_by": auth_uid,
                     }
                 )
+                if prop.get("status", "aktif") not in ("pasif", "satildi"):
+                    db.ensure_photo_task(prop["id"], prop["code"], prop["title"], auth_uid)
                 self._send_json(200, {"ok": True, "item": prop})
                 return
 
@@ -913,12 +922,15 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
 
             if path_only.startswith("/api/listings/") and path_only.endswith("/photos"):
                 parts = [p for p in path_only.split("/") if p]
+                if len(parts) != 4:
+                    self._send_json(404, {"ok": False, "error": "not_found"})
+                    return
                 try:
                     prop_id = int(parts[2])
                 except (ValueError, IndexError):
                     self._send_json(400, {"ok": False, "error": "bad_id"})
                     return
-                data = self._read_json_body(max_bytes=8_000_000)
+                data = self._read_json_body(max_bytes=12_000_000)
                 if data is None:
                     self._send_json(400, {"ok": False, "error": "invalid_json"})
                     return
@@ -938,33 +950,95 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     self._send_json(400, {"ok": False, "error": "missing_image"})
                     return
                 try:
-                    img_bytes = base64.b64decode(b64)
+                    raw_bytes = base64.b64decode(b64)
                 except Exception:
                     self._send_json(400, {"ok": False, "error": "bad_base64"})
                     return
+                try:
+                    img_bytes = normalize_image_bytes(raw_bytes)
+                except ValueError:
+                    self._send_json(400, {"ok": False, "error": "invalid_image"})
+                    return
                 prop_dir = MEDIA_DIR / prop["code"]
                 prop_dir.mkdir(parents=True, exist_ok=True)
-                fname = f"mini_{len(db.get_property_media(prop_id)) + 1}.jpg"
+                fname = f"mini_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}.jpg"
                 fpath = prop_dir / fname
                 fpath.write_bytes(img_bytes)
-                existing_media = db.get_property_media(prop_id)
+                existing_photos = [
+                    m for m in db.get_property_media(prop_id) if m.get("media_type") == "photo"
+                ]
+                room_label = str(data.get("room_label") or "")[:30]
+                is_cover_flag = 1 if (bool(data.get("is_cover")) or len(existing_photos) == 0) else 0
                 mid = db.add_media(
                     prop_id,
                     "photo",
-                    "",
-                    str(fpath),
-                    room_label=str(data.get("room_label") or "")[:30],
-                    is_cover=(len(existing_media) == 0),
+                    file_path=str(fpath),
+                    telegram_file_id="",
+                    room_label=room_label,
+                    is_cover=is_cover_flag,
                 )
-                db.delete_photo_task_for_property(prop_id)
                 if office_app:
-                    from services.archive import archive_raw_media
                     asyncio.run_coroutine_threadsafe(
-                        archive_raw_media(office_app.bot, prop, mid, "photo", str(fpath)),
+                        archive_and_cleanup_staged_media(
+                            office_app.bot,
+                            db,
+                            prop,
+                            mid,
+                            "photo",
+                            file_path_str=str(fpath),
+                            telegram_file_id="",
+                            room_label=room_label,
+                        ),
                         loop,
                     )
                 self._send_json(200, {"ok": True, "media_id": mid, "public_url": build_public_media_url(mid)})
                 return
+
+            if path_only.startswith("/api/listings/") and "/photos/" in path_only:
+                parts = [p for p in path_only.split("/") if p]
+                if len(parts) == 6 and parts[0] == "api" and parts[1] == "listings" and parts[3] == "photos" and parts[5] in ("cover", "delete"):
+                    try:
+                        prop_id = int(parts[2])
+                        media_id = int(parts[4])
+                    except ValueError:
+                        self._send_json(400, {"ok": False, "error": "bad_id"})
+                        return
+                    data = self._read_json_body(max_bytes=50_000) or {}
+                    auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                    if auth_uid is None:
+                        self._send_json(401, {"ok": False, "error": "unauthorized"})
+                        return
+                    if auth_uid < 0:
+                        self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                        return
+                    prop = db.get_property(prop_id)
+                    item = db.get_media_item(media_id)
+                    if not prop or not item or int(item["property_id"]) != prop_id:
+                        self._send_json(404, {"ok": False, "error": "not_found"})
+                        return
+                    if parts[5] == "cover":
+                        db.set_cover_media(prop_id, media_id)
+                        self._send_json(200, {"ok": True})
+                        return
+                    fp = (item.get("file_path") or "").strip()
+                    if fp:
+                        try:
+                            Path(fp).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                    db.delete_media(media_id)
+                    rem_photos = [m for m in db.get_property_media(prop_id) if m.get("media_type") == "photo"]
+                    if rem_photos and not any(m.get("is_cover") for m in rem_photos):
+                        db.set_cover_media(prop_id, int(rem_photos[0]["id"]))
+                    elif not rem_photos and prop.get("status", "aktif") not in ("pasif", "satildi"):
+                        db.ensure_photo_task(
+                            prop_id,
+                            prop["code"],
+                            prop["title"],
+                            int(prop.get("created_by") or auth_uid),
+                        )
+                    self._send_json(200, {"ok": True})
+                    return
 
             if path_only == "/api/swipe-action":
                 data = self._read_json_body(max_bytes=50_000)
