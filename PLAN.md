@@ -52,12 +52,21 @@
   - FSBO ↔ Açık Müşteri Talebi eşleştirmesi ve portföy/FSBO eşleştirmelerinde ortak **+%15 fiyat esnekliği**.
 - **Otomatik Sosyal Medya & WhatsApp Kanal Yayın Kuyruğu:**
   - `services/social_publisher.py` (Instagram, Facebook, TikTok), `services/whatsapp_publisher.py` (yalnızca `@newsletter` kanalı, DB tabanlı günlük 50 limit), `publish_queue` + `services/publish_worker.py`.
+- **Instagram & Facebook Page Graph API (Canlıda):**
+  - Meta Business uygulaması (`Imza GYO Bot`) üzerinden `@imzagyo` Instagram ve İmza Gayrimenkul Yatırım Ofisi Facebook sayfası için süresiz Page Access Token bağlandı ve canlı sunucuda doğrulandı.
+- **Kütahya Piyasa Radarı, Fiyat Geçmişi & Emlak Ofisi Arşivi:**
+  - `services/market_analytics.py` + `services/hook_extractor.py`: Mahalle bazlı medyan TL/m², amortisman yılı, bina yaşı kırılımı (`0–5`, `6–15`, `16+`), site/sosyal imkan primi, müteahhit/proje endeksi ve yazım hatasına dayanıklı Türkçe özellik çıkarımı.
+  - `listing_price_history` + `price_updated_at`: Fiyat tarihi ve fiyat düşüş/artış takibi (`📉 Fiyat Düştü` rozeti), dönem filtreli (`Son 30/90/180 Gün / Tümü`) ve kaynak filtreli (`Sahibinden / Emlak Ofisi / Portföyümüz`) Piyasa Radarı.
+  - Chrome eklentisinde yalnızca emlak ilanlarını (`/ilan/emlak-`) yakalama koruması, tek tıkla **`📊 Ofisleri Arşivle`** ve **`🏢 Eksik Ofis Detay`** ile FSBO aramalarına karıştırmadan ofis ilanlarından detay + konum + yaş toplama.
 - **Modüler Mimari & Kalıcı Çalışma Kuralları (`GEMINI.md`):**
   - `office_bot.py` → `office/` (`ui`, `wizard_add_prop`, `wizard_media_edit`, `wizards_crm`, `cb_portfolio`, `cb_review`, `cb_fsbo`, `cb_admin`, `cb_studio`); `database.py` → `db_parts/` (`schema`, `properties`, `requests_agents`, `fsbo_publish`, `review_ingest`).
   - `GEMINI.md` ile `/compact` ve yeni sohbetlerde sıfır-disk, anti-bot, önce-yerel-test ve raporlama standartları kalıcı hale getirildi.
 
 ---
 
-## 📋 Gelecek İyileştirmeler (Opsiyonel)
-- **Harici API Anahtarları & Kalıcı Alan Adı:** `.env` içine `IG_*`, `FB_*`, `TIKTOK_*`, `WAHA_*` bilgilerinin girilmesi ve opsiyonel kalıcı S3/R2 bucket veya sabit alan adı bağlantısı.
+## 📋 Gelecek İyileştirmeler & Planlanan Modüller
+- **🗺 Bağımsız Harita Modülü (Standalone Web Uygulaması — Bot/Eklenti Dışı):**
+  - Telegram botuna veya Chrome eklentisine gömülmeden, doğrudan tarayıcıdan (masaüstü/tablet) tam ekran açılan ayrı bir **İmza GYO Harita & Piyasa Analiz Paneli**.
+  - Ortak veritabanından/API'den beslenecek: mahalle & sokak bazlı **m² fiyat ısı haritası (heatmap)**, bina yaşı / site içi / müteahhit / fiyat düşen ilan katmanları, alan seçerek (poligon/yarıçap) anlık bölge m² ortalaması ve amortisman hesabı, portföy + FSBO + ofis arşivi kıyaslama ekranı.
+- **Harici API Anahtarları & Kalıcı Alan Adı:** `.env` içine `TIKTOK_*`, `WAHA_*` (WhatsApp kanalı) bilgilerinin girilmesi ve opsiyonel kalıcı S3/R2 bucket veya sabit alan adı bağlantısı.
 - **Müşteri Botu Çoklu Dil Desteği:** Müşteri Botu (`@imzagyo_emlak_bot`) tarafında Almanca ve İngilizce menü desteği.
