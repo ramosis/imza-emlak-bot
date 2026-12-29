@@ -372,6 +372,88 @@ class TerritoryExploreTests(unittest.TestCase):
         self.assertEqual(alipasa_cells[0]["fsbo_count"], 1)
         self.assertGreater(res_konut["all_map_points"][0]["amort_years"], 10.0)
 
+    def test_local_walk_network_barrier_and_real_kutahya_graph(self):
+        from datetime import datetime
+        from services.market_analytics import valuate_property
+        from services.walk_network import WalkGraph, get_kutahya_walk_graph
+
+        # 1) Yapay sokak bariyeri testi:
+        # Hedef (0): (39.4200, 29.9800)
+        # Doğu emsali (A): aynı sokakta 120 m -> (39.4200, 29.9814) => yürüyerek ~120 m (DAHİL)
+        # Kuzey emsali (B): kuş uçuşu ~100 m ama aradaki bariyer yüzünden sokak yolu 600 m dolanıyor => HARİÇ!
+        synth_graph = WalkGraph(
+            {
+                "bbox": [39.415, 29.975, 39.425, 29.985],
+                "nodes": [
+                    [39.4200, 29.9800],  # 0: origin
+                    [39.4200, 29.9814],  # 1: 120m east (direct road)
+                    [39.4175, 29.9800],  # 2: 280m south detour
+                    [39.4175, 29.9830],  # 3: detour east
+                    [39.4209, 29.9800],  # 4: 100m north (reached only via south-east loop = ~900m!)
+                ],
+                "edges": [
+                    [0, 1, 120],
+                    [0, 2, 280],
+                    [2, 3, 260],
+                    [3, 4, 460],
+                ],
+            }
+        )
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.db.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO fsbo_leads (
+                    title, owner_name, district, neighborhood, neighborhood_std, property_type,
+                    price, price_updated_at, gross_sqm, net_sqm, lat, lng,
+                    listing_url, seller_type, status, created_at
+                ) VALUES (?, 'Sahibi A', 'Merkez / Alipaşa Mah.', 'Alipaşa', 'Alipaşa', 'Daire',
+                          2500000, ?, 110, 100, 39.4200, 29.9814,
+                          'https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-77000001/detay', 'Sahibinden', 'yeni', ?)
+                """,
+                ("Doğudaki Daire (Aynı Cadde 120m)", now, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO fsbo_leads (
+                    title, owner_name, district, neighborhood, neighborhood_std, property_type,
+                    price, price_updated_at, gross_sqm, net_sqm, lat, lng,
+                    listing_url, seller_type, status, created_at
+                ) VALUES (?, 'Sahibi B', 'Merkez / Alipaşa Mah.', 'Alipaşa', 'Alipaşa', 'Daire',
+                          6000000, ?, 110, 100, 39.4209, 29.9800,
+                          'https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-77000002/detay', 'Sahibinden', 'yeni', ?)
+                """,
+                ("Kuzeydeki Daire (Kuş Uçuşu 100m ama Bariyer Ötesi)", now, now),
+            )
+
+        res_walk = valuate_property(
+            self.db,
+            lat=39.4200,
+            lng=29.9800,
+            radius_m=200,
+            listing_type="satilik",
+            property_category="konut",
+            property_type="Daire",
+            sqm=100,
+            days=0,
+            strict_radius=True,
+            distance_mode="local_walking",
+            walk_graph_override=synth_graph,
+        )
+        self.assertTrue(res_walk["has_estimate"])
+        self.assertEqual(res_walk["distance_mode"], "local_walking")
+        self.assertEqual(res_walk["sample_count"], 1)  # Sadece doğudaki daire; bariyer ötesi B elendi!
+        self.assertEqual(res_walk["estimate"]["m2_median"], 25_000)
+        self.assertIsNotNone(res_walk["isochrone_geojson"])
+
+        # 2) Gerçek Kütahya Merkez OSM sokak ağı testi (assets/kutahya_walk_graph.json.gz)
+        real_wg = get_kutahya_walk_graph()
+        self.assertIsNotNone(real_wg)
+        z = real_wg.compute_walk_zone(39.4235, 29.9835, 500)
+        self.assertTrue(z["in_coverage"])
+        self.assertGreater(z["reached_nodes"], 50)
+        self.assertEqual(z["isochrone"]["type"], "Polygon")
+
 
 if __name__ == "__main__":
     unittest.main()

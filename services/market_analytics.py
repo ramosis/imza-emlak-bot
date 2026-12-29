@@ -1176,11 +1176,12 @@ def valuate_property(
     land_zoning: str = "",
     land_deed: str = "",
     isochrone_override: Optional[Dict[str, Any]] = None,
+    walk_graph_override: Any = None,
 ) -> Dict[str, Any]:
     """
     Hızlı Değerleme & Emsal Motoru:
     Haritada seçilen nokta (veya mahalle) çevresindeki benzer emsalleri bulup
-    Hızlı Satış / Adil Piyasa / Liste bandı, kira/amortisman, yürüyüş poligonu ve enflasyon düzeltmesi üretir.
+    Hızlı Satış / Adil Piyasa / Liste bandı, kira/amortisman, yerel sokak/Valhalla yürüyüş poligonu ve enflasyon düzeltmesi üretir.
     """
     eff_sqm = max(15, int(sqm or 100))
     eff_radius = max(50, min(10_000, int(radius_m or 500)))
@@ -1188,7 +1189,13 @@ def valuate_property(
     if eff_infl_mode not in ("off", "auto", "fixed"):
         eff_infl_mode = "fixed"
     eff_infl = 0.0 if eff_infl_mode == "off" else max(0.0, min(15.0, float(inflation_monthly_pct or 0.0)))
-    req_dist_mode = "walking" if str(distance_mode or "").strip().lower() == "walking" else "straight"
+    dm_raw = str(distance_mode or "").strip().lower()
+    if dm_raw == "local_walking":
+        req_dist_mode = "local_walking"
+    elif dm_raw == "walking":
+        req_dist_mode = "walking"
+    else:
+        req_dist_mode = "straight"
     lt_f = normalize_listing_type(listing_type) or "satilik"
     cat_f = tr_norm(property_category).replace(" ", "_") if property_category else ""
     cat_allowed = PROPERTY_CATEGORY_GROUPS.get(cat_f) if cat_f and cat_f not in ("all", "tumu") else None
@@ -1311,22 +1318,45 @@ def valuate_property(
     if has_coord:
         with_dist = [x for x in pool if x["distance_m"] is not None]
         with_dist.sort(key=lambda x: x["distance_m"])
-        if req_dist_mode == "walking":
+        if req_dist_mode == "local_walking":
+            from services.walk_network import get_kutahya_walk_graph
+
+            wg = walk_graph_override if walk_graph_override is not None else get_kutahya_walk_graph()
+            if wg is not None:
+                t_pairs = [(i, x["lat"], x["lng"]) for i, x in enumerate(with_dist)]
+                wres = wg.compute_walk_zone(float(lat), float(lng), eff_radius, targets=t_pairs)
+                if wres.get("in_coverage") and wres.get("isochrone"):
+                    eff_dist_mode = "local_walking"
+                    isochrone_geom = wres["isochrone"]
+                    wd_map = wres.get("distances") or {}
+                    in_rad = []
+                    for i, x in enumerate(with_dist):
+                        if i in wd_map:
+                            x["distance_m"] = wd_map[i]
+                            in_rad.append(x)
+                else:
+                    in_rad = []
+                    scope_note = "Seçilen nokta yerel Kütahya Merkez sokak ağı dışında; '🌐 Dış Yürüyüş' veya '⭕ Kuş Uçuşu' seçebilirsiniz."
+            else:
+                in_rad = []
+                scope_note = "Yerel sokak ağı dosyası yüklenemedi."
+        elif req_dist_mode == "walking":
             isochrone_geom = isochrone_override if isochrone_override is not None else _fetch_walking_isochrone(float(lat), float(lng), eff_radius)
             if isochrone_geom:
                 eff_dist_mode = "walking"
                 in_rad = [x for x in with_dist if _point_in_geojson(x["lng"], x["lat"], isochrone_geom)]
             else:
                 in_rad = [x for x in with_dist if x["distance_m"] <= eff_radius]
+                scope_note = "⚠️ Dış yürüyüş motoru (Valhalla) yanıt vermedi; anlık sonuç için '🚶 Yerel Sokak Ağı' seçebilirsiniz."
         else:
             in_rad = [x for x in with_dist if x["distance_m"] <= eff_radius]
         in_rad_count = len(in_rad)
-        mode_word = "yürüyüş yolu" if eff_dist_mode == "walking" else "yarıçap"
+        mode_word = "yerel sokak yürüyüşü" if eff_dist_mode == "local_walking" else ("yürüyüş yolu" if eff_dist_mode == "walking" else "yarıçap")
         if strict_radius:
             selected = in_rad
             scope = "radius"
             scope_label = f"Kesin {eff_radius} m {mode_word}"
-            if not selected:
+            if not selected and not scope_note:
                 scope_note = f"{eff_radius} m {mode_word} içinde koordinatlı ilan henüz yok (veritabanında toplam {len(with_dist)} koordinatlı ilan var)."
         elif len(in_rad) >= 3:
             selected = in_rad
@@ -1347,7 +1377,8 @@ def valuate_property(
                     selected = in_nb
                     scope = "neighborhood"
                     scope_label = f"{inferred_nb} Mahallesi"
-                    scope_note = f"{eff_radius} m {mode_word} alanında {in_rad_count} GPS'li ilan olduğu için otomatik {inferred_nb} Mahallesi emsallerine geçildi."
+                    extra_nb = f"{eff_radius} m {mode_word} alanında {in_rad_count} GPS'li ilan olduğu için otomatik {inferred_nb} Mahallesi emsallerine geçildi."
+                    scope_note = f"{scope_note} • {extra_nb}" if scope_note else extra_nb
 
             if not selected:
                 exp_r = max(eff_radius * 2, 1500)
@@ -1356,7 +1387,8 @@ def valuate_property(
                     selected = in_exp
                     scope = "expanded_radius"
                     scope_label = f"{exp_r} m genişletilmiş yarıçap"
-                    scope_note = f"{eff_radius} m çapta {in_rad_count} ilan olduğu için {exp_r} m'ye genişletildi."
+                    extra_exp = f"{eff_radius} m çapta {in_rad_count} ilan olduğu için {exp_r} m'ye genişletildi."
+                    scope_note = f"{scope_note} • {extra_exp}" if scope_note else extra_exp
 
     if not selected and not strict_radius and inferred_nb:
         in_nb = [x for x in pool if x.get("neighborhood") == inferred_nb]
@@ -1370,7 +1402,8 @@ def valuate_property(
         scope = "city"
         scope_label = "Kütahya Geneli"
         if has_coord:
-            scope_note = f"Seçilen bölgede yeterli emsal bulunamadı ({in_rad_count} GPS'li); Kütahya geneli kullanıldı."
+            extra_city = f"Seçilen bölgede yeterli emsal bulunamadı ({in_rad_count} GPS'li); Kütahya geneli kullanıldı."
+            scope_note = f"{scope_note} • {extra_city}" if scope_note else extra_city
 
     # Oda filtresi varsa, yeterli örnek kalıyorsa daralt
     if rooms:

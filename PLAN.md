@@ -59,14 +59,17 @@
   - `listing_price_history` + `price_updated_at`: Fiyat tarihi ve fiyat düşüş/artış takibi (`📉 Fiyat Düştü` rozeti), dönem filtreli (`Son 30/90/180 Gün / Tümü`) ve kaynak filtreli (`Sahibinden / Emlak Ofisi / Portföyümüz`) Piyasa Radarı.
   - Chrome eklentisinde yalnızca emlak ilanlarını (`/ilan/emlak-`) yakalama koruması, tek tıkla **`📊 Ofisleri Arşivle`** ve **`🏢 Eksik Ofis Detay`** ile FSBO aramalarına karıştırmadan ofis ilanlarından detay + konum + yaş toplama.
 - **Modüler Mimari & Kalıcı Çalışma Kuralları (`GEMINI.md`):**
-  - `office_bot.py` → `office/` (`ui`, `wizard_add_prop`, `wizard_media_edit`, `wizards_crm`, `cb_portfolio`, `cb_review`, `cb_fsbo`, `cb_admin`, `cb_studio`); `database.py` → `db_parts/` (`schema`, `properties`, `requests_agents`, `fsbo_publish`, `review_ingest`).
+  - `office_bot.py` → `office/` (`ui`, `wizard_add_prop`, `wizard_media_edit`, `wizards_crm`, `cb_portfolio`, `cb_review`, `cb_fsbo`, `cb_admin`, `cb_studio`); `database.py` → `db_parts/` (`schema`, `properties`, `requests_agents`, `fsbo_publish`, `review_ingest`, `contacts`).
   - `GEMINI.md` ile `/compact` ve yeni sohbetlerde sıfır-disk, anti-bot, önce-yerel-test ve raporlama standartları kalıcı hale getirildi.
+- **🗺 Bağımsız Harita & Değerleme PWA (`/harita`), Yerel Sokak Ağı & Merkez Rehber:**
+  - `webapp/map.html` + `services/market_analytics.py` + `services/walk_network.py` + `assets/kutahya_walk_graph.json.gz`: Çevrimdışı Kütahya Merkez sokak ağı (`~225 KB`, `<5 ms` Dijkstra yürüyüş yolu & poligonu) + alternatif `Valhalla` / `Kuş Uçuşu`, `🛰 Uydu`, 5'li ısı haritası (`m² Fiyat / Amortisman / Fırsat / Arz / FSBO Avı`), `Arsa/Tarla` (`TL/dönüm`, imar, tapu, alan bandı), `0 Yaş` eğrisi ve otomatik Kütahya enflasyon endeksi.
+  - `db_parts/contacts.py` + Mini App `📇 Rehber` & `🔎 Tüm Kütahya`: Bölge korumalı tam Kütahya bilgi modu, telefon bazlı çoklu ilan tespiti ve `🚫 Kara Liste`.
 
 ---
 
 ## 📋 Gelecek İyileştirmeler & Planlanan Modüller
-- **🗺 Bağımsız Harita Modülü (Standalone Web Uygulaması — Bot/Eklenti Dışı):**
-  - Telegram botuna veya Chrome eklentisine gömülmeden, doğrudan tarayıcıdan (masaüstü/tablet) tam ekran açılan ayrı bir **İmza GYO Harita & Piyasa Analiz Paneli**.
-  - Ortak veritabanından/API'den beslenecek: mahalle & sokak bazlı **m² fiyat ısı haritası (heatmap)**, bina yaşı / site içi / müteahhit / fiyat düşen ilan katmanları, alan seçerek (poligon/yarıçap) anlık bölge m² ortalaması ve amortisman hesabı, portföy + FSBO + ofis arşivi kıyaslama ekranı.
+- **Eklenti / Harita Arsa & Parsel İyileştirmeleri:**
+  - Sahibinden arsa/tarla detaylarından `İmar / Emsal-KAKS / Tapu / Ada-Parsel` çekimi.
+  - TKGM Parsel Sorgu (`parselsorgu.tkgm.gov.tr` Angular SPA olduğu için URL parametresi sunmuyor): İstenirse eklentiden açık TKGM sekmesindeki parsel/poligon bilgisini tek tıkla okuma veya yerel `Ada/Parsel` indeksi kurgulama.
 - **Harici API Anahtarları & Kalıcı Alan Adı:** `.env` içine `TIKTOK_*`, `WAHA_*` (WhatsApp kanalı) bilgilerinin girilmesi ve opsiyonel kalıcı S3/R2 bucket veya sabit alan adı bağlantısı.
 - **Müşteri Botu Çoklu Dil Desteği:** Müşteri Botu (`@imzagyo_emlak_bot`) tarafında Almanca ve İngilizce menü desteği.

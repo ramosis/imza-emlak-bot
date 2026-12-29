@@ -303,7 +303,8 @@
           <div class="grid-2">
             <label class="fld">Mesafe Hesabı
               <select id="f-dist-mode">
-                <option value="walking" selected>🚶 Yürüyüş Yolu (Sokak Ağı)</option>
+                <option value="local_walking" selected>🚶 Yerel Sokak Ağı (Anlık)</option>
+                <option value="walking">🌐 Dış Yürüyüş (Valhalla)</option>
                 <option value="straight">⭕ Kuş Uçuşu (Daire)</option>
               </select>
             </label>
@@ -460,7 +461,7 @@
         fillColor: "#c9a45c",
         fillOpacity: 0.10,
       }).addTo(map);
-      document.getElementById("map-hint").textContent = `🎯 Hedef: ${selectedLat.toFixed(4)}, ${selectedLng.toFixed(4)} • ${rad}m ${dMode === "walking" ? "🚶 yürüyüş yolu" : "⭕ kuş uçuşu"}`;
+      document.getElementById("map-hint").textContent = `🎯 Hedef: ${selectedLat.toFixed(4)}, ${selectedLng.toFixed(4)} • ${rad}m ${dMode === "local_walking" ? "🚶 yerel sokak ağı" : (dMode === "walking" ? "🌐 dış yürüyüş" : "⭕ kuş uçuşu")}`;
       if (shouldRun) runValuation();
     }
 
@@ -747,10 +748,11 @@
       document.getElementById("comp-count").textContent = String(comps.length);
       document.getElementById("comp-sub").textContent = data.inferred_neighborhood ? `Bölge: ${data.inferred_neighborhood}` : "";
       const listEl = document.getElementById("comps-list");
+      const walkModeUsed = data.distance_mode === "local_walking" || data.distance_mode === "walking";
       listEl.innerHTML = comps.map((c) => {
         const srcCls = c.source === "portfolio" ? "src-portfolio" : (c.source === "bank" ? "src-bank" : (c.source === "builder" ? "src-builder" : (c.source === "agency" ? "src-agency" : "src-fsbo")));
         const srcLbl = c.source === "portfolio" ? "Portföy" : (c.source === "bank" ? "Bankadan" : (c.source === "builder" ? "İnşaat" : (c.source === "agency" ? "Ofis" : "FSBO")));
-        const distTxt = c.distance_m != null ? `📏 ${c.distance_m} m` : "";
+        const distTxt = c.distance_m != null ? `${walkModeUsed ? "🚶" : "📏"} ${c.distance_m} m` : "";
         const ageTxt = !isLandRes && c.age_bucket ? `🏗 ${c.age_bucket} yaş` : "";
         const siteTxt = !isLandRes && c.in_site ? "🏢 Site" : "";
         const zoningMap = { imarli: "İmarlı", ticari: "Ticari İmarlı", sanayi: "Sanayi İmarlı", imarsiz: "İmarsız / Tarla" };
@@ -810,7 +812,12 @@
       document.getElementById("land-filters").classList.toggle("hidden", !isLand);
       document.querySelectorAll(".res-only").forEach((el) => el.classList.toggle("hidden", isLand));
       document.getElementById("sqm-lbl").textContent = isLand ? "Arsa / Tarla m²" : "Net / Alan m²";
-      document.getElementById("f-dist-mode").value = isLand ? "straight" : "walking";
+      const dm = document.getElementById("f-dist-mode");
+      if (isLand) {
+        dm.value = "straight";
+      } else if (dm.value === "straight") {
+        dm.value = "local_walking";
+      }
     }
 
     let valAbortCtrl = null;
