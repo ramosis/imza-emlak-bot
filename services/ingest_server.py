@@ -807,9 +807,14 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         )
 
                 if page_items:
+                    from db_parts.contacts import normalize_phone_key
+
                     fsbo_bench = build_market_benchmarks(db)
                     fsbo_price_changes = db.get_price_change_map(
                         "fsbo", [int(it["id"]) for it in page_items]
+                    )
+                    phone_stats = db.get_phone_listing_counts(
+                        [str(it.get("advertiser_phone") or "") for it in page_items if not it.get("read_only")]
                     )
                     for it in page_items:
                         mev = evaluate_item_vs_market(it, fsbo_bench)
@@ -823,6 +828,13 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         pc = fsbo_price_changes.get(int(it["id"]))
                         if pc:
                             it["price_change"] = pc
+                        if not it.get("read_only"):
+                            pk = normalize_phone_key(str(it.get("advertiser_phone") or ""))
+                            ps = phone_stats.get(pk) if pk else None
+                            if ps:
+                                it["phone_listing_count"] = int(ps.get("count") or 0)
+                                it["phone_prev_olumsuz"] = int(ps.get("prev_olumsuz") or 0)
+                                it["phone_norm"] = pk
                 for it in page_items:
                     it.pop("_hook_keys", None)
 
@@ -1086,6 +1098,43 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     strict_radius=((qs.get("strict_radius") or ["0"])[0] or "0").strip() == "1",
                 )
                 self._send_json(200, res)
+            elif path_only == "/api/contacts":
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                q_str = ((qs.get("q") or [""])[0] or "").strip()
+                filt = ((qs.get("filter") or ["all"])[0] or "all").strip().lower()
+                only_bl = filt == "blacklist"
+                only_multi = filt == "multi"
+                role_f = "" if filt in ("all", "blacklist", "multi") else filt
+                res = db.list_contacts(
+                    q=q_str,
+                    role_filter=role_f,
+                    only_blacklisted=only_bl,
+                    only_multi=only_multi,
+                    user_id=auth_uid,
+                    limit=80,
+                )
+                self._send_json(200, res)
+            elif path_only == "/api/contacts/detail":
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                phone_q = ((qs.get("phone") or [""])[0] or "").strip()
+                res = db.get_contact_detail_by_phone(phone_q, user_id=auth_uid)
+                self._send_json(200 if res.get("ok") else 400, res)
             elif path_only == "/api/publish-stats":
                 qs = parse_qs(urlparse(self.path).query)
                 uid_q = int((qs.get("uid") or ["0"])[0] or 0)
@@ -1443,6 +1492,23 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 elif action == "agency":
                     db.upsert_fsbo_ingest({**lead, "url": lead.get("listing_url") or "", "seller_type": "Emlak Ofisi / Firma"})
                     db.update_fsbo_lead_action(rev_id, "emlak_ofisi", "", note_param, assigned_to=uid)
+                elif action == "blacklist":
+                    db.update_fsbo_lead_action(
+                        rev_id,
+                        "olumsuz",
+                        "",
+                        f"🚫 Kara Liste{(': ' + note_param) if note_param else ''}",
+                        assigned_to=uid,
+                    )
+                    lead_phone = str(lead.get("phone") or "").strip()
+                    if lead_phone:
+                        db.set_contact_blacklist(
+                            lead_phone,
+                            blacklisted=True,
+                            reason=note_param,
+                            user_id=uid,
+                            full_name=str(lead.get("advertiser_name") or lead.get("owner_name") or ""),
+                        )
                 elif action in ("skip", "reject", "olumsuz"):
                     db.update_fsbo_lead_action(rev_id, "olumsuz", "", note_param, assigned_to=uid)
                 else:
@@ -1459,6 +1525,56 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         rev_id, fsbo_status, reminder_iso_from_days(days), note_param, assigned_to=uid
                     )
                 self._send_json(200, {"ok": True})
+                return
+
+            if path_only == "/api/contacts":
+                data = self._read_json_body(max_bytes=20_000)
+                if data is None:
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                c = db.upsert_contact(
+                    phone=str(data.get("phone") or "").strip(),
+                    full_name=str(data.get("full_name") or "").strip(),
+                    role_tag=str(data.get("role_tag") or "other").strip(),
+                    notes=str(data.get("notes") or "").strip(),
+                    created_by=auth_uid,
+                )
+                if not c:
+                    self._send_json(400, {"ok": False, "error": "invalid_phone"})
+                    return
+                self._send_json(200, {"ok": True, "contact": c})
+                return
+
+            if path_only == "/api/contacts/blacklist":
+                data = self._read_json_body(max_bytes=20_000)
+                if data is None:
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                c = db.set_contact_blacklist(
+                    phone=str(data.get("phone") or "").strip(),
+                    blacklisted=bool(data.get("blacklisted", True)),
+                    reason=str(data.get("reason") or "").strip(),
+                    user_id=auth_uid,
+                    full_name=str(data.get("full_name") or "").strip(),
+                )
+                if not c:
+                    self._send_json(400, {"ok": False, "error": "invalid_phone"})
+                    return
+                self._send_json(200, {"ok": True, "contact": c})
                 return
 
             if path_only == "/api/territory-referral":

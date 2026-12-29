@@ -103,6 +103,58 @@ class TerritoryExploreTests(unittest.TestCase):
         p3 = parse_location_text("Köyler / Soğukçeşme Köyü")
         self.assertEqual(p3["neighborhood"], "Soğukçeşme")
 
+    def test_contacts_phonebook_multi_listing_and_blacklist_guard(self):
+        # 2 farklı ilan aynı telefonla gelsin -> rehberde multi_listing=1 ve count=2 görünmeli
+        self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-11111111/detay",
+                "title": "Alipaşa 3+1 Daire",
+                "district": "Merkez / Alipaşa Mah.",
+                "price": 2800000,
+                "advertiser_name": "Mehmet Yılmaz",
+                "advertiser_phone": "0532 111 22 33",
+                "seller_type": "Sahibinden",
+            }
+        )
+        self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-22222222/detay",
+                "title": "Meydan 2+1 Daire",
+                "district": "Merkez / Meydan Mah.",
+                "price": 2100000,
+                "advertiser_name": "Mehmet Yılmaz",
+                "advertiser_phone": "+90 532 111 22 33",
+                "seller_type": "Sahibinden",
+            }
+        )
+        counts = self.db.get_phone_listing_counts(["05321112233"])
+        self.assertEqual(counts["5321112233"]["count"], 2)
+
+        res_multi = self.db.list_contacts(only_multi=True, user_id=100)
+        self.assertEqual(res_multi["summary"]["multi_listing"], 1)
+        self.assertEqual(len(res_multi["items"]), 1)
+        self.assertEqual(res_multi["items"][0]["fsbo_count"], 2)
+
+        # Kara listeye al -> mevcut açık ilanları olumsuz yapmalı
+        self.db.set_contact_blacklist("0532 111 22 33", blacklisted=True, reason="Bir daha aramayın dedi", user_id=100)
+        detail = self.db.get_contact_detail_by_phone("5321112233", user_id=100)
+        self.assertTrue(all(x["status"] == "olumsuz" for x in detail["fsbo_items"]))
+
+        # Aynı numara 3. yeni ilanı açarsa otomatik olumsuz olarak kapanmalı (FSBO'ya düşmemeli)
+        row3, created3 = self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-33333333/detay",
+                "title": "Yeni 3. İlan",
+                "district": "Merkez / Servi Mah.",
+                "price": 2500000,
+                "advertiser_name": "Mehmet Yılmaz",
+                "advertiser_phone": "0 (532) 111 22 33",
+                "seller_type": "Sahibinden",
+            }
+        )
+        self.assertTrue(created3)
+        self.assertEqual(row3["status"], "olumsuz")
+
 
 if __name__ == "__main__":
     unittest.main()

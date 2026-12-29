@@ -292,6 +292,15 @@ class ReviewIngestMixin:
                     updates["in_site"] = 1
 
                 merged_preview = {**ex, **updates}
+                eff_phone_upd = str(merged_preview.get("phone") or "").strip()
+                if eff_phone_upd and hasattr(self, "_upsert_contact_conn"):
+                    rtag_u = "agency" if self.is_agency_item(merged_preview) else "fsbo"
+                    self._upsert_contact_conn(
+                        conn,
+                        eff_phone_upd,
+                        full_name=str(merged_preview.get("advertiser_name") or merged_preview.get("owner_name") or ""),
+                        role_tag=rtag_u,
+                    )
                 if ex.get("status") == "yeni" and self.is_agency_item(merged_preview):
                     updates["status"] = "emlak_ofisi"
                 elif (
@@ -301,6 +310,22 @@ class ReviewIngestMixin:
                     and "sahibinden" in tr_norm(seller_type_in)
                 ):
                     updates["status"] = "yeni"
+
+                if eff_phone_upd and (updates.get("status") or ex.get("status")) == "yeni":
+                    from db_parts.contacts import normalize_phone_key
+
+                    pkey = normalize_phone_key(eff_phone_upd)
+                    if pkey:
+                        bl = conn.execute(
+                            "SELECT blacklist_reason FROM contacts WHERE phone_norm = ? AND is_blacklisted = 1 LIMIT 1",
+                            (pkey,),
+                        ).fetchone()
+                        if bl:
+                            updates["status"] = "olumsuz"
+                            bl_tag = f"🚫 Kara Liste{(': ' + bl['blacklist_reason']) if bl['blacklist_reason'] else ''}"
+                            cur_n = str(ex.get("notes") or "")
+                            if bl_tag not in cur_n:
+                                updates["notes"] = f"{cur_n}\n{bl_tag}".strip()
 
                 if updates:
                     set_sql = ", ".join(f"{k} = ?" for k in updates)
@@ -319,6 +344,27 @@ class ReviewIngestMixin:
 
             initial_status = "emlak_ofisi" if self.is_agency_item({**data, "seller_type": seller_type_in}) else "yeni"
             owner_display = cleaned_adv or title_in[:60] or "İlan Sahibi"
+            notes_ins = str(data.get("notes") or "").strip()
+            if adv_phone and hasattr(self, "_upsert_contact_conn"):
+                self._upsert_contact_conn(
+                    conn,
+                    adv_phone,
+                    full_name=cleaned_adv,
+                    role_tag="agency" if initial_status == "emlak_ofisi" else "fsbo",
+                )
+                if initial_status == "yeni":
+                    from db_parts.contacts import normalize_phone_key
+
+                    pkey_ins = normalize_phone_key(adv_phone)
+                    if pkey_ins:
+                        bl_ins = conn.execute(
+                            "SELECT blacklist_reason FROM contacts WHERE phone_norm = ? AND is_blacklisted = 1 LIMIT 1",
+                            (pkey_ins,),
+                        ).fetchone()
+                        if bl_ins:
+                            initial_status = "olumsuz"
+                            bl_tag = f"🚫 Kara Liste{(': ' + bl_ins['blacklist_reason']) if bl_ins['blacklist_reason'] else ''}"
+                            notes_ins = f"{notes_ins}\n{bl_tag}".strip()
             assigned_to = int(data.get("assigned_to") or 0)
             created_by = int(data.get("added_by") or data.get("created_by") or 0)
             try:
@@ -372,7 +418,7 @@ class ReviewIngestMixin:
                     cleaned_adv,
                     seller_type_in,
                     initial_status,
-                    str(data.get("notes") or "").strip(),
+                    notes_ins,
                     now,
                 ),
             )

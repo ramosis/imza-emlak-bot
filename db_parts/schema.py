@@ -260,6 +260,22 @@ class SchemaMixin:
                     UNIQUE(city, district, neighborhood)
                 );
 
+                CREATE TABLE IF NOT EXISTS contacts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    phone_norm TEXT UNIQUE NOT NULL,
+                    phone_display TEXT DEFAULT '',
+                    full_name TEXT DEFAULT '',
+                    role_tag TEXT DEFAULT 'fsbo',
+                    is_blacklisted INTEGER DEFAULT 0,
+                    blacklist_reason TEXT DEFAULT '',
+                    notes TEXT DEFAULT '',
+                    created_by INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_contacts_phone ON contacts(phone_norm);
+                CREATE INDEX IF NOT EXISTS idx_contacts_bl ON contacts(is_blacklisted);
+
                 CREATE TABLE IF NOT EXISTS listing_price_history (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     entity_type TEXT NOT NULL,       -- fsbo | property
