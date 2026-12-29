@@ -435,4 +435,13 @@ def get_fsbo_missing_bits(row: dict[str, Any]) -> list[str]:
         missing.append("Foto")
     if not int(row.get("net_sqm") or 0) and not str(row.get("advertiser_name") or "").strip():
         missing.append("Detay")
+    try:
+        lat = float(row.get("lat") or 0)
+        lng = float(row.get("lng") or 0)
+    except (TypeError, ValueError):
+        lat, lng = 0.0, 0.0
+    has_gps = 35.0 <= lat <= 43.0 and 25.0 <= lng <= 46.0
+    has_desc = bool(str(row.get("description") or "").strip())
+    if not has_gps and not has_desc:
+        missing.append("Konum/Detay")
     return missing

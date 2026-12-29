@@ -262,6 +262,7 @@ class NeighborhoodGraphAndLocationTests(unittest.TestCase):
                     "advertiser_phone": "0555 000 11 22",
                     "seller_type": "Sahibinden",
                     "net_sqm": 115,
+                    "description": "Merkezi konumda masrafsız 3+1 daire.",
                     "photo_urls": ["https://i0.shbdn.com/photos/77/x5_ok.jpg"],
                 }
             )
