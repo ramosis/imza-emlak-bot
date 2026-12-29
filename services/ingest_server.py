@@ -642,6 +642,12 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "territory_owner_id": t_owner_id,
                         "territory_owner_name": t_owner_name,
                         "territory_reason": t_reason,
+                        "est_value_low": int(x.get("est_value_low") or 0),
+                        "est_value_mid": int(x.get("est_value_mid") or 0),
+                        "est_value_high": int(x.get("est_value_high") or 0),
+                        "est_delta_pct": int(x.get("est_delta_pct") or 0),
+                        "est_bench_label": str(x.get("est_bench_label") or ""),
+                        "est_updated_at": str(x.get("est_updated_at") or "")[:10],
                     }
                     if need_all_hooks:
                         h_info = extract_listing_hooks(card_d, include_internal=False)
@@ -809,7 +815,6 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 if page_items:
                     from db_parts.contacts import normalize_phone_key
 
-                    fsbo_bench = build_market_benchmarks(db)
                     fsbo_price_changes = db.get_price_change_map(
                         "fsbo", [int(it["id"]) for it in page_items]
                     )
@@ -817,9 +822,22 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         [str(it.get("advertiser_phone") or "") for it in page_items if not it.get("read_only")]
                     )
                     for it in page_items:
-                        mev = evaluate_item_vs_market(it, fsbo_bench)
-                        if mev:
-                            it["market_eval"] = mev
+                        est_mid = int(it.get("est_value_mid") or 0)
+                        if est_mid > 0:
+                            d_pct = int(it.get("est_delta_pct") or 0)
+                            sqm_eff = int(it.get("net_sqm") or it.get("gross_sqm") or 0)
+                            pps_eff = int(round(int(it.get("price") or 0) / sqm_eff)) if sqm_eff >= 15 else 0
+                            it["market_eval"] = {
+                                "price_per_sqm": pps_eff,
+                                "bench_median_m2": int(round(est_mid / sqm_eff)) if sqm_eff >= 15 else 0,
+                                "delta_pct": d_pct,
+                                "band": "deal" if d_pct <= -12 else ("high" if d_pct >= 15 else "fair"),
+                                "bench_label": str(it.get("est_bench_label") or ""),
+                                "est_value_low": int(it.get("est_value_low") or 0),
+                                "est_value_mid": est_mid,
+                                "est_value_high": int(it.get("est_value_high") or 0),
+                                "est_updated_at": str(it.get("est_updated_at") or ""),
+                            }
                         if "hooks" not in it:
                             h_info = extract_listing_hooks(it, include_internal=False)
                             it["hooks"] = h_info["hooks"][:6]

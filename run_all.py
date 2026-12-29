@@ -123,6 +123,13 @@ async def _weekly_report_loop(office_app) -> None:
                 week_key = now.strftime("%Y-W%W")
                 last_sent = db.get_app_setting("last_weekly_report_week", "")
                 if last_sent != week_key and settings.admin_ids:
+                    try:
+                        from services.market_analytics import refresh_all_fsbo_valuations
+
+                        ref_cnt = refresh_all_fsbo_valuations(db)
+                        logger.info("Haftalık FSBO tahmini değer güncellemesi tamamlandı (%s kayıt).", ref_cnt)
+                    except Exception as exc:
+                        logger.warning("Haftalık FSBO tahmini değer güncellemesi hatası: %s", exc)
                     rep = db.get_weekly_performance(days=7)
                     for aid in settings.admin_ids:
                         try:

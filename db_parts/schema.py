@@ -424,6 +424,18 @@ class SchemaMixin:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN description TEXT DEFAULT ''")
             if "price_updated_at" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN price_updated_at TEXT DEFAULT ''")
+            if "est_value_low" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN est_value_low INTEGER DEFAULT 0")
+            if "est_value_mid" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN est_value_mid INTEGER DEFAULT 0")
+            if "est_value_high" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN est_value_high INTEGER DEFAULT 0")
+            if "est_delta_pct" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN est_delta_pct INTEGER DEFAULT 0")
+            if "est_bench_label" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN est_bench_label TEXT DEFAULT ''")
+            if "est_updated_at" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN est_updated_at TEXT DEFAULT ''")
             conn.execute(
                 "UPDATE fsbo_leads SET price_updated_at = created_at WHERE COALESCE(price_updated_at, '') = ''"
             )

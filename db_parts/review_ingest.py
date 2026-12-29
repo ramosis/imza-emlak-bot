@@ -346,8 +346,16 @@ class ReviewIngestMixin:
                             self._record_price_point_conn(conn, "fsbo", int(ex["id"]), old_price, old_ts)
                         self._record_price_point_conn(conn, "fsbo", int(ex["id"]), price_in, now)
                     row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (ex["id"],)).fetchone()
-                    return dict(row), False
-                return ex, False
+                    out_row = dict(row)
+                else:
+                    out_row = ex
+                need_est = any(
+                    k in updates for k in ("price", "net_sqm", "gross_sqm", "neighborhood_std", "building_age", "property_type")
+                ) or not int(out_row.get("est_value_mid") or 0)
+                conn.commit()
+                if need_est:
+                    out_row = self._post_refresh_fsbo_est(out_row)
+                return out_row, False
 
             initial_status = "emlak_ofisi" if self.is_agency_item({**data, "seller_type": seller_type_in}) else "yeni"
             owner_display = cleaned_adv or title_in[:60] or "İlan Sahibi"
@@ -432,7 +440,25 @@ class ReviewIngestMixin:
             new_id = int(cur.lastrowid)
             self._record_price_point_conn(conn, "fsbo", new_id, int(data.get("price") or 0), now)
             row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (new_id,)).fetchone()
-            return dict(row), True
+            out_row = dict(row)
+            conn.commit()
+        return self._post_refresh_fsbo_est(out_row), True
+
+    def _post_refresh_fsbo_est(self, row: Dict[str, Any]) -> Dict[str, Any]:
+        fid = int(row.get("id") or 0)
+        if not fid or int(row.get("price") or 0) <= 0:
+            return row
+        try:
+            from services.market_analytics import refresh_single_fsbo_valuation
+
+            if refresh_single_fsbo_valuation(self, fid):
+                with self.connect() as conn2:
+                    r2 = conn2.execute("SELECT * FROM fsbo_leads WHERE id = ?", (fid,)).fetchone()
+                    if r2:
+                        return dict(r2)
+        except Exception:
+            pass
+        return row
 
     def _fsbo_detail_sig(self, url: str, ext_id: str) -> Optional[tuple]:
         with self.connect() as conn:

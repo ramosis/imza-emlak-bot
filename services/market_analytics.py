@@ -357,10 +357,10 @@ def _collect_market_rows(
 
 def build_market_benchmarks(
     db_obj: Any, sqm_mode: str = "auto", days: int = 90
-) -> Dict[Tuple[str, ...], Tuple[int, int]]:
+) -> Dict[Tuple[str, ...], Tuple[int, int, int, int]]:
     """
-    Her (listing_type, property_type, neighborhood, age_bucket) ve genel (listing_type, property_type, neighborhood)
-    kümesi için (medyan_tl_m2, örneklem_sayısı) haritası üretir (45sn önbellekli, hook hesaplamadan).
+    Her (listing_type, property_type, neighborhood, age) ve genel (listing_type, property_type, neighborhood)
+    kümesi için (medyan_tl_m2, örneklem_sayısı, p25_tl_m2, p75_tl_m2) haritası üretir (45sn önbellekli).
     """
     with db_obj.connect() as conn:
         cnt_p = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0) FROM properties").fetchone()
@@ -384,7 +384,19 @@ def build_market_benchmarks(
         buckets.setdefault((lt, pt, nb), []).append(row["pps"])
         if row["age_bucket"]:
             buckets.setdefault((lt, pt, nb, row["age_bucket"]), []).append(row["pps"])
-    res = {k: (int(round(median(vals))), len(vals)) for k, vals in buckets.items() if vals}
+        if row.get("age_fine") and row["age_fine"] != row["age_bucket"]:
+            buckets.setdefault((lt, pt, nb, row["age_fine"]), []).append(row["pps"])
+    res: Dict[Tuple[str, ...], Tuple[int, int, int, int]] = {}
+    for k, vals in buckets.items():
+        if not vals:
+            continue
+        sv = sorted(vals)
+        res[k] = (
+            _percentile(sv, 0.50),
+            len(sv),
+            _percentile(sv, 0.25),
+            _percentile(sv, 0.75),
+        )
     if len(_BENCH_CACHE) > 24:
         _BENCH_CACHE.clear()
     _BENCH_CACHE[ckey] = (now_t, res)
@@ -393,10 +405,10 @@ def build_market_benchmarks(
 
 def evaluate_item_vs_market(
     item: Dict[str, Any],
-    benchmarks: Dict[Tuple[str, ...], Tuple[int, int]],
+    benchmarks: Dict[Tuple[str, ...], Tuple[int, ...]],
     sqm_mode: str = "auto",
 ) -> Optional[Dict[str, Any]]:
-    """Tek bir FSBO veya Portföy kaydını bulunduğu bölge (+ yaş segmenti) medyan m² değeriyle kıyaslar."""
+    """Tek bir FSBO veya Portföy kaydını bulunduğu bölge (+ yaş segmenti) medyan m² değeriyle kıyaslar ve TL tahmini bandı döner."""
     price = int(item.get("price") or 0)
     sqm = _extract_effective_sqm(item, sqm_mode)
     if price <= 0 or sqm < 15:
@@ -416,11 +428,15 @@ def evaluate_item_vs_market(
     if not nb:
         return None
     pt = normalize_property_type(str(item.get("property_type") or "Daire"))
+    age_f = _extract_age_fine_from_row(item)
     age_b = _extract_age_from_row(item)
 
     bench = None
     bench_label = nb
-    if age_b and (lt, pt, nb, age_b) in benchmarks and benchmarks[(lt, pt, nb, age_b)][1] >= 2:
+    if age_f and (lt, pt, nb, age_f) in benchmarks and benchmarks[(lt, pt, nb, age_f)][1] >= 2:
+        bench = benchmarks[(lt, pt, nb, age_f)]
+        bench_label = f"{nb} • {AGE_BUCKET_LABELS.get(age_f, age_f)}"
+    elif age_b and (lt, pt, nb, age_b) in benchmarks and benchmarks[(lt, pt, nb, age_b)][1] >= 2:
         bench = benchmarks[(lt, pt, nb, age_b)]
         bench_label = f"{nb} • {AGE_BUCKET_LABELS.get(age_b, age_b)}"
     elif (lt, pt, nb) in benchmarks and benchmarks[(lt, pt, nb)][1] >= 2:
@@ -428,11 +444,20 @@ def evaluate_item_vs_market(
     if not bench:
         return None
 
-    bench_med, cnt = bench
+    bench_med = int(bench[0])
+    cnt = int(bench[1])
+    bench_p25 = int(bench[2]) if len(bench) >= 4 else int(round(bench_med * 0.90))
+    bench_p75 = int(bench[3]) if len(bench) >= 4 else int(round(bench_med * 1.10))
     if bench_med <= 0:
         return None
     delta_pct = round(((pps - bench_med) / bench_med) * 100.0)
     band = "deal" if delta_pct <= -12 else ("high" if delta_pct >= 15 else "fair")
+
+    def _rnd(v: float) -> int:
+        if lt in ("kiralik", "gunluk_kiralik"):
+            return int(round(v / 500.0) * 500)
+        return int(round(v / 10_000.0) * 10_000)
+
     return {
         "price_per_sqm": int(round(pps)),
         "bench_median_m2": bench_med,
@@ -440,7 +465,92 @@ def evaluate_item_vs_market(
         "band": band,
         "bench_label": bench_label,
         "sample_count": cnt,
+        "est_value_low": _rnd(bench_p25 * sqm),
+        "est_value_mid": _rnd(bench_med * sqm),
+        "est_value_high": _rnd(bench_p75 * sqm),
     }
+
+
+def refresh_single_fsbo_valuation(db_obj: Any, fsbo_id: int) -> bool:
+    """Tek bir FSBO kaydının tahmini değer kolonlarını önbellekli benchmark ile hesaplayıp DB'ye yazar."""
+    try:
+        with db_obj.connect() as conn:
+            row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (int(fsbo_id),)).fetchone()
+            if not row:
+                return False
+            d = dict(row)
+        bench = build_market_benchmarks(db_obj)
+        ev = evaluate_item_vs_market(d, bench)
+        now = datetime.now().isoformat(timespec="seconds")
+        with db_obj.connect() as conn:
+            if ev:
+                lbl = f"{ev['bench_label']} (n={ev['sample_count']})"
+                conn.execute(
+                    """
+                    UPDATE fsbo_leads
+                    SET est_value_low = ?, est_value_mid = ?, est_value_high = ?,
+                        est_delta_pct = ?, est_bench_label = ?, est_updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        int(ev["est_value_low"]),
+                        int(ev["est_value_mid"]),
+                        int(ev["est_value_high"]),
+                        int(ev["delta_pct"]),
+                        lbl,
+                        now,
+                        int(fsbo_id),
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE fsbo_leads
+                    SET est_value_low = 0, est_value_mid = 0, est_value_high = 0,
+                        est_delta_pct = 0, est_bench_label = '', est_updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (now, int(fsbo_id)),
+                )
+        return True
+    except Exception:
+        return False
+
+
+def refresh_all_fsbo_valuations(db_obj: Any) -> int:
+    """Tüm açık FSBO kayıtlarının tahmini değer kolonlarını tek seferde topluca günceller (haftalık görev)."""
+    _BENCH_CACHE.clear()
+    bench = build_market_benchmarks(db_obj)
+    now = datetime.now().isoformat(timespec="seconds")
+    updated = 0
+    with db_obj.connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM fsbo_leads WHERE status NOT IN ('yayinda_degil', 'portfoye_donustu') AND price > 0"
+        ).fetchall()
+        for r in rows:
+            d = dict(r)
+            ev = evaluate_item_vs_market(d, bench)
+            if ev:
+                lbl = f"{ev['bench_label']} (n={ev['sample_count']})"
+                conn.execute(
+                    """
+                    UPDATE fsbo_leads
+                    SET est_value_low = ?, est_value_mid = ?, est_value_high = ?,
+                        est_delta_pct = ?, est_bench_label = ?, est_updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        int(ev["est_value_low"]),
+                        int(ev["est_value_mid"]),
+                        int(ev["est_value_high"]),
+                        int(ev["delta_pct"]),
+                        lbl,
+                        now,
+                        int(d["id"]),
+                    ),
+                )
+                updated += 1
+    return updated
 
 
 def compute_market_index(

@@ -2656,12 +2656,22 @@
     }
 
     function renderMarketEvalBadge(mev) {
-      if (!mev || !mev.bench_median_m2) return "";
+      if (!mev || (!mev.bench_median_m2 && !mev.est_value_mid)) return "";
       const pps = Number(mev.price_per_sqm || 0).toLocaleString("tr-TR");
       const bench = Number(mev.bench_median_m2 || 0).toLocaleString("tr-TR");
       const sign = mev.delta_pct > 0 ? `+${mev.delta_pct}%` : `${mev.delta_pct}%`;
       const tag = mev.band === "deal" ? t("mkt_deal") : (mev.band === "high" ? t("mkt_high") : t("mkt_fair"));
-      return `<div class="mkt-badge ${mev.band}">${tag} (${sign}) • <b>${pps} TL/m²</b> (${esc(mev.bench_label)}: ${bench} TL/m², n=${mev.sample_count})</div>`;
+      const estMid = Number(mev.est_value_mid || 0);
+      const estLow = Number(mev.est_value_low || 0);
+      const estHigh = Number(mev.est_value_high || 0);
+      const lbl = esc(mev.bench_label || "") + (mev.sample_count && !(mev.bench_label || "").includes("n=") ? `, n=${mev.sample_count}` : "");
+      if (estMid > 0) {
+        const bandTxt = (estLow > 0 && estHigh > 0)
+          ? ` (${estLow.toLocaleString("tr-TR")} – ${estHigh.toLocaleString("tr-TR")} TL)`
+          : "";
+        return `<div class="mkt-badge ${mev.band}">${tag} (${sign}) • 🏆 <b>Tahmini: ${estMid.toLocaleString("tr-TR")} TL</b>${bandTxt}<br/><span style="font-size:10px;opacity:.88;">${pps} TL/m² • ${lbl}${mev.est_updated_at ? " • 🗓 " + esc(mev.est_updated_at) : ""}</span></div>`;
+      }
+      return `<div class="mkt-badge ${mev.band}">${tag} (${sign}) • <b>${pps} TL/m²</b> (${lbl}: ${bench} TL/m²)</div>`;
     }
 
     function renderPriceChangeBadge(pc, priceDate) {
