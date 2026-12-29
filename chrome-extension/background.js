@@ -195,8 +195,17 @@ async function captureAndSyncTab(tabId, rawUrl, closeAfter = false) {
   try {
     const res = await extractTabReadOnly(tabId, true);
     if (res.blocked) return { ok: false, blocked: true };
+    const liveTab = await chrome.tabs.get(tabId).catch(() => null);
+    const liveUrl = (liveTab && liveTab.url ? liveTab.url : "").toLowerCase();
+    const redirectedFromDetail =
+      keyUrl.toLowerCase().includes("/ilan/") &&
+      liveUrl.includes("sahibinden.com/") &&
+      !liveUrl.includes("/ilan/") &&
+      !liveUrl.includes("/listing/") &&
+      !liveUrl.includes("/giris") &&
+      !liveUrl.includes("/login");
     let itemToSend = res.item;
-    if (res.isPageUnavailable && (!itemToSend || !itemToSend.is_inactive)) {
+    if ((res.isPageUnavailable || redirectedFromDetail) && (!itemToSend || !itemToSend.is_inactive)) {
       const mOrig = keyUrl.match(/-(\d{7,12})(?:\/|$)/);
       itemToSend = {
         is_detail: true,
