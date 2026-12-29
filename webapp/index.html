@@ -263,6 +263,23 @@
   </div>
 
   <div class="focus-row" id="fsbo-filter-row">
+    <select id="fsbo-pt-filter" style="flex:0 0 auto;">
+      <option value="" data-i18n="pt_all">Tip: Tümü</option>
+      <option value="Daire">Daire</option>
+      <option value="Rezidans">Rezidans</option>
+      <option value="Villa">Villa</option>
+      <option value="Müstakil Ev">Müstakil Ev</option>
+      <option value="Bina">Bina (Komple)</option>
+      <option value="Dükkan & Mağaza">Dükkan & Mağaza</option>
+      <option value="İş Yeri">İş Yeri</option>
+      <option value="Fabrika & Atölye">Fabrika & Atölye</option>
+      <option value="Depo">Depo</option>
+      <option value="Arsa">Arsa</option>
+      <option value="Tarla">Tarla</option>
+      <option value="Bağ & Bahçe">Bağ & Bahçe</option>
+      <option value="Turistik Tesis">Turistik Tesis</option>
+      <option value="Devre Mülk">Devre Mülk</option>
+    </select>
     <select id="rooms-filter" style="flex:0 0 auto;">
       <option value="" data-i18n="rooms_all">Oda: Tümü</option>
       <option value="1+0" data-i18n="rooms_studio">1+0 / Stüdyo</option>
@@ -272,8 +289,9 @@
       <option value="4+1">4+1</option>
       <option value="5+" data-i18n="rooms_5p">5+ ve üzeri</option>
     </select>
-    <input id="min-price" type="number" inputmode="numeric" placeholder="Min TL" style="flex:1;min-width:85px;" />
-    <input id="max-price" type="number" inputmode="numeric" placeholder="Max TL" style="flex:1;min-width:85px;" />
+    <input id="min-price" type="number" inputmode="numeric" placeholder="Min TL" style="flex:1;min-width:74px;" />
+    <input id="max-price" type="number" inputmode="numeric" placeholder="Max TL" style="flex:1;min-width:74px;" />
+    <input id="fsbo-q" type="text" placeholder="🔎 Ara..." style="flex:1;min-width:80px;" />
     <button class="focus-btn" type="button" data-i18n="btn_reset" onclick="resetFsboFilters()">Sıfırla</button>
   </div>
 
@@ -282,18 +300,25 @@
     <select id="pt-filter">
       <option value="" data-i18n="pt_all">Tip: Tümü</option>
       <option value="Daire">Daire</option>
+      <option value="Rezidans">Rezidans</option>
       <option value="Villa">Villa</option>
       <option value="Müstakil Ev">Müstakil Ev</option>
+      <option value="Bina">Bina (Komple)</option>
       <option value="Dükkan & Mağaza">Dükkan & Mağaza</option>
       <option value="İş Yeri">İş Yeri</option>
+      <option value="Fabrika & Atölye">Fabrika & Atölye</option>
+      <option value="Depo">Depo</option>
       <option value="Arsa">Arsa</option>
       <option value="Tarla">Tarla</option>
       <option value="Bağ & Bahçe">Bağ & Bahçe</option>
+      <option value="Turistik Tesis">Turistik Tesis</option>
+      <option value="Devre Mülk">Devre Mülk</option>
     </select>
     <select id="lt-filter">
       <option value="" data-i18n="lt_all">Tür: Tümü</option>
       <option value="satilik" data-i18n="sale_lbl">Satılık</option>
       <option value="kiralik" data-i18n="rent_lbl">Kiralık</option>
+      <option value="gunluk_kiralik">Günlük Kiralık</option>
       <option value="devren_satilik" data-i18n="devren_sale_lbl">Devren Satılık</option>
       <option value="devren_kiralik" data-i18n="devren_rent_lbl">Devren Kiralık</option>
       <option value="kat_karsiligi" data-i18n="kat_karsiligi_lbl">Kat Karşılığı</option>
@@ -316,8 +341,9 @@
       <option value="4+1">4+1</option>
       <option value="5+" data-i18n="rooms_5p">5+ ve üzeri</option>
     </select>
-    <input id="prop-min-price" type="number" inputmode="numeric" placeholder="Min TL" style="width:82px;" />
-    <input id="prop-max-price" type="number" inputmode="numeric" placeholder="Max TL" style="width:82px;" />
+    <input id="prop-min-price" type="number" inputmode="numeric" placeholder="Min TL" style="width:76px;" />
+    <input id="prop-max-price" type="number" inputmode="numeric" placeholder="Max TL" style="width:76px;" />
+    <button class="focus-btn" type="button" data-i18n="btn_reset" onclick="resetListingFilters()">Sıfırla</button>
     <button class="focus-btn active" id="btn-view-cards" data-i18n="btn_view_cards" onclick="setListingsView('cards')">🃏 Kart</button>
     <button class="focus-btn" id="btn-view-list" data-i18n="btn_view_list" onclick="setListingsView('list')">📋 Liste</button>
     <button class="present-badge" type="button" data-i18n="btn_present_mode" onclick="toggleClientMode(true)">✨ Sunum</button>
@@ -1080,21 +1106,43 @@
       }
     }
 
+    let fsboAbortCtrl = null;
+
     function resetFsboFilters() {
+      document.getElementById("nb-select").value = "";
+      document.getElementById("fsbo-pt-filter").value = "";
       document.getElementById("rooms-filter").value = "";
       document.getElementById("min-price").value = "";
       document.getElementById("max-price").value = "";
+      document.getElementById("fsbo-q").value = "";
+      currentFocus = "all";
+      document.querySelectorAll("#fsbo-focus-row .focus-btn").forEach((b, i) => b.classList.toggle("active", i === 0));
       loadCards();
+    }
+
+    function resetListingFilters() {
+      document.getElementById("q-search").value = "";
+      document.getElementById("pt-filter").value = "";
+      document.getElementById("lt-filter").value = "";
+      document.getElementById("st-filter").value = "aktif";
+      document.getElementById("prop-rooms-filter").value = "";
+      document.getElementById("prop-min-price").value = "";
+      document.getElementById("prop-max-price").value = "";
+      loadListings();
     }
 
     function buildFsboQuery(offset = 0) {
       const nb = document.getElementById("nb-select").value;
+      const pt = document.getElementById("fsbo-pt-filter").value;
       const rooms = document.getElementById("rooms-filter").value;
       const minP = document.getElementById("min-price").value.trim();
       const maxP = document.getElementById("max-price").value.trim();
+      const q = document.getElementById("fsbo-q").value.trim();
       const qs = new URLSearchParams({
         uid,
         nb,
+        property_type: pt,
+        q,
         tab: fsboSub,
         focus: currentFocus,
         rooms,
@@ -1162,10 +1210,21 @@
       const gen = ++deckGen;
       isFetchingMore = false;
       fsboDir = 1;
+      if (fsboAbortCtrl) {
+        try { fsboAbortCtrl.abort(); } catch {}
+      }
+      fsboAbortCtrl = new AbortController();
       const { qs, nb } = buildFsboQuery(0);
-      const resp = await fetch(`/api/swipe-cards?${qs.toString()}`, {
-        headers: apiHeaders()
-      });
+      let resp;
+      try {
+        resp = await fetch(`/api/swipe-cards?${qs.toString()}`, {
+          headers: apiHeaders(),
+          signal: fsboAbortCtrl.signal,
+        });
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        throw err;
+      }
       const data = await resp.json();
       if (gen !== deckGen) return;
       if (data.lang && data.lang !== uiLang) {
@@ -2644,9 +2703,11 @@
     }
 
     document.getElementById("nb-select").addEventListener("change", loadCards);
+    document.getElementById("fsbo-pt-filter").addEventListener("change", loadCards);
     document.getElementById("rooms-filter").addEventListener("change", loadCards);
     document.getElementById("min-price").addEventListener("input", () => { clearTimeout(window._pt); window._pt = setTimeout(loadCards, 380); });
     document.getElementById("max-price").addEventListener("input", () => { clearTimeout(window._pt); window._pt = setTimeout(loadCards, 380); });
+    document.getElementById("fsbo-q").addEventListener("input", () => { clearTimeout(window._fqt); window._fqt = setTimeout(loadCards, 320); });
     document.getElementById("st-filter").addEventListener("change", loadListings);
     document.getElementById("lt-filter").addEventListener("change", loadListings);
     document.getElementById("pt-filter").addEventListener("change", loadListings);

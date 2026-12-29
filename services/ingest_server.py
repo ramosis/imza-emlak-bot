@@ -33,6 +33,7 @@ from services.neighborhood_graph import default_graph
 from services.normalizer import (
     clean_listing_photo_urls,
     get_fsbo_missing_bits,
+    normalize_listing_type,
     normalize_neighborhood,
     normalize_property_type,
     parse_location_text,
@@ -662,15 +663,18 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     if focus == "all":
                         return True
                     hkeys = set(it.get("_hook_keys") or [])
-                    blob = tr_norm(f"{it.get('title', '')} {it.get('specs_text', '')} {it.get('description', '')} {it.get('url', '')}")
+                    lt_eff = normalize_listing_type(
+                        f"{it.get('listing_type', '')} {it.get('url', '')} {it.get('title', '')}",
+                        int(it.get("price") or 0),
+                    )
                     if focus == "takas":
                         return "swap" in hkeys
                     if focus == "acil":
                         return "urgent" in hkeys
                     if focus == "satilik":
-                        return "satilik" in blob
+                        return lt_eff in ("satilik", "devren_satilik", "kat_karsiligi")
                     if focus == "kiralik":
-                        return "kiralik" in blob
+                        return lt_eff in ("kiralik", "devren_kiralik", "gunluk_kiralik")
                     if focus == "talep_eslesen":
                         return bool(it.get("matched_requests"))
                     if focus == "fiyat_dusen":
@@ -680,9 +684,12 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
 
                 nbs = sorted(
                     {
-                        normalize_neighborhood((x.get("location_text") or "").split("/")[-1].strip())
+                        normalize_neighborhood(
+                            str(x.get("neighborhood_std") or "")
+                            or parse_location_text(str(x.get("location_text") or "")).get("neighborhood")
+                            or ""
+                        )
                         for x in items_out
-                        if x.get("location_text")
                     }
                 )
                 nbs = [n for n in nbs if n]
@@ -704,7 +711,31 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
 
                 items_out = [x for x in items_out if _matches_focus(x)]
                 if nb_filter:
-                    items_out = [x for x in items_out if nb_filter.lower() in (x.get("location_text") or "").lower()]
+                    nb_f_norm = tr_norm(normalize_neighborhood(nb_filter))
+                    items_out = [
+                        x
+                        for x in items_out
+                        if tr_norm(normalize_neighborhood(str(x.get("neighborhood_std") or ""))) == nb_f_norm
+                        or nb_f_norm in tr_norm(str(x.get("location_text") or ""))
+                    ]
+                pt_filter = ((qs.get("property_type") or [""])[0] or "").strip()
+                if pt_filter and tr_norm(pt_filter) != "tumu":
+                    pt_f_norm = tr_norm(normalize_property_type(pt_filter))
+                    items_out = [
+                        x
+                        for x in items_out
+                        if tr_norm(normalize_property_type(str(x.get("property_type") or "Daire"))) == pt_f_norm
+                    ]
+                q_fsbo = ((qs.get("q") or [""])[0] or "").strip()
+                if q_fsbo:
+                    qn = tr_norm(q_fsbo)
+                    items_out = [
+                        x
+                        for x in items_out
+                        if qn in tr_norm(
+                            f"{x.get('title', '')} {x.get('location_text', '')} {x.get('neighborhood_std', '')} {x.get('specs_text', '')} {x.get('advertiser_name', '')} {x.get('builder_name', '')}"
+                        )
+                    ]
                 rooms_filter = ((qs.get("rooms") or [""])[0] or "").strip()
                 try:
                     min_price = int((qs.get("min_price") or ["0"])[0] or 0)
