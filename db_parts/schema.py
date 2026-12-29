@@ -31,9 +31,10 @@ class SchemaMixin:
 
     @contextmanager
     def connect(self) -> Generator[sqlite3.Connection, None, None]:
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA busy_timeout = 5000;")
         try:
             yield conn
             conn.commit()
@@ -42,6 +43,11 @@ class SchemaMixin:
 
     def init_db(self) -> None:
         with self.connect() as conn:
+            try:
+                conn.execute("PRAGMA journal_mode = WAL;")
+                conn.execute("PRAGMA synchronous = NORMAL;")
+            except Exception:
+                pass
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS properties (

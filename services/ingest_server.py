@@ -580,7 +580,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     if tok.strip().isdigit()
                 }
 
-                fsbo_bench = build_market_benchmarks(db)
+                need_all_hooks = focus in ("takas", "acil")
 
                 def _to_fsbo_card(x: Dict[str, Any], src_name: str) -> Dict[str, Any]:
                     photos = _get_item_photo_urls(x)
@@ -616,14 +616,12 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "photo_urls": photos,
                         "seller_type": x.get("seller_type") or "",
                     }
-                    mev = evaluate_item_vs_market(card_d, fsbo_bench)
-                    if mev:
-                        card_d["market_eval"] = mev
-                    h_info = extract_listing_hooks(card_d, include_internal=False)
-                    card_d["hooks"] = h_info["hooks"][:6]
-                    card_d["_hook_keys"] = sorted(h_info["keys"])
-                    if h_info["builder_name"] and not card_d["builder_name"]:
-                        card_d["builder_name"] = h_info["builder_name"]
+                    if need_all_hooks:
+                        h_info = extract_listing_hooks(card_d, include_internal=False)
+                        card_d["hooks"] = h_info["hooks"][:6]
+                        card_d["_hook_keys"] = sorted(h_info["keys"])
+                        if h_info["builder_name"] and not card_d["builder_name"]:
+                            card_d["builder_name"] = h_info["builder_name"]
                     return card_d
 
                 if tab == "recall":
@@ -743,10 +741,19 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         )
 
                 if page_items:
+                    fsbo_bench = build_market_benchmarks(db)
                     fsbo_price_changes = db.get_price_change_map(
                         "fsbo", [int(it["id"]) for it in page_items]
                     )
                     for it in page_items:
+                        mev = evaluate_item_vs_market(it, fsbo_bench)
+                        if mev:
+                            it["market_eval"] = mev
+                        if "hooks" not in it:
+                            h_info = extract_listing_hooks(it, include_internal=False)
+                            it["hooks"] = h_info["hooks"][:6]
+                            if h_info["builder_name"] and not it["builder_name"]:
+                                it["builder_name"] = h_info["builder_name"]
                         pc = fsbo_price_changes.get(int(it["id"]))
                         if pc:
                             it["price_change"] = pc

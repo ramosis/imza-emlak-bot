@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -816,53 +817,68 @@ def _rule_matches(
     return False
 
 
-def extract_listing_hooks(item: Dict[str, Any], include_internal: bool = False) -> Dict[str, Any]:
-    """
-    Başlık, açıklama, özellikler ve teknik satırlardan hatalı yazım toleranslı
-    emlak hook sinyallerini ve varsa müteahhit/site adını çıkarır.
-    """
-    text_fields = [
-        str(item.get("title") or ""),
-        str(item.get("specs_text") or ""),
-        str(item.get("features") or ""),
-        str(item.get("description") or ""),
-        str(item.get("building_age") or ""),
-        str(item.get("heating") or ""),
-        str(item.get("zoning_status") or ""),
-        str(item.get("builder_name") or ""),
-    ]
-    if include_internal:
-        text_fields.append(str(item.get("notes") or ""))
-        text_fields.append(str(item.get("owner_notes") or ""))
-
-    raw_blob = " | ".join(t for t in text_fields if t).strip()
+@lru_cache(maxsize=4096)
+def _extract_hooks_cached(
+    raw_blob: str,
+    in_site_flag: int,
+    explicit_builder: str,
+    title_str: str,
+    desc_str: str,
+) -> Tuple[Tuple[Tuple[str, str, str], ...], frozenset[str], str, bool]:
     folded = tr_norm(raw_blob)
     collapsed = _collapse_repeats(folded)
     spaceless = re.sub(r"[^a-z0-9]", "", collapsed)
     tokens = re.findall(r"[a-z0-9]+", folded)
     collapsed_tokens = [_collapse_repeats(t) for t in tokens]
 
-    hooks: List[Dict[str, str]] = []
+    hooks: List[Tuple[str, str, str]] = []
     keys: set[str] = set()
     if raw_blob:
         for rule in _HOOK_RULES:
             if _rule_matches(rule, folded, collapsed, spaceless, tokens, collapsed_tokens):
                 k = rule["key"]
                 keys.add(k)
-                hooks.append({"key": k, "label": rule["label"], "category": rule["category"]})
+                hooks.append((k, rule["label"], rule["category"]))
 
-    # Veritabanında in_site=1 bayrağı varsa ve kural henüz eklemediyse doğrudan ekle
-    if int(item.get("in_site") or 0) == 1 and "in_site" not in keys:
+    if in_site_flag == 1 and "in_site" not in keys:
         keys.add("in_site")
-        hooks.append({"key": "in_site", "label": "🏢 Site İçi", "category": "social"})
+        hooks.append(("in_site", "🏢 Site İçi", "social"))
 
-    explicit_builder = str(item.get("builder_name") or "").strip()
-    builder = explicit_builder or extract_builder_name([item.get("title") or "", item.get("description") or ""])
-
+    builder = explicit_builder or extract_builder_name([title_str, desc_str])
     is_in_site = bool(keys & {"in_site", "security", "pool_sport"})
+    return (tuple(hooks), frozenset(keys), builder, is_in_site)
+
+
+def extract_listing_hooks(item: Dict[str, Any], include_internal: bool = False) -> Dict[str, Any]:
+    """
+    Başlık, açıklama, özellikler ve teknik satırlardan hatalı yazım toleranslı
+    emlak hook sinyallerini ve varsa müteahhit/site adını çıkarır (LRU önbellekli).
+    """
+    title_str = str(item.get("title") or "")
+    desc_str = str(item.get("description") or "")
+    explicit_builder = str(item.get("builder_name") or "").strip()
+    text_fields = [
+        title_str,
+        str(item.get("specs_text") or ""),
+        str(item.get("features") or ""),
+        desc_str,
+        str(item.get("building_age") or ""),
+        str(item.get("heating") or ""),
+        str(item.get("zoning_status") or ""),
+        explicit_builder,
+    ]
+    if include_internal:
+        text_fields.append(str(item.get("notes") or ""))
+        text_fields.append(str(item.get("owner_notes") or ""))
+
+    raw_blob = " | ".join(t for t in text_fields if t).strip()
+    in_site_flag = 1 if int(item.get("in_site") or 0) == 1 else 0
+    hooks_t, keys_f, builder, is_in_site = _extract_hooks_cached(
+        raw_blob, in_site_flag, explicit_builder, title_str, desc_str
+    )
     return {
-        "hooks": hooks,
-        "keys": keys,
+        "hooks": [{"key": k, "label": lbl, "category": cat} for k, lbl, cat in hooks_t],
+        "keys": set(keys_f),
         "builder_name": builder,
         "in_site": is_in_site,
     }

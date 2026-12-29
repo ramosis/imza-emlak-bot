@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from datetime import datetime, timedelta
 from statistics import median
 from typing import Any, Dict, List, Optional, Tuple
@@ -182,11 +183,16 @@ def _classify_fsbo_source(row: Dict[str, Any]) -> str:
     return "fsbo"
 
 
+_BENCH_CACHE: Dict[Tuple[Any, ...], Tuple[float, Dict[Tuple[str, ...], Tuple[int, int]]]] = {}
+_BENCH_TTL_SEC = 45.0
+
+
 def _collect_market_rows(
     db_obj: Any,
     sqm_mode: str = "auto",
     days: int = 0,
     source_filter: str = "all",
+    need_hooks: bool = True,
 ) -> List[Dict[str, Any]]:
     cutoff_iso = (
         (datetime.now() - timedelta(days=int(days))).isoformat(timespec="seconds")
@@ -219,7 +225,10 @@ def _collect_market_rows(
             continue
         nb = normalize_neighborhood(str(d.get("neighborhood") or ""))
         pt = normalize_property_type(str(d.get("property_type") or "Daire"))
-        hmeta = extract_listing_hooks(d)
+        if need_hooks:
+            hmeta = extract_listing_hooks(d)
+        else:
+            hmeta = {"in_site": False, "builder_name": str(d.get("builder_name") or ""), "hooks": [], "keys": set()}
         rows.append(
             {
                 "id": int(d["id"]),
@@ -266,7 +275,15 @@ def _collect_market_rows(
             if len(parts) >= 3:
                 nb = normalize_neighborhood(parts[-1])
         pt = normalize_property_type(str(d.get("property_type") or "Daire"))
-        hmeta = extract_listing_hooks(d)
+        if need_hooks:
+            hmeta = extract_listing_hooks(d)
+        else:
+            hmeta = {
+                "in_site": int(d.get("in_site") or 0) == 1,
+                "builder_name": str(d.get("builder_name") or ""),
+                "hooks": [],
+                "keys": set(),
+            }
         rows.append(
             {
                 "id": int(d["id"]),
@@ -298,12 +315,20 @@ def build_market_benchmarks(
 ) -> Dict[Tuple[str, ...], Tuple[int, int]]:
     """
     Her (listing_type, property_type, neighborhood, age_bucket) ve genel (listing_type, property_type, neighborhood)
-    kümesi için (medyan_tl_m2, örneklem_sayısı) haritası üretir.
-    Varsayılan 90 günlük pencereyle güncel fiyatları esas alır.
+    kümesi için (medyan_tl_m2, örneklem_sayısı) haritası üretir (45sn önbellekli, hook hesaplamadan).
     """
-    rows = _collect_market_rows(db_obj, sqm_mode=sqm_mode, days=days)
+    with db_obj.connect() as conn:
+        cnt_p = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0) FROM properties").fetchone()
+        cnt_f = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0) FROM fsbo_leads").fetchone()
+    ckey = (str(getattr(db_obj, "db_path", "")), sqm_mode, int(days), cnt_p[0], cnt_p[1], cnt_f[0], cnt_f[1])
+    now_t = time.monotonic()
+    hit = _BENCH_CACHE.get(ckey)
+    if hit and (now_t - hit[0]) < _BENCH_TTL_SEC:
+        return hit[1]
+
+    rows = _collect_market_rows(db_obj, sqm_mode=sqm_mode, days=days, need_hooks=False)
     if not rows and days > 0:
-        rows = _collect_market_rows(db_obj, sqm_mode=sqm_mode, days=0)
+        rows = _collect_market_rows(db_obj, sqm_mode=sqm_mode, days=0, need_hooks=False)
     buckets: Dict[Tuple[str, ...], List[int]] = {}
     for row in rows:
         nb = row["neighborhood"]
@@ -314,7 +339,11 @@ def build_market_benchmarks(
         buckets.setdefault((lt, pt, nb), []).append(row["pps"])
         if row["age_bucket"]:
             buckets.setdefault((lt, pt, nb, row["age_bucket"]), []).append(row["pps"])
-    return {k: (int(round(median(vals))), len(vals)) for k, vals in buckets.items() if vals}
+    res = {k: (int(round(median(vals))), len(vals)) for k, vals in buckets.items() if vals}
+    if len(_BENCH_CACHE) > 24:
+        _BENCH_CACHE.clear()
+    _BENCH_CACHE[ckey] = (now_t, res)
+    return res
 
 
 def evaluate_item_vs_market(
