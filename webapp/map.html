@@ -206,6 +206,7 @@
             <label class="fld">Oda
               <select id="f-rooms">
                 <option value="">Farketmez</option>
+                <option value="1+0">1+0 / Stüdyo</option>
                 <option value="1+1">1+1</option>
                 <option value="2+1">2+1</option>
                 <option value="3+1">3+1</option>
@@ -618,11 +619,16 @@
       }
     }
 
+    let valAbortCtrl = null;
     async function runValuation() {
       if (!apiKey) {
         document.getElementById("auth-overlay").classList.remove("hidden");
         return;
       }
+      if (valAbortCtrl) {
+        try { valAbortCtrl.abort(); } catch {}
+      }
+      valAbortCtrl = new AbortController();
       const inflVal = document.getElementById("f-infl").value;
       const inflMode = inflVal === "auto" ? "auto" : (inflVal === "off" ? "off" : "fixed");
       const inflPct = inflMode === "fixed" ? inflVal : "0";
@@ -649,6 +655,7 @@
       try {
         const resp = await fetch(`/api/valuate?${qs.toString()}`, {
           headers: { "X-Api-Key": apiKey },
+          signal: valAbortCtrl.signal,
         });
         if (resp.status === 401 || resp.status === 403) {
           document.getElementById("auth-overlay").classList.remove("hidden");
@@ -659,6 +666,7 @@
         document.getElementById("auth-overlay").classList.add("hidden");
         renderResult(data);
       } catch (err) {
+        if (err && err.name === "AbortError") return;
         document.getElementById("result-box").innerHTML = `<div class="muted" style="color:#fca5a5;">❌ Bağlantı hatası: ${esc(err.message)}</div>`;
       }
     }
@@ -686,8 +694,8 @@
 
     const CAT_SUBTYPES = {
       konut: [
-        ["Daire", "Daire"],
         ["tumu", "Tüm Konutlar"],
+        ["Daire", "Daire"],
         ["Rezidans", "Rezidans"],
         ["Villa", "Villa"],
         ["Müstakil Ev", "Müstakil Ev"],

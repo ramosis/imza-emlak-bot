@@ -227,8 +227,9 @@ def _classify_fsbo_source(row: Dict[str, Any]) -> str:
     return "fsbo"
 
 
-_BENCH_CACHE: Dict[Tuple[Any, ...], Tuple[float, Dict[Tuple[str, ...], Tuple[int, int]]]] = {}
+_BENCH_CACHE: Dict[Tuple[Any, ...], Tuple[float, Dict[Tuple[str, ...], Tuple[int, ...]]]] = {}
 _BENCH_TTL_SEC = 45.0
+_MARKET_ROWS_CACHE: Dict[Tuple[Any, ...], Tuple[float, List[Dict[str, Any]]]] = {}
 
 
 def _collect_market_rows(
@@ -244,14 +245,31 @@ def _collect_market_rows(
         else ""
     )
     src_f = str(source_filter or "all").strip().lower()
-    rows: List[Dict[str, Any]] = []
     with db_obj.connect() as conn:
+        cnt_p = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0) FROM properties").fetchone()
+        cnt_f = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0) FROM fsbo_leads").fetchone()
+        ckey = (
+            str(getattr(db_obj, "db_path", "")),
+            sqm_mode,
+            int(days or 0),
+            src_f,
+            bool(need_hooks),
+            cnt_p[0],
+            cnt_p[1],
+            cnt_f[0],
+            cnt_f[1],
+        )
+        now_t = time.monotonic()
+        cached = _MARKET_ROWS_CACHE.get(ckey)
+        if cached and (now_t - cached[0]) < _BENCH_TTL_SEC:
+            return cached[1]
         prop_rows = conn.execute(
             "SELECT * FROM properties WHERE status != 'pasif' AND price > 0"
         ).fetchall()
         fsbo_rows = conn.execute(
             "SELECT * FROM fsbo_leads WHERE status != 'yayinda_degil' AND price > 0"
         ).fetchall()
+    rows: List[Dict[str, Any]] = []
 
     for r in prop_rows:
         d = dict(r)
@@ -353,6 +371,9 @@ def _collect_market_rows(
                 "url": str(d.get("listing_url") or ""),
             }
         )
+    if len(_MARKET_ROWS_CACHE) > 24:
+        _MARKET_ROWS_CACHE.clear()
+    _MARKET_ROWS_CACHE[ckey] = (now_t, rows)
     return rows
 
 
@@ -896,7 +917,7 @@ _ISOCHRONE_TTL_S = 86400.0
 
 
 def _fetch_walking_isochrone(lat: float, lng: float, dist_m: int) -> Optional[Dict[str, Any]]:
-    """OpenStreetMap / Valhalla sokak ağı üzerinden gerçek yürüyüş mesafesi (isochrone) GeoJSON poligonu çeker."""
+    """OpenStreetMap / Valhalla sokak ağı üzerinden gerçek yürüyüş mesafesi (isochrone) GeoJSON poligonu çeker (kesin 2.2sn duvar saati sınırı)."""
     key = (round(float(lat), 4), round(float(lng), 4), int(dist_m))
     now_t = time.monotonic()
     cached = _ISOCHRONE_CACHE.get(key)
@@ -905,6 +926,7 @@ def _fetch_walking_isochrone(lat: float, lng: float, dist_m: int) -> Optional[Di
     if len(_ISOCHRONE_CACHE) > 256:
         _ISOCHRONE_CACHE.clear()
 
+    import concurrent.futures
     import json as _json
     import urllib.request
 
@@ -915,27 +937,36 @@ def _fetch_walking_isochrone(lat: float, lng: float, dist_m: int) -> Optional[Di
         "polygons": True,
         "denoise": 0.2,
     }
-    req = urllib.request.Request(
-        "https://valhalla1.openstreetmap.de/isochrone",
-        data=_json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "User-Agent": "ImzaGYO-ValuationMap/1.0",
-        },
-        method="POST",
-    )
-    geom: Optional[Dict[str, Any]] = None
-    try:
-        with urllib.request.urlopen(req, timeout=4.5) as resp:
+
+    def _do_req() -> Optional[Dict[str, Any]]:
+        req = urllib.request.Request(
+            "https://valhalla1.openstreetmap.de/isochrone",
+            data=_json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "ImzaGYO-ValuationMap/1.0",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
             if resp.status == 200:
                 body = _json.loads(resp.read().decode("utf-8"))
                 feats = body.get("features") or []
                 if feats and isinstance(feats[0], dict):
                     g = feats[0].get("geometry")
                     if isinstance(g, dict) and g.get("type") in ("Polygon", "MultiPolygon"):
-                        geom = g
+                        return g
+        return None
+
+    geom: Optional[Dict[str, Any]] = None
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    fut = ex.submit(_do_req)
+    try:
+        geom = fut.result(timeout=2.2)
     except Exception:
         geom = None
+    finally:
+        ex.shutdown(wait=False)
 
     if geom is not None:
         _ISOCHRONE_CACHE[key] = (now_t, geom)
@@ -1044,11 +1075,11 @@ def valuate_property(
     has_coord = 35.0 <= float(lat or 0) <= 43.0 and 25.0 <= float(lng or 0) <= 46.0
 
     all_rows = _collect_market_rows(
-        db_obj, sqm_mode=sqm_mode, days=days, source_filter=source_filter
+        db_obj, sqm_mode=sqm_mode, days=days, source_filter=source_filter, need_hooks=False
     )
     if not all_rows and days > 0:
         all_rows = _collect_market_rows(
-            db_obj, sqm_mode=sqm_mode, days=0, source_filter=source_filter
+            db_obj, sqm_mode=sqm_mode, days=0, source_filter=source_filter, need_hooks=False
         )
 
     today_date = datetime.now().date()
