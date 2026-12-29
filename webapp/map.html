@@ -233,8 +233,10 @@
                 <option value="0">🏠 Hayır</option>
               </select>
             </label>
-            <label class="fld">Yarıçap
+            <label class="fld">Mesafe
               <select id="f-radius">
+                <option value="100">100 m</option>
+                <option value="200">200 m</option>
                 <option value="300">300 m</option>
                 <option value="500" selected>500 m</option>
                 <option value="1000">1 km</option>
@@ -246,7 +248,26 @@
                 <option value="30">Son 30 Gün</option>
                 <option value="90" selected>Son 90 Gün</option>
                 <option value="180">Son 6 Ay</option>
+                <option value="365">Son 1 Yıl</option>
                 <option value="0">Tümü</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid-2">
+            <label class="fld">Mesafe Hesabı
+              <select id="f-dist-mode">
+                <option value="walking" selected>🚶 Yürüyüş Yolu (Sokak Ağı)</option>
+                <option value="straight">⭕ Kuş Uçuşu (Daire)</option>
+              </select>
+            </label>
+            <label class="fld">📈 Enflasyon Muhasebesi
+              <select id="f-infl">
+                <option value="0">Kapalı (Ham Fiyat)</option>
+                <option value="2">%2,0 / ay</option>
+                <option value="2.5">%2,5 / ay</option>
+                <option value="3" selected>%3,0 / ay</option>
+                <option value="4">%4,0 / ay</option>
+                <option value="5">%5,0 / ay</option>
               </select>
             </label>
           </div>
@@ -329,6 +350,7 @@
 
     let targetMarker = null;
     let radiusCircle = null;
+    let isochroneLayer = null;
     let pinsLayer = L.layerGroup().addTo(map);
     let heatLayer = null;
 
@@ -356,7 +378,8 @@
       selectedLat = Number(lat.toFixed(6));
       selectedLng = Number(lng.toFixed(6));
       if (targetMarker) map.removeLayer(targetMarker);
-      if (radiusCircle) map.removeLayer(radiusCircle);
+      if (radiusCircle) { map.removeLayer(radiusCircle); radiusCircle = null; }
+      if (isochroneLayer) { map.removeLayer(isochroneLayer); isochroneLayer = null; }
       targetMarker = L.circleMarker([selectedLat, selectedLng], {
         radius: 9,
         color: "#0e1116",
@@ -365,6 +388,7 @@
         fillOpacity: 1,
       }).addTo(map).bindTooltip("🎯 Hedef Konum", { direction: "top" });
       const rad = parseInt(document.getElementById("f-radius").value || "500", 10);
+      const dMode = document.getElementById("f-dist-mode").value;
       radiusCircle = L.circle([selectedLat, selectedLng], {
         radius: rad,
         color: "#c9a45c",
@@ -373,7 +397,7 @@
         fillColor: "#c9a45c",
         fillOpacity: 0.10,
       }).addTo(map);
-      document.getElementById("map-hint").textContent = `🎯 Hedef: ${selectedLat.toFixed(4)}, ${selectedLng.toFixed(4)} • ${rad}m yarıçap`;
+      document.getElementById("map-hint").textContent = `🎯 Hedef: ${selectedLat.toFixed(4)}, ${selectedLng.toFixed(4)} • ${rad}m ${dMode === "walking" ? "🚶 yürüyüş yolu" : "⭕ kuş uçuşu"}`;
       if (shouldRun) runValuation();
     }
 
@@ -433,6 +457,35 @@
 
     function renderResult(data) {
       lastResult = data;
+      // Yürüyüş poligonu geldiyse daire yerine gerçek sokak ağı poligonunu çiz
+      if (isochroneLayer) {
+        map.removeLayer(isochroneLayer);
+        isochroneLayer = null;
+      }
+      if (data && data.isochrone_geojson) {
+        if (radiusCircle) {
+          map.removeLayer(radiusCircle);
+          radiusCircle = null;
+        }
+        isochroneLayer = L.geoJSON(data.isochrone_geojson, {
+          style: {
+            color: "#38bdf8",
+            weight: 2.5,
+            fillColor: "#38bdf8",
+            fillOpacity: 0.14,
+          },
+        }).addTo(map);
+      } else if (selectedLat && selectedLng && !radiusCircle) {
+        const rad = parseInt(document.getElementById("f-radius").value || "500", 10);
+        radiusCircle = L.circle([selectedLat, selectedLng], {
+          radius: rad,
+          color: "#c9a45c",
+          weight: 2,
+          dashArray: "6 6",
+          fillColor: "#c9a45c",
+          fillOpacity: 0.10,
+        }).addTo(map);
+      }
       const box = document.getElementById("result-box");
       if (!data || !data.has_estimate) {
         const noteTxt = data && data.scope_note ? `<div class="muted" style="color:#fde047;margin-bottom:4px;">ℹ️ ${esc(data.scope_note)}</div>` : "";
@@ -473,6 +526,9 @@
       const dropSummaryHtml = est.price_drop_count > 0
         ? `<div class="pill-row"><span class="pill high">📉 Bölgede fiyatı düşen ${est.price_drop_count} emsal • ort. ${est.avg_drop_pct}%</span></div>`
         : "";
+      const inflSummaryHtml = (Number(data.inflation_monthly_pct || 0) > 0 && Number(data.inflation_adjusted_count || 0) > 0)
+        ? `<div class="pill-row"><span class="pill gold">📈 Enflasyon Muhasebesi (%${data.inflation_monthly_pct}/ay • ${data.inflation_adjusted_count} eski emsal güncellendi)</span></div>`
+        : "";
       const srcBits = [
         `👤${sc.fsbo || 0}`,
         `🏢${sc.agency || 0}`,
@@ -511,6 +567,7 @@
         </div>
         ${data.scope_note ? `<div class="muted" style="font-size:11px;color:#fde047;">ℹ️ ${esc(data.scope_note)}</div>` : ""}
         ${dropSummaryHtml}
+        ${inflSummaryHtml}
         ${rentHtml}
       `;
 
@@ -528,6 +585,9 @@
         const pcBadge = (c.price_change && c.price_change.prev_price)
           ? `<div style="font-size:11px;font-weight:700;color:${c.price_change.delta_pct < 0 ? "#86efac" : "#fca5a5"};">${c.price_change.delta_pct < 0 ? "📉" : "📈"} ${fmtTL(c.price_change.prev_price)} → ${fmtTL(c.price_change.current_price)} (${c.price_change.delta_pct > 0 ? "+" : ""}${c.price_change.delta_pct}%)</div>`
           : "";
+        const inflBadge = (Number(c.inflation_adj_pct || 0) > 0 && c.raw_price)
+          ? `<div style="font-size:11px;font-weight:600;color:#fde68a;">📈 Enflasyon Düzeltmesi (${c.age_days}g): ${fmtTL(c.raw_price)} → <b>${fmtTL(c.price)}</b> (+%${c.inflation_adj_pct})</div>`
+          : "";
         const titleDisp = presentMode ? `${c.neighborhood || "Kütahya"} • ${c.property_type} ${c.rooms || ""}` : c.title;
         return `
           <div class="comp-item" onclick="focusComparable(${Number(c.lat || 0)}, ${Number(c.lng || 0)}, '${esc(presentMode ? "" : (c.url || ""))}')">
@@ -536,6 +596,7 @@
               <span class="comp-m2">${Number(c.price_per_sqm).toLocaleString("tr-TR")} TL/m²</span>
             </div>
             ${pcBadge}
+            ${inflBadge}
             <div class="comp-title">${esc(titleDisp)}</div>
             <div class="comp-meta">
               <span>${esc(c.neighborhood || "-")} • ${c.sqm} m² ${c.rooms ? "• " + esc(c.rooms) : ""} ${distTxt}</span>
@@ -578,6 +639,8 @@
         days: document.getElementById("f-days").value,
         source: document.getElementById("f-source").value,
         strict_radius: document.getElementById("f-strict").checked ? "1" : "0",
+        distance_mode: document.getElementById("f-dist-mode").value,
+        inflation_monthly_pct: document.getElementById("f-infl").value,
       });
       document.getElementById("result-box").innerHTML = `<div class="muted">⏳ Emsaller taranıyor...</div>`;
       try {
@@ -612,16 +675,28 @@
       selectedLng = 0;
       if (targetMarker) { map.removeLayer(targetMarker); targetMarker = null; }
       if (radiusCircle) { map.removeLayer(radiusCircle); radiusCircle = null; }
+      if (isochroneLayer) { map.removeLayer(isochroneLayer); isochroneLayer = null; }
       document.getElementById("f-nb").value = "";
       document.getElementById("map-hint").textContent = "👆 Değerlemek istediğiniz konuma haritada tıklayın";
       runValuation();
     });
 
+    document.getElementById("f-pt").addEventListener("change", () => {
+      const pt = document.getElementById("f-pt").value;
+      const isLand = ["Arsa", "Tarla", "Bağ & Bahçe"].includes(pt);
+      document.getElementById("f-dist-mode").value = isLand ? "straight" : "walking";
+      if (selectedLat && selectedLng) setTargetPoint(selectedLat, selectedLng, true);
+      else runValuation();
+    });
     document.getElementById("f-radius").addEventListener("change", () => {
       if (selectedLat && selectedLng) setTargetPoint(selectedLat, selectedLng, true);
       else runValuation();
     });
-    ["f-lt", "f-pt", "f-rooms", "f-age", "f-site", "f-days", "f-nb", "f-source", "f-strict"].forEach((id) => {
+    document.getElementById("f-dist-mode").addEventListener("change", () => {
+      if (selectedLat && selectedLng) setTargetPoint(selectedLat, selectedLng, true);
+      else runValuation();
+    });
+    ["f-lt", "f-rooms", "f-age", "f-site", "f-days", "f-nb", "f-source", "f-strict", "f-infl"].forEach((id) => {
       document.getElementById(id).addEventListener("change", runValuation);
     });
     document.getElementById("f-sqm").addEventListener("input", () => {

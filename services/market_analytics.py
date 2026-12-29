@@ -641,6 +641,117 @@ def _percentile(sorted_vals: List[int], q: float) -> int:
     return int(round(sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * frac))
 
 
+_ISOCHRONE_CACHE: Dict[tuple, tuple[float, Optional[Dict[str, Any]]]] = {}
+_ISOCHRONE_TTL_S = 86400.0
+
+
+def _fetch_walking_isochrone(lat: float, lng: float, dist_m: int) -> Optional[Dict[str, Any]]:
+    """OpenStreetMap / Valhalla sokak ağı üzerinden gerçek yürüyüş mesafesi (isochrone) GeoJSON poligonu çeker."""
+    key = (round(float(lat), 4), round(float(lng), 4), int(dist_m))
+    now_t = time.monotonic()
+    cached = _ISOCHRONE_CACHE.get(key)
+    if cached and (now_t - cached[0]) < _ISOCHRONE_TTL_S:
+        return cached[1]
+    if len(_ISOCHRONE_CACHE) > 256:
+        _ISOCHRONE_CACHE.clear()
+
+    import json as _json
+    import urllib.request
+
+    payload = {
+        "locations": [{"lat": float(lat), "lon": float(lng)}],
+        "costing": "pedestrian",
+        "contours": [{"distance": round(max(0.05, min(10.0, float(dist_m) / 1000.0)), 3)}],
+        "polygons": True,
+        "denoise": 0.2,
+    }
+    req = urllib.request.Request(
+        "https://valhalla1.openstreetmap.de/isochrone",
+        data=_json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "ImzaGYO-ValuationMap/1.0",
+        },
+        method="POST",
+    )
+    geom: Optional[Dict[str, Any]] = None
+    try:
+        with urllib.request.urlopen(req, timeout=4.5) as resp:
+            if resp.status == 200:
+                body = _json.loads(resp.read().decode("utf-8"))
+                feats = body.get("features") or []
+                if feats and isinstance(feats[0], dict):
+                    g = feats[0].get("geometry")
+                    if isinstance(g, dict) and g.get("type") in ("Polygon", "MultiPolygon"):
+                        geom = g
+    except Exception:
+        geom = None
+
+    if geom is not None:
+        _ISOCHRONE_CACHE[key] = (now_t, geom)
+    return geom
+
+
+def _point_in_ring(lng: float, lat: float, ring: List[List[float]]) -> bool:
+    n = len(ring)
+    if n < 3:
+        return False
+    inside = False
+    j = n - 1
+    for i in range(n):
+        xi, yi = float(ring[i][0]), float(ring[i][1])
+        xj, yj = float(ring[j][0]), float(ring[j][1])
+        if ((yi > lat) != (yj > lat)) and (lng < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _point_in_geojson(lng: float, lat: float, geom: Optional[Dict[str, Any]]) -> bool:
+    if not geom:
+        return False
+    gtype = geom.get("type")
+    coords = geom.get("coordinates") or []
+    if gtype == "Polygon" and coords:
+        if not _point_in_ring(lng, lat, coords[0]):
+            return False
+        for hole in coords[1:]:
+            if _point_in_ring(lng, lat, hole):
+                return False
+        return True
+    if gtype == "MultiPolygon":
+        for poly in coords:
+            if poly and _point_in_ring(lng, lat, poly[0]):
+                if not any(_point_in_ring(lng, lat, hole) for hole in poly[1:]):
+                    return True
+    return False
+
+
+def _apply_inflation_to_row(item: Dict[str, Any], monthly_pct: float, today_date: Any) -> bool:
+    """15 günden eski ilan fiyatını aylık enflasyon oranıyla bugünkü TL değerine taşır."""
+    item["raw_price"] = int(item.get("price") or 0)
+    item["raw_pps"] = int(item.get("pps") or 0)
+    item["inflation_adj_pct"] = 0
+    item["age_days"] = 0
+    pdate = str(item.get("price_date") or "").strip()[:10]
+    if not pdate:
+        return False
+    try:
+        dt = datetime.strptime(pdate, "%Y-%m-%d").date()
+        age_days = max(0, (today_date - dt).days)
+    except ValueError:
+        return False
+    item["age_days"] = age_days
+    if monthly_pct <= 0.0 or age_days < 15:
+        return False
+    months = age_days / 30.4375
+    factor = (1.0 + (monthly_pct / 100.0)) ** months
+    item["price"] = int(round(item["raw_price"] * factor))
+    item["pps"] = int(round(item["raw_pps"] * factor))
+    item["inflation_adj_pct"] = int(round((factor - 1.0) * 100.0))
+    return item["inflation_adj_pct"] > 0
+
+
 def valuate_property(
     db_obj: Any,
     lat: float = 0.0,
@@ -657,14 +768,19 @@ def valuate_property(
     source_filter: str = "all",
     sqm_mode: str = "auto",
     strict_radius: bool = False,
+    distance_mode: str = "straight",
+    inflation_monthly_pct: float = 0.0,
+    isochrone_override: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Hızlı Değerleme & Emsal Motoru:
     Haritada seçilen nokta (veya mahalle) çevresindeki benzer emsalleri bulup
-    Hızlı Satış / Adil Piyasa / Liste bandı, kira/amortisman ve emsal listesi üretir.
+    Hızlı Satış / Adil Piyasa / Liste bandı, kira/amortisman, yürüyüş poligonu ve enflasyon düzeltmesi üretir.
     """
     eff_sqm = max(15, int(sqm or 100))
-    eff_radius = max(150, min(10_000, int(radius_m or 500)))
+    eff_radius = max(50, min(10_000, int(radius_m or 500)))
+    eff_infl = max(0.0, min(15.0, float(inflation_monthly_pct or 0.0)))
+    req_dist_mode = "walking" if str(distance_mode or "").strip().lower() == "walking" else "straight"
     lt_f = normalize_listing_type(listing_type) or "satilik"
     pt_f = normalize_property_type(property_type) if property_type and tr_norm(property_type) != "tumu" else ""
     nb_f = normalize_neighborhood(neighborhood) if neighborhood else ""
@@ -678,6 +794,8 @@ def valuate_property(
             db_obj, sqm_mode=sqm_mode, days=0, source_filter=source_filter
         )
 
+    today_date = datetime.now().date()
+
     # Aynı işlem + mülk tipi havuzu
     pool: List[Dict[str, Any]] = []
     rent_pool: List[Dict[str, Any]] = []
@@ -685,39 +803,53 @@ def valuate_property(
         if pt_f and r["property_type"] != pt_f:
             continue
         if r["listing_type"] == "kiralik":
-            rent_pool.append(r)
+            rr = dict(r)
+            _apply_inflation_to_row(rr, eff_infl, today_date)
+            rent_pool.append(rr)
         if r["listing_type"] != lt_f:
             continue
         item = dict(r)
+        _apply_inflation_to_row(item, eff_infl, today_date)
         if has_coord and 35.0 <= r["lat"] <= 43.0 and 25.0 <= r["lng"] <= 46.0:
             item["distance_m"] = _haversine_m(float(lat), float(lng), r["lat"], r["lng"])
         else:
             item["distance_m"] = None
         pool.append(item)
 
-    # Kademeli kapsam seçimi (Yarıçap -> Tıklanan Mahalle -> Geniş Yarıçap -> Kütahya Geneli)
+    # Kademeli kapsam seçimi (Yürüyüş Poligonu / Yarıçap -> Tıklanan Mahalle -> Geniş Yarıçap -> Kütahya Geneli)
     selected: List[Dict[str, Any]] = []
     scope = "city"
     scope_label = "Kütahya Geneli"
     scope_note = ""
     inferred_nb = nb_f
     in_rad_count = 0
+    isochrone_geom: Optional[Dict[str, Any]] = None
+    eff_dist_mode = "straight"
 
     if has_coord:
         with_dist = [x for x in pool if x["distance_m"] is not None]
         with_dist.sort(key=lambda x: x["distance_m"])
-        in_rad = [x for x in with_dist if x["distance_m"] <= eff_radius]
+        if req_dist_mode == "walking":
+            isochrone_geom = isochrone_override if isochrone_override is not None else _fetch_walking_isochrone(float(lat), float(lng), eff_radius)
+            if isochrone_geom:
+                eff_dist_mode = "walking"
+                in_rad = [x for x in with_dist if _point_in_geojson(x["lng"], x["lat"], isochrone_geom)]
+            else:
+                in_rad = [x for x in with_dist if x["distance_m"] <= eff_radius]
+        else:
+            in_rad = [x for x in with_dist if x["distance_m"] <= eff_radius]
         in_rad_count = len(in_rad)
+        mode_word = "yürüyüş yolu" if eff_dist_mode == "walking" else "yarıçap"
         if strict_radius:
             selected = in_rad
             scope = "radius"
-            scope_label = f"Kesin {eff_radius} m yarıçap"
+            scope_label = f"Kesin {eff_radius} m {mode_word}"
             if not selected:
-                scope_note = f"{eff_radius} m içinde koordinatlı ilan henüz yok (veritabanında toplam {len(with_dist)} koordinatlı ilan var)."
+                scope_note = f"{eff_radius} m {mode_word} içinde koordinatlı ilan henüz yok (veritabanında toplam {len(with_dist)} koordinatlı ilan var)."
         elif len(in_rad) >= 3:
             selected = in_rad
             scope = "radius"
-            scope_label = f"{eff_radius} m yarıçap"
+            scope_label = f"{eff_radius} m {mode_word}"
         else:
             # Tıklanan noktadan mahalleyi tahmin et (önce en yakın GPS'li ilandan, yoksa Kütahya mahalle merkezlerinden)
             if not inferred_nb:
@@ -733,7 +865,7 @@ def valuate_property(
                     selected = in_nb
                     scope = "neighborhood"
                     scope_label = f"{inferred_nb} Mahallesi"
-                    scope_note = f"{eff_radius} m çapta {in_rad_count} GPS'li ilan olduğu için otomatik {inferred_nb} Mahallesi emsallerine geçildi."
+                    scope_note = f"{eff_radius} m {mode_word} alanında {in_rad_count} GPS'li ilan olduğu için otomatik {inferred_nb} Mahallesi emsallerine geçildi."
 
             if not selected:
                 exp_r = max(eff_radius * 2, 1500)
@@ -774,6 +906,10 @@ def valuate_property(
             "scope_label": scope_label,
             "scope_note": scope_note,
             "inferred_neighborhood": inferred_nb,
+            "distance_mode": eff_dist_mode,
+            "isochrone_geojson": isochrone_geom,
+            "inflation_monthly_pct": eff_infl,
+            "inflation_adjusted_count": 0,
             "sample_count": 0,
             "confidence": "none",
             "estimate": {},
@@ -884,6 +1020,8 @@ def valuate_property(
     ]
     avg_drop_pct = int(round(sum(drop_pcts) / len(drop_pcts))) if drop_pcts else 0
 
+    infl_adj_count = sum(1 for x in selected if int(x.get("inflation_adj_pct") or 0) > 0)
+
     comparables = [
         {
             "id": x["id"],
@@ -893,6 +1031,9 @@ def valuate_property(
             "property_type": x["property_type"],
             "rooms": x["rooms"],
             "price": x["price"],
+            "raw_price": x.get("raw_price", x["price"]),
+            "inflation_adj_pct": int(x.get("inflation_adj_pct") or 0),
+            "age_days": int(x.get("age_days") or 0),
             "sqm": x["sqm"],
             "price_per_sqm": x["pps"],
             "price_date": x.get("price_date") or "",
@@ -951,6 +1092,10 @@ def valuate_property(
         "scope_label": scope_label,
         "scope_note": scope_note,
         "inferred_neighborhood": inferred_nb,
+        "distance_mode": eff_dist_mode,
+        "isochrone_geojson": isochrone_geom,
+        "inflation_monthly_pct": eff_infl,
+        "inflation_adjusted_count": infl_adj_count,
         "sample_count": n_cnt,
         "source_counts": {
             "fsbo": sum(1 for x in selected if x["source"] == "fsbo"),

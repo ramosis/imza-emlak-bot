@@ -155,6 +155,93 @@ class TerritoryExploreTests(unittest.TestCase):
         self.assertTrue(created3)
         self.assertEqual(row3["status"], "olumsuz")
 
+    def test_walking_isochrone_polygon_and_inflation_adjustment(self):
+        from datetime import datetime, timedelta
+        from services.market_analytics import valuate_property
+
+        old_date = (datetime.now() - timedelta(days=182)).isoformat(timespec="seconds")
+        # 2 ilan poligonun içinde (6 ay eski), 1 ilan kuş uçuşu yakın ama poligon dışında!
+        with self.db.connect() as conn:
+            for idx, (lat, lng, price) in enumerate(
+                [
+                    (39.4205, 29.9805, 2_000_000),
+                    (39.4208, 29.9808, 2_200_000),
+                    (39.4250, 29.9850, 5_000_000),  # poligon dışı pahalı ilan
+                ],
+                start=1,
+            ):
+                conn.execute(
+                    """
+                    INSERT INTO fsbo_leads (
+                        title, owner_name, district, neighborhood, neighborhood_std, property_type,
+                        price, price_updated_at, gross_sqm, net_sqm, lat, lng,
+                        listing_url, status, created_at
+                    ) VALUES (?, 'Mal Sahibi', ?, ?, ?, 'Daire', ?, ?, 110, 100, ?, ?, ?, 'yeni', ?)
+                    """,
+                    (
+                        f"Satılık Daire {idx}",
+                        "Merkez / Alipaşa Mah.",
+                        "Alipaşa",
+                        "Alipaşa",
+                        price,
+                        old_date,
+                        lat,
+                        lng,
+                        f"https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-9900000{idx}/detay",
+                        old_date,
+                    ),
+                )
+
+        # Küçük yürüyüş poligonu (sadece ilk 2 ilanı kapsar)
+        poly = {
+            "type": "Polygon",
+            "coordinates": [[
+                [29.9790, 39.4190],
+                [29.9820, 39.4190],
+                [29.9820, 39.4220],
+                [29.9790, 39.4220],
+                [29.9790, 39.4190],
+            ]],
+        }
+        res_raw = valuate_property(
+            self.db,
+            lat=39.4200,
+            lng=29.9800,
+            radius_m=200,
+            listing_type="satilik",
+            property_type="Daire",
+            sqm=100,
+            days=0,
+            strict_radius=True,
+            distance_mode="walking",
+            inflation_monthly_pct=0.0,
+            isochrone_override=poly,
+        )
+        self.assertTrue(res_raw["has_estimate"])
+        self.assertEqual(res_raw["distance_mode"], "walking")
+        self.assertEqual(res_raw["sample_count"], 2)  # 3. ilan poligon dışında elendi!
+        self.assertEqual(res_raw["estimate"]["m2_median"], 21_000)
+
+        # Aynı sorgu aylık %3 enflasyon muhasebesiyle (~6 ay -> ~+%19.4)
+        res_infl = valuate_property(
+            self.db,
+            lat=39.4200,
+            lng=29.9800,
+            radius_m=200,
+            listing_type="satilik",
+            property_type="Daire",
+            sqm=100,
+            days=0,
+            strict_radius=True,
+            distance_mode="walking",
+            inflation_monthly_pct=3.0,
+            isochrone_override=poly,
+        )
+        self.assertEqual(res_infl["inflation_adjusted_count"], 2)
+        self.assertGreater(res_infl["estimate"]["m2_median"], 24_500)
+        self.assertEqual(res_infl["comparables"][0]["raw_price"] in (2_000_000, 2_200_000), True)
+        self.assertGreater(res_infl["comparables"][0]["inflation_adj_pct"], 15)
+
 
 if __name__ == "__main__":
     unittest.main()

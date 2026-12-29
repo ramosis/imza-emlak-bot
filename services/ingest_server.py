@@ -1096,6 +1096,8 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     days=max(0, _pi("days", 90)),
                     source_filter=((qs.get("source") or ["all"])[0] or "all").strip(),
                     strict_radius=((qs.get("strict_radius") or ["0"])[0] or "0").strip() == "1",
+                    distance_mode=((qs.get("distance_mode") or ["straight"])[0] or "straight").strip(),
+                    inflation_monthly_pct=_pf("inflation_monthly_pct", 0.0),
                 )
                 self._send_json(200, res)
             elif path_only == "/api/contacts":
