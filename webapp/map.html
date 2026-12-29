@@ -57,6 +57,14 @@
       background: rgba(14,17,22,0.88); border: 1px solid #263144; color: #cbd5e1;
       padding: 8px 12px; border-radius: 10px; font-size: 11px; display: flex; gap: 10px; align-items: center;
     }
+    .layer-legend {
+      position: absolute; bottom: 16px; left: 14px; z-index: 500;
+      background: rgba(14,17,22,0.90); border: 1px solid #263144; color: #cbd5e1;
+      padding: 8px 11px; border-radius: 10px; font-size: 11px;
+      display: flex; flex-direction: column; gap: 4px; min-width: 195px; max-width: 260px;
+    }
+    .layer-bar { height: 7px; border-radius: 99px; width: 100%; }
+    .layer-labels { display: flex; justify-content: space-between; font-size: 10px; color: #94a3b8; }
     .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 4px; }
 
     .card {
@@ -136,6 +144,7 @@
       .sidebar { width: 100%; height: 55%; border-right: none; border-top: 1px solid #263144; }
       .map-pane { height: 45%; }
       .map-hint { font-size: 11px; left: 48px; }
+      .layer-legend { bottom: 52px; left: 10px; min-width: 165px; max-width: 220px; padding: 6px 9px; }
     }
   </style>
 </head>
@@ -160,7 +169,16 @@
       </div>
       <div class="top-acts">
         <button class="btn" id="btn-gps" type="button" title="Cihaz GPS konumunu hedef olarak seç">📍 Konumum</button>
+        <select id="f-layer" class="btn" style="width:auto;" title="Isı haritası katmanı">
+          <option value="price" selected>💰 m² Fiyat</option>
+          <option value="amort">⏱ Amortisman Süresi</option>
+          <option value="opp">📉 Fırsat / İndirim</option>
+          <option value="supply">📊 Arz Yoğunluğu</option>
+          <option value="fsbo">👤 FSBO Avı</option>
+        </select>
         <button class="btn" id="btn-heat" type="button">🔥 Isı Haritası</button>
+        <button class="btn" id="btn-sat" type="button" title="Sokak / Uydu görüntüsü">🛰 Uydu</button>
+        <button class="btn" id="btn-tkgm" type="button" title="Seçili noktanın koordinatını kopyalayıp TKGM Parsel Sorgu'yu açar">🏛 TKGM Parsel</button>
         <button class="btn active" id="btn-pins" type="button">📍 Pinler</button>
         <button class="btn" id="btn-present" type="button">✨ Sunum Modu</button>
         <button class="btn gold" id="btn-copy-report" type="button">📋 Ekspertiz Kopyala</button>
@@ -199,11 +217,38 @@
               </select>
             </label>
           </div>
-          <div class="grid-3">
-            <label class="fld">Net / Alan m²
-              <input id="f-sqm" type="number" min="15" max="50000" value="110" />
+          <div class="grid-3 hidden" id="land-filters">
+            <label class="fld">Alan Bandı
+              <select id="f-area">
+                <option value="">Tümü</option>
+                <option value="0-500">0–500 m²</option>
+                <option value="500-2000">500–2.000 m²</option>
+                <option value="2000-10000">2–10 Dönüm</option>
+                <option value="10000+">10+ Dönüm</option>
+              </select>
             </label>
-            <label class="fld">Oda
+            <label class="fld">İmar Durumu
+              <select id="f-zoning">
+                <option value="">Tümü</option>
+                <option value="imarli">İmarlı (Hepsi)</option>
+                <option value="ticari">Ticari İmarlı</option>
+                <option value="sanayi">Sanayi İmarlı</option>
+                <option value="imarsiz">İmarsız / Tarla</option>
+              </select>
+            </label>
+            <label class="fld">Tapu
+              <select id="f-deed">
+                <option value="">Tümü</option>
+                <option value="mustakil">Müstakil</option>
+                <option value="hisseli">Hisseli</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid-3">
+            <label class="fld"><span id="sqm-lbl">Net / Alan m²</span>
+              <input id="f-sqm" type="number" min="15" max="500000" value="110" />
+            </label>
+            <label class="fld res-only" id="wrap-rooms">Oda
               <select id="f-rooms">
                 <option value="">Farketmez</option>
                 <option value="1+0">1+0 / Stüdyo</option>
@@ -214,7 +259,7 @@
                 <option value="5+">5+</option>
               </select>
             </label>
-            <label class="fld">Bina Yaşı
+            <label class="fld res-only" id="wrap-age">Bina Yaşı
               <select id="f-age">
                 <option value="">Belirtilmedi</option>
                 <option value="0">0 Yaş (Sıfır)</option>
@@ -226,7 +271,7 @@
             </label>
           </div>
           <div class="grid-3">
-            <label class="fld">Site İçi
+            <label class="fld res-only" id="wrap-site">Site İçi
               <select id="f-site">
                 <option value="">Farketmez</option>
                 <option value="1">🏢 Evet</option>
@@ -241,6 +286,8 @@
                 <option value="500" selected>500 m</option>
                 <option value="1000">1 km</option>
                 <option value="2000">2 km</option>
+                <option value="5000">5 km</option>
+                <option value="10000">10 km</option>
               </select>
             </label>
             <label class="fld">Dönem
@@ -315,6 +362,12 @@
       <main class="map-pane">
         <div class="map-hint" id="map-hint">👆 Değerlemek istediğiniz konuma haritada tıklayın</div>
         <div id="map"></div>
+        <div id="layer-legend" class="layer-legend hidden">
+          <div id="layer-legend-title" style="font-weight:700;color:#e5c67e;"></div>
+          <div id="layer-legend-bar" class="layer-bar"></div>
+          <div class="layer-labels"><span id="layer-lo"></span><span id="layer-hi"></span></div>
+          <div id="layer-note" style="font-size:10px;color:#94a3b8;"></div>
+        </div>
         <div class="map-legend">
           <span><i class="dot" style="background:#22c55e;"></i>Fırsat</span>
           <span><i class="dot" style="background:#e5c67e;"></i>Piyasa</span>
@@ -342,10 +395,21 @@
     let nbPopulated = false;
 
     const map = L.map("map", { zoomControl: true }).setView([39.4242, 29.9833], 13);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    const osmLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap",
       maxZoom: 19,
     }).addTo(map);
+    const satLayer = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      { attribution: "Tiles &copy; Esri", maxZoom: 19 }
+    );
+    const satLabels = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+      { maxZoom: 19, opacity: 0.9 }
+    );
+    let satOn = false;
+    let currentLayerMode = "price";
+    let cellLayer = L.layerGroup().addTo(map);
 
     let targetMarker = null;
     let radiusCircle = null;
@@ -411,6 +475,8 @@
         map.removeLayer(heatLayer);
         heatLayer = null;
       }
+      cellLayer.clearLayers();
+      renderHeatLayer(points || [], (lastResult && lastResult.nb_cells) || []);
       if (!points || !points.length) return;
 
       if (showPins) {
@@ -430,28 +496,134 @@
             : "";
           const srcLine = presentMode ? "" : `<br/><span style="color:#64748b;">Kaynak: ${srcName}</span>`;
           const distLine = pt.distance_m != null ? ` • ${pt.distance_m} m` : "";
+          const isLandPt = Boolean(lastResult && lastResult.is_land);
+          const landTags = [];
+          if (pt.land_zoning) landTags.push(pt.land_zoning);
+          if (pt.land_deed) landTags.push(pt.land_deed);
+          const landPopup = isLandPt
+            ? ` • ${Number(pt.price_per_sqm * 1000).toLocaleString("tr-TR")} TL/dönüm${landTags.length ? ` • ${esc(landTags.join(" / "))}` : ""}`
+            : (pt.amort_years > 0 ? ` • ⏱ ${pt.amort_years} yıl` : "");
           const pcLine = (pt.price_change && pt.price_change.prev_price)
             ? `<br/><span style="color:${pt.price_change.delta_pct < 0 ? "#16a34a" : "#dc2626"};font-weight:700;">${pt.price_change.delta_pct < 0 ? "📉" : "📈"} ${fmtTL(pt.price_change.prev_price)} → ${fmtTL(pt.price_change.current_price)} (${pt.price_change.delta_pct > 0 ? "+" : ""}${pt.price_change.delta_pct}%)</span>`
             : "";
           m.bindPopup(
             `<b>${esc(presentMode ? (pt.neighborhood + " Emsal") : pt.title)}</b><br/>` +
             `${esc(pt.neighborhood)} • ${pt.sqm} m²${distLine}${pt.price_date ? " • 🗓 " + esc(pt.price_date) : ""}<br/>` +
-            `<b>${fmtTL(pt.price)}</b> (${Number(pt.price_per_sqm).toLocaleString("tr-TR")} TL/m², ${sign})` +
+            `<b>${fmtTL(pt.price)}</b> (${Number(pt.price_per_sqm).toLocaleString("tr-TR")} TL/m², ${sign})${landPopup}` +
             pcLine + srcLine + linkHtml
           );
         });
       }
 
-      if (showHeat && typeof L.heatLayer === "function") {
-        const maxPps = Math.max(...points.map((p) => p.price_per_sqm || 0), 1);
-        const heatData = points.map((p) => [p.lat, p.lng, Math.max(0.25, (p.price_per_sqm || 0) / maxPps)]);
-        heatLayer = L.heatLayer(heatData, {
-          radius: 28,
-          blur: 20,
-          maxZoom: 16,
-          gradient: { 0.25: "#22c55e", 0.55: "#eab308", 0.85: "#f97316", 1.0: "#ef4444" },
-        }).addTo(map);
+    }
+
+    const LAYER_DEFS = {
+      price: { title: "💰 m² Fiyat", lo: "Ucuz", hi: "Pahalı", stops: [[0, "#22c55e"], [0.5, "#eab308"], [1, "#ef4444"]], grad: { 0.25: "#22c55e", 0.55: "#eab308", 0.85: "#f97316", 1.0: "#ef4444" } },
+      amort: { title: "⏱ Amortisman Süresi", lo: "Hızlı (az yıl)", hi: "Yavaş (çok yıl)", stops: [[0, "#22c55e"], [0.5, "#eab308"], [1, "#ef4444"]], grad: { 0.25: "#22c55e", 0.55: "#eab308", 0.85: "#f97316", 1.0: "#ef4444" } },
+      opp: { title: "📉 Fırsat / İndirim", lo: "Az", hi: "Çok fırsat", stops: [[0, "#1e3a8a"], [0.5, "#22c55e"], [1, "#fde047"]], grad: { 0.2: "#1e3a8a", 0.55: "#22c55e", 1.0: "#fde047" } },
+      supply: { title: "📊 Arz Yoğunluğu", lo: "Az ilan", hi: "Yoğun", stops: [[0, "#312e81"], [0.5, "#ec4899"], [1, "#fde047"]], grad: { 0.25: "#312e81", 0.6: "#ec4899", 1.0: "#fde047" } },
+      fsbo: { title: "👤 FSBO Avı (Sahibinden)", lo: "Az", hi: "Çok", stops: [[0, "#164e63"], [0.5, "#06b6d4"], [1, "#a7f3d0"]], grad: { 0.25: "#164e63", 0.6: "#06b6d4", 1.0: "#a7f3d0" } },
+    };
+
+    function hexToRgb(h) {
+      const n = parseInt(h.replace("#", ""), 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    function rampColor(stops, t) {
+      const tt = Math.max(0, Math.min(1, t));
+      for (let i = 0; i < stops.length - 1; i++) {
+        const [a, ca] = stops[i];
+        const [b, cb] = stops[i + 1];
+        if (tt >= a && tt <= b) {
+          const k = b > a ? (tt - a) / (b - a) : 0;
+          const A = hexToRgb(ca);
+          const B = hexToRgb(cb);
+          return `rgb(${Math.round(A[0] + (B[0] - A[0]) * k)},${Math.round(A[1] + (B[1] - A[1]) * k)},${Math.round(A[2] + (B[2] - A[2]) * k)})`;
+        }
       }
+      return stops[stops.length - 1][1];
+    }
+
+    function pointWeight(mode, p) {
+      if (mode === "price") return p.price_per_sqm > 0 ? p.price_per_sqm : null;
+      if (mode === "amort") return p.amort_years > 0 ? p.amort_years : null;
+      if (mode === "opp") {
+        const dealPart = p.delta_pct <= -12 ? 1 : Math.max(0, -p.delta_pct / 12);
+        const dropPart = p.drop_pct < 0 ? Math.min(1, Math.abs(p.drop_pct) / 12) : 0;
+        const s = dealPart * 0.7 + dropPart * 0.6;
+        return s > 0.05 ? s : null;
+      }
+      if (mode === "supply") return 1;
+      if (mode === "fsbo") return p.source === "fsbo" ? 1 : null;
+      return null;
+    }
+
+    function cellValue(mode, c) {
+      if (mode === "price") return c.median_m2 > 0 ? c.median_m2 : null;
+      if (mode === "amort") return c.amort_years > 0 ? c.amort_years : null;
+      if (mode === "opp") { const v = (c.deal_count || 0) + (c.drop_count || 0); return v > 0 ? v : null; }
+      if (mode === "supply") return c.count > 0 ? c.count : null;
+      if (mode === "fsbo") return c.fsbo_count > 0 ? c.fsbo_count : null;
+      return null;
+    }
+
+    function renderHeatLayer(points, cells) {
+      const legend = document.getElementById("layer-legend");
+      if (!showHeat) {
+        legend.classList.add("hidden");
+        return;
+      }
+      const mode = currentLayerMode;
+      const def = LAYER_DEFS[mode] || LAYER_DEFS.price;
+      legend.classList.remove("hidden");
+      document.getElementById("layer-legend-title").textContent = def.title;
+      document.getElementById("layer-lo").textContent = def.lo;
+      document.getElementById("layer-hi").textContent = def.hi;
+      document.getElementById("layer-legend-bar").style.background =
+        `linear-gradient(90deg, ${def.stops.map(([a, c]) => `${c} ${Math.round(a * 100)}%`).join(", ")})`;
+      const noteEl = document.getElementById("layer-note");
+
+      const gpsPts = (points || []).map((p) => ({ p, w: pointWeight(mode, p) })).filter((x) => x.w != null);
+      if (gpsPts.length >= 15 && typeof L.heatLayer === "function") {
+        const maxW = Math.max(...gpsPts.map((x) => x.w), 1e-9);
+        const density = mode === "supply" || mode === "fsbo" || mode === "opp";
+        const data = gpsPts.map((x) => [x.p.lat, x.p.lng, density ? Math.min(1, 0.4 + 0.6 * (x.w / maxW)) : Math.max(0.25, x.w / maxW)]);
+        heatLayer = L.heatLayer(data, { radius: 28, blur: 20, maxZoom: 16, gradient: def.grad }).addTo(map);
+        noteEl.textContent = `GPS'li ${gpsPts.length} ilan ısı katmanı`;
+        return;
+      }
+
+      const vals = (cells || []).map((c) => ({ c, v: cellValue(mode, c) })).filter((x) => x.v != null && x.v > 0);
+      if (!vals.length) {
+        noteEl.textContent = "Bu katman için yeterli veri yok.";
+        return;
+      }
+      const minV = Math.min(...vals.map((x) => x.v));
+      const maxV = Math.max(...vals.map((x) => x.v));
+      vals.forEach(({ c, v }) => {
+        const t = maxV > minV ? (v - minV) / (maxV - minV) : 0.6;
+        const color = rampColor(def.stops, t);
+        const circ = L.circle([c.lat, c.lng], {
+          radius: 260 + Math.min(260, c.count * 18),
+          color,
+          weight: 1.5,
+          fillColor: color,
+          fillOpacity: 0.45,
+        }).addTo(cellLayer);
+        circ.bindTooltip(
+          `<b>${esc(c.neighborhood)}</b> (${c.count} ilan)<br/>${Number(c.median_m2).toLocaleString("tr-TR")} TL/m² (${c.vs_city_pct > 0 ? "+" : ""}${c.vs_city_pct}%)` +
+          `${c.amort_years > 0 ? `<br/>⏱ ${c.amort_years} yıl` : ""}` +
+          `<br/>🔥 Fırsat: ${c.deal_count} • 📉 İndirim: ${c.drop_count}${c.avg_drop_pct ? ` (%${c.avg_drop_pct})` : ""}` +
+          `<br/>👤 FSBO: ${c.fsbo_count}`,
+          { sticky: true }
+        );
+      });
+      noteEl.textContent = "Mahalle düzeyi (GPS'li ilan az; detay çektikçe sokak ısısına geçer)";
+    }
+
+    function fmtM2Line(m2, donum, land) {
+      const a = `${Number(m2).toLocaleString("tr-TR")} TL/m²`;
+      return land && donum ? `${a}<br/>${Number(donum).toLocaleString("tr-TR")} TL/dönüm` : a;
     }
 
     function renderResult(data) {
@@ -491,7 +663,7 @@
         box.innerHTML = `${noteTxt}<div class="muted">Bu filtreler için yeterli emsal bulunamadı. Dönemi <b>Tümü</b> yapabilir veya "Sadece seçili yarıçap" kutusunu kaldırabilirsiniz.</div>`;
         document.getElementById("comp-count").textContent = "0";
         document.getElementById("comps-list").innerHTML = `<div class="muted">Emsal yok.</div>`;
-        renderMapLayers([]);
+        renderMapLayers(data && data.all_map_points ? data.all_map_points : []);
         return;
       }
 
@@ -537,6 +709,7 @@
       ].filter(Boolean).join(" • ");
       const srcPill = presentMode ? "" : `<span class="pill">${srcBits}</span>`;
 
+      const isLandRes = Boolean(data.is_land);
       box.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
           <div class="sec-title">TAHMİNİ DEĞER (${est.sqm} m²)</div>
@@ -546,17 +719,17 @@
           <div class="band-box">
             <div class="band-lbl">🟢 Hızlı Satış</div>
             <div class="band-val">${fmtTL(est.quick_sale_price)}</div>
-            <div class="band-m2">${Number(est.m2_low).toLocaleString("tr-TR")} TL/m²</div>
+            <div class="band-m2">${fmtM2Line(est.m2_low, est.donum_low, isLandRes)}</div>
           </div>
           <div class="band-box mid">
             <div class="band-lbl">🏆 Adil Piyasa</div>
             <div class="band-val">${fmtTL(est.fair_price)}</div>
-            <div class="band-m2">${Number(est.m2_median).toLocaleString("tr-TR")} TL/m²</div>
+            <div class="band-m2">${fmtM2Line(est.m2_median, est.donum_median, isLandRes)}</div>
           </div>
           <div class="band-box">
             <div class="band-lbl">🟠 Liste Üst Bant</div>
             <div class="band-val">${fmtTL(est.list_price)}</div>
-            <div class="band-m2">${Number(est.m2_high).toLocaleString("tr-TR")} TL/m²</div>
+            <div class="band-m2">${fmtM2Line(est.m2_high, est.donum_high, isLandRes)}</div>
           </div>
         </div>
         <div class="pill-row">
@@ -578,8 +751,15 @@
         const srcCls = c.source === "portfolio" ? "src-portfolio" : (c.source === "bank" ? "src-bank" : (c.source === "builder" ? "src-builder" : (c.source === "agency" ? "src-agency" : "src-fsbo")));
         const srcLbl = c.source === "portfolio" ? "Portföy" : (c.source === "bank" ? "Bankadan" : (c.source === "builder" ? "İnşaat" : (c.source === "agency" ? "Ofis" : "FSBO")));
         const distTxt = c.distance_m != null ? `📏 ${c.distance_m} m` : "";
-        const ageTxt = c.age_bucket ? `🏗 ${c.age_bucket} yaş` : "";
-        const siteTxt = c.in_site ? "🏢 Site" : "";
+        const ageTxt = !isLandRes && c.age_bucket ? `🏗 ${c.age_bucket} yaş` : "";
+        const siteTxt = !isLandRes && c.in_site ? "🏢 Site" : "";
+        const zoningMap = { imarli: "İmarlı", ticari: "Ticari İmarlı", sanayi: "Sanayi İmarlı", imarsiz: "İmarsız / Tarla" };
+        const deedMap = { mustakil: "Müstakil Tapu", hisseli: "Hisseli Tapu" };
+        const zTxt = c.land_zoning ? `📐 ${zoningMap[c.land_zoning] || c.land_zoning}` : "";
+        const dTxt = c.land_deed ? `📜 ${deedMap[c.land_deed] || c.land_deed}` : "";
+        const m2Disp = isLandRes
+          ? `${Number(c.price_per_sqm).toLocaleString("tr-TR")} TL/m² (${Number(c.price_per_sqm * 1000).toLocaleString("tr-TR")} TL/dönüm)`
+          : `${Number(c.price_per_sqm).toLocaleString("tr-TR")} TL/m²`;
         const dateTxt = c.price_date ? `🗓 ${c.price_date}` : "";
         const pcBadge = (c.price_change && c.price_change.prev_price)
           ? `<div style="font-size:11px;font-weight:700;color:${c.price_change.delta_pct < 0 ? "#86efac" : "#fca5a5"};">${c.price_change.delta_pct < 0 ? "📉" : "📈"} ${fmtTL(c.price_change.prev_price)} → ${fmtTL(c.price_change.current_price)} (${c.price_change.delta_pct > 0 ? "+" : ""}${c.price_change.delta_pct}%)</div>`
@@ -592,17 +772,17 @@
           <div class="comp-item" onclick="focusComparable(${Number(c.lat || 0)}, ${Number(c.lng || 0)}, '${esc(presentMode ? "" : (c.url || ""))}')">
             <div class="comp-top">
               <span class="comp-price">${fmtTL(c.price)}</span>
-              <span class="comp-m2">${Number(c.price_per_sqm).toLocaleString("tr-TR")} TL/m²</span>
+              <span class="comp-m2">${m2Disp}</span>
             </div>
             ${pcBadge}
             ${inflBadge}
             <div class="comp-title">${esc(titleDisp)}</div>
             <div class="comp-meta">
-              <span>${esc(c.neighborhood || "-")} • ${c.sqm} m² ${c.rooms ? "• " + esc(c.rooms) : ""} ${distTxt}</span>
+              <span>${esc(c.neighborhood || "-")} • ${c.sqm} m² ${!isLandRes && c.rooms ? "• " + esc(c.rooms) : ""} ${distTxt}</span>
               ${presentMode ? "" : `<span class="src-tag ${srcCls}">${srcLbl}</span>`}
             </div>
             <div class="comp-meta">
-              <span>${[ageTxt, siteTxt, c.builder_name ? "🏢 " + esc(c.builder_name) : ""].filter(Boolean).join(" • ")}</span>
+              <span>${[zTxt, dTxt, ageTxt, siteTxt, c.builder_name ? "🏢 " + esc(c.builder_name) : ""].filter(Boolean).join(" • ")}</span>
               <span>${dateTxt}</span>
             </div>
           </div>`;
@@ -619,6 +799,20 @@
       }
     }
 
+    function isLandMode() {
+      const cat = document.getElementById("f-cat").value;
+      const pt = document.getElementById("f-pt").value;
+      return cat === "arsa" || ["Arsa", "Tarla", "Bağ & Bahçe", "Zeytinlik"].includes(pt);
+    }
+
+    function updateFieldModes() {
+      const isLand = isLandMode();
+      document.getElementById("land-filters").classList.toggle("hidden", !isLand);
+      document.querySelectorAll(".res-only").forEach((el) => el.classList.toggle("hidden", isLand));
+      document.getElementById("sqm-lbl").textContent = isLand ? "Arsa / Tarla m²" : "Net / Alan m²";
+      document.getElementById("f-dist-mode").value = isLand ? "straight" : "walking";
+    }
+
     let valAbortCtrl = null;
     async function runValuation() {
       if (!apiKey) {
@@ -632,6 +826,7 @@
       const inflVal = document.getElementById("f-infl").value;
       const inflMode = inflVal === "auto" ? "auto" : (inflVal === "off" ? "off" : "fixed");
       const inflPct = inflMode === "fixed" ? inflVal : "0";
+      const isLand = isLandMode();
       const qs = new URLSearchParams({
         lat: String(selectedLat || 0),
         lng: String(selectedLng || 0),
@@ -641,9 +836,12 @@
         property_category: document.getElementById("f-cat").value,
         property_type: document.getElementById("f-pt").value,
         sqm: document.getElementById("f-sqm").value || "100",
-        rooms: document.getElementById("f-rooms").value,
-        age_bucket: document.getElementById("f-age").value,
-        in_site: document.getElementById("f-site").value,
+        rooms: isLand ? "" : document.getElementById("f-rooms").value,
+        age_bucket: isLand ? "" : document.getElementById("f-age").value,
+        in_site: isLand ? "" : document.getElementById("f-site").value,
+        area_band: isLand ? document.getElementById("f-area").value : "",
+        land_zoning: isLand ? document.getElementById("f-zoning").value : "",
+        land_deed: isLand ? document.getElementById("f-deed").value : "",
         days: document.getElementById("f-days").value,
         source: document.getElementById("f-source").value,
         strict_radius: document.getElementById("f-strict").checked ? "1" : "0",
@@ -743,8 +941,7 @@
       ptSel.innerHTML = opts.map(([v, lbl]) => `<option value="${esc(v)}">${esc(lbl)}</option>`).join("");
       if (preferVal && opts.some(([v]) => v === preferVal)) ptSel.value = preferVal;
       else ptSel.value = opts[0][0];
-      const isLand = cat === "arsa" || ["Arsa", "Tarla", "Bağ & Bahçe", "Zeytinlik"].includes(ptSel.value);
-      document.getElementById("f-dist-mode").value = isLand ? "straight" : "walking";
+      updateFieldModes();
     }
 
     syncSubtypesForCategory("Daire");
@@ -755,10 +952,7 @@
       else runValuation();
     });
     document.getElementById("f-pt").addEventListener("change", () => {
-      const cat = document.getElementById("f-cat").value;
-      const pt = document.getElementById("f-pt").value;
-      const isLand = cat === "arsa" || ["Arsa", "Tarla", "Bağ & Bahçe", "Zeytinlik"].includes(pt);
-      document.getElementById("f-dist-mode").value = isLand ? "straight" : "walking";
+      updateFieldModes();
       if (selectedLat && selectedLng) setTargetPoint(selectedLat, selectedLng, true);
       else runValuation();
     });
@@ -770,7 +964,7 @@
       if (selectedLat && selectedLng) setTargetPoint(selectedLat, selectedLng, true);
       else runValuation();
     });
-    ["f-lt", "f-rooms", "f-age", "f-site", "f-days", "f-nb", "f-source", "f-strict", "f-infl"].forEach((id) => {
+    ["f-lt", "f-rooms", "f-age", "f-site", "f-area", "f-zoning", "f-deed", "f-days", "f-nb", "f-source", "f-strict", "f-infl"].forEach((id) => {
       document.getElementById(id).addEventListener("change", runValuation);
     });
     document.getElementById("f-sqm").addEventListener("input", () => {
@@ -789,10 +983,51 @@
       );
     });
 
+    document.getElementById("f-layer").addEventListener("change", (e) => {
+      currentLayerMode = e.target.value || "price";
+      if (!showHeat) {
+        showHeat = true;
+        document.getElementById("btn-heat").classList.add("active");
+      }
+      if (lastResult) renderMapLayers(lastResult.all_map_points || []);
+      else runValuation();
+    });
+
     document.getElementById("btn-heat").addEventListener("click", (e) => {
       showHeat = !showHeat;
       e.target.classList.toggle("active", showHeat);
       if (lastResult) renderMapLayers(lastResult.all_map_points || []);
+    });
+
+    document.getElementById("btn-sat").addEventListener("click", (e) => {
+      satOn = !satOn;
+      e.target.classList.toggle("active", satOn);
+      if (satOn) {
+        if (map.hasLayer(osmLayer)) map.removeLayer(osmLayer);
+        satLayer.addTo(map);
+        satLabels.addTo(map);
+      } else {
+        if (map.hasLayer(satLayer)) map.removeLayer(satLayer);
+        if (map.hasLayer(satLabels)) map.removeLayer(satLabels);
+        osmLayer.addTo(map);
+      }
+    });
+
+    document.getElementById("btn-tkgm").addEventListener("click", async () => {
+      if (selectedLat && selectedLng) {
+        const coord = `${selectedLat.toFixed(6)}, ${selectedLng.toFixed(6)}`;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(coord);
+          }
+          showToast(`📋 Koordinat (${coord}) kopyalandı — TKGM Parsel Sorgu açılıyor`);
+        } catch {
+          showToast(`🏛 Koordinat: ${coord} — TKGM açılıyor`);
+        }
+      } else {
+        showToast("🏛 TKGM Parsel Sorgu açılıyor...");
+      }
+      window.open("https://parselsorgu.tkgm.gov.tr/", "_blank", "noopener");
     });
 
     document.getElementById("btn-pins").addEventListener("click", (e) => {
@@ -817,14 +1052,15 @@
       const e = lastResult.estimate;
       const ltTxt = document.getElementById("f-lt").selectedOptions[0].textContent;
       const ptTxt = document.getElementById("f-pt").selectedOptions[0].textContent;
+      const dSuffix = (txt, dVal) => (lastResult.is_land && dVal ? ` • ${Number(dVal).toLocaleString("tr-TR")} TL/dönüm` : "");
       const lines = [
         `🏛 *İMZA GYO — HIZLI PİYASA DEĞERLEME ÖZETİ*`,
         `📍 Kapsam: ${lastResult.scope_label} (${lastResult.sample_count} güncel emsal)`,
         `🏠 Nitelik: ${ltTxt} ${ptTxt} • ${e.sqm} m²`,
         ``,
-        `🟢 Hızlı Satış Bandı: *${fmtTL(e.quick_sale_price)}* (${Number(e.m2_low).toLocaleString("tr-TR")} TL/m²)`,
-        `🏆 Adil Piyasa Değeri: *${fmtTL(e.fair_price)}* (${Number(e.m2_median).toLocaleString("tr-TR")} TL/m²)`,
-        `🟠 Liste Üst Bandı: *${fmtTL(e.list_price)}* (${Number(e.m2_high).toLocaleString("tr-TR")} TL/m²)`,
+        `🟢 Hızlı Satış Bandı: *${fmtTL(e.quick_sale_price)}* (${Number(e.m2_low).toLocaleString("tr-TR")} TL/m²${dSuffix("", e.donum_low)})`,
+        `🏆 Adil Piyasa Değeri: *${fmtTL(e.fair_price)}* (${Number(e.m2_median).toLocaleString("tr-TR")} TL/m²${dSuffix("", e.donum_median)})`,
+        `🟠 Liste Üst Bandı: *${fmtTL(e.list_price)}* (${Number(e.m2_high).toLocaleString("tr-TR")} TL/m²${dSuffix("", e.donum_high)})`,
       ];
       if (e.est_rent > 0) {
         lines.push(`🔑 Tahmini Aylık Kira: ${fmtTL(e.est_rent)}${e.amort_years ? ` • Amortisman: ~${e.amort_years} yıl` : ""}`);

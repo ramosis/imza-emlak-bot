@@ -203,7 +203,13 @@ def _extract_age_from_row(row: Dict[str, Any]) -> str:
     return ""
 
 
-def _valid_pps(pps: float, lt: str) -> bool:
+_LAND_TYPES = {"Arsa", "Tarla", "Bağ & Bahçe", "Zeytinlik"}
+
+
+def _valid_pps(pps: float, lt: str, pt: str = "") -> bool:
+    if pt in _LAND_TYPES and lt in ("satilik", "devren_satilik", "kat_karsiligi"):
+        # Tarla/arsa m² fiyatları konuttan çok düşük olabilir (köy tarlası ~30-500 TL/m²)
+        return 10.0 <= pps <= 300_000.0
     if lt == "gunluk_kiralik":
         return 10.0 <= pps <= 2_500.0
     if lt == "kiralik":
@@ -211,6 +217,45 @@ def _valid_pps(pps: float, lt: str) -> bool:
     if lt in ("devren_kiralik", "devren_satilik", "kat_karsiligi"):
         return 500.0 <= pps <= 300_000.0
     return 4_000.0 <= pps <= 300_000.0
+
+
+_AREA_BANDS = {
+    "0-500": (0, 500),
+    "500-2000": (500, 2000),
+    "2000-10000": (2000, 10000),
+    "10000+": (10000, 10**9),
+}
+
+
+def _area_band_ok(sqm: int, band: str) -> bool:
+    rng = _AREA_BANDS.get(str(band or "").strip())
+    if not rng:
+        return True
+    return rng[0] <= int(sqm or 0) < rng[1]
+
+
+def _land_flags(row: Dict[str, Any], pt: str) -> Tuple[str, str]:
+    """Arsa/tarla ilanından imar durumu ('imarli'|'ticari'|'sanayi'|'imarsiz'|'') ve tapu türünü ('mustakil'|'hisseli'|'') çıkarır."""
+    if pt not in _LAND_TYPES:
+        return "", ""
+    blob = tr_norm(
+        f"{row.get('title') or ''} {row.get('zoning_status') or ''} {row.get('description') or ''} {row.get('specs_text') or ''} {row.get('features') or ''}"
+    )
+    deed = ""
+    if "hisseli" in blob:
+        deed = "hisseli"
+    elif re.search(r"mustakil|musatkil|tek tapu|tek parsel", blob):
+        deed = "mustakil"
+    zoning = ""
+    if re.search(r"imarsiz|imar yok|imar disi|tarla vasf|zirai vasf", blob):
+        zoning = "imarsiz"
+    elif re.search(r"sanayi imarli|sanayi imar|sanayi arsa|organize sanayi", blob):
+        zoning = "sanayi"
+    elif re.search(r"ticari imarli|ticari imar|ticari arsa|ticari\+konut", blob):
+        zoning = "ticari"
+    elif re.search(r"imarli|konut imar|villa imar|\bimar\b|kat karsiligi", blob):
+        zoning = "imarli"
+    return zoning, deed
 
 
 def _classify_fsbo_source(row: Dict[str, Any]) -> str:
@@ -283,7 +328,7 @@ def _collect_market_rows(
             continue
         lt = normalize_listing_type(str(d.get("listing_type") or ""), int(d.get("price") or 0)) or "satilik"
         pps = float(d["price"]) / float(sqm)
-        if not _valid_pps(pps, lt):
+        if not _valid_pps(pps, lt, normalize_property_type(str(d.get("property_type") or "Daire"))):
             continue
         nb = normalize_neighborhood(str(d.get("neighborhood") or ""))
         pt = normalize_property_type(str(d.get("property_type") or "Daire"))
@@ -306,6 +351,8 @@ def _collect_market_rows(
                 "pps": round(pps),
                 "age_bucket": _extract_age_from_row(d),
                 "age_fine": _extract_age_fine_from_row(d),
+                "land_zoning": _land_flags(d, pt)[0],
+                "land_deed": _land_flags(d, pt)[1],
                 "in_site": hmeta["in_site"],
                 "builder_name": hmeta["builder_name"],
                 "hooks": hmeta["hooks"],
@@ -330,7 +377,7 @@ def _collect_market_rows(
         blob = f"{d.get('listing_url') or ''} {d.get('title') or ''} {d.get('specs_text') or ''}"
         lt = normalize_listing_type(blob, int(d.get("price") or 0)) or "satilik"
         pps = float(d["price"]) / float(sqm)
-        if not _valid_pps(pps, lt):
+        if not _valid_pps(pps, lt, normalize_property_type(str(d.get("property_type") or "Daire"))):
             continue
         nb = normalize_neighborhood(str(d.get("neighborhood_std") or d.get("neighborhood") or ""))
         if not nb and d.get("district"):
@@ -362,6 +409,8 @@ def _collect_market_rows(
                 "pps": round(pps),
                 "age_bucket": _extract_age_from_row(d),
                 "age_fine": _extract_age_fine_from_row(d),
+                "land_zoning": _land_flags(d, pt)[0],
+                "land_deed": _land_flags(d, pt)[1],
                 "in_site": hmeta["in_site"],
                 "builder_name": hmeta["builder_name"],
                 "hooks": hmeta["hooks"],
@@ -438,7 +487,7 @@ def evaluate_item_vs_market(
     blob = f"{item.get('listing_type') or ''} {item.get('listing_url') or item.get('url') or ''} {item.get('title') or ''}"
     lt = normalize_listing_type(blob, price) or "satilik"
     pps = float(price) / float(sqm)
-    if not _valid_pps(pps, lt):
+    if not _valid_pps(pps, lt, normalize_property_type(str(item.get("property_type") or "Daire"))):
         return None
     nb = normalize_neighborhood(
         str(item.get("neighborhood_std") or item.get("neighborhood") or "")
@@ -1033,6 +1082,76 @@ def _apply_inflation_to_row(item: Dict[str, Any], monthly_pct: float, today_date
     return item["inflation_adj_pct"] > 0
 
 
+def _rent_medians(rent_pool: List[Dict[str, Any]]) -> Tuple[Dict[str, int], int]:
+    by_nb: Dict[str, List[int]] = {}
+    city_vals: List[int] = []
+    for rr in rent_pool:
+        if rr["pps"] <= 0:
+            continue
+        city_vals.append(rr["pps"])
+        if rr.get("neighborhood"):
+            by_nb.setdefault(rr["neighborhood"], []).append(rr["pps"])
+    nb_med = {k: int(round(median(v))) for k, v in by_nb.items() if len(v) >= 2}
+    city_med = int(round(median(city_vals))) if city_vals else 0
+    return nb_med, city_med
+
+
+def _amort_years_for(pps: float, nb: str, rent_nb: Dict[str, int], rent_city: int, lt_f: str) -> float:
+    if lt_f != "satilik" or pps <= 0:
+        return 0.0
+    rm = rent_nb.get(nb) or rent_city
+    if not rm:
+        return 0.0
+    return min(99.0, round(float(pps) / (rm * 12.0), 1))
+
+
+def _build_nb_cells(
+    pool: List[Dict[str, Any]],
+    rent_nb: Dict[str, int],
+    rent_city: int,
+    lt_f: str,
+    pc_for: Any,
+) -> List[Dict[str, Any]]:
+    """Mahalle düzeyinde harita katman metrikleri (GPS'li ilan az iken bile 5'li ısı haritasını besler)."""
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for x in pool:
+        nb = x.get("neighborhood")
+        if nb:
+            groups.setdefault(nb, []).append(x)
+    all_pps = [x["pps"] for x in pool if x["pps"] > 0]
+    pool_med = int(round(median(all_pps))) if all_pps else 0
+    cells: List[Dict[str, Any]] = []
+    for nb, grp in groups.items():
+        center = KUTAHYA_NEIGHBORHOOD_CENTERS.get(nb)
+        vals = [g["pps"] for g in grp if g["pps"] > 0]
+        if not center or not vals:
+            continue
+        med = int(round(median(vals)))
+        drops: List[int] = []
+        for g in grp:
+            pc = pc_for(g)
+            if pc and int(pc.get("delta_pct") or 0) < 0:
+                drops.append(int(pc["delta_pct"]))
+        deal_count = sum(1 for g in grp if pool_med > 0 and g["pps"] <= pool_med * 0.88)
+        cells.append(
+            {
+                "neighborhood": nb,
+                "lat": center[0],
+                "lng": center[1],
+                "count": len(grp),
+                "median_m2": med,
+                "vs_city_pct": int(round(((med - pool_med) / float(pool_med)) * 100.0)) if pool_med > 0 else 0,
+                "amort_years": _amort_years_for(med, nb, rent_nb, rent_city, lt_f),
+                "fsbo_count": sum(1 for g in grp if g["source"] == "fsbo"),
+                "deal_count": deal_count,
+                "drop_count": len(drops),
+                "avg_drop_pct": int(round(sum(drops) / len(drops))) if drops else 0,
+            }
+        )
+    cells.sort(key=lambda c: -c["count"])
+    return cells
+
+
 def valuate_property(
     db_obj: Any,
     lat: float = 0.0,
@@ -1053,6 +1172,9 @@ def valuate_property(
     distance_mode: str = "straight",
     inflation_monthly_pct: float = 0.0,
     inflation_mode: str = "fixed",
+    area_band: str = "",
+    land_zoning: str = "",
+    land_deed: str = "",
     isochrone_override: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
@@ -1136,6 +1258,17 @@ def valuate_property(
             rent_pool.append(rr)
         if r["listing_type"] != lt_f:
             continue
+        if not _area_band_ok(r["sqm"], area_band):
+            continue
+        if land_zoning:
+            rz = r.get("land_zoning") or ""
+            if land_zoning == "imarli":
+                if rz not in ("imarli", "ticari", "sanayi"):
+                    continue
+            elif rz != land_zoning:
+                continue
+        if land_deed and (r.get("land_deed") or "") != land_deed:
+            continue
         item = dict(r)
         if eff_infl_mode == "auto":
             _adjust_row_auto(item)
@@ -1146,6 +1279,24 @@ def valuate_property(
         else:
             item["distance_m"] = None
         pool.append(item)
+
+    is_land = cat_f == "arsa" or pt_f in _LAND_TYPES
+    rent_nb_med, rent_city_med = _rent_medians(rent_pool)
+
+    # Fiyat geçmişi değişimlerini toplu çek (FSBO + Ofis + İnşaat + Banka -> 'fsbo', Portföy -> 'property')
+    fsbo_pc = db_obj.get_price_change_map(
+        "fsbo", [x["id"] for x in pool if x["source"] != "portfolio"]
+    )
+    prop_pc = db_obj.get_price_change_map(
+        "property", [x["id"] for x in pool if x["source"] == "portfolio"]
+    )
+
+    def _pc_for(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if item["source"] == "portfolio":
+            return prop_pc.get(item["id"])
+        return fsbo_pc.get(item["id"])
+
+    nb_cells = _build_nb_cells(pool, rent_nb_med, rent_city_med, lt_f, _pc_for)
 
     # Kademeli kapsam seçimi (Yürüyüş Poligonu / Yarıçap -> Tıklanan Mahalle -> Geniş Yarıçap -> Kütahya Geneli)
     selected: List[Dict[str, Any]] = []
@@ -1228,11 +1379,52 @@ def valuate_property(
             selected = room_sub
             scope_label = f"{scope_label} • {rooms}"
 
+    if is_land and (land_zoning or land_deed):
+        scope_note = (scope_note + " ").lstrip() + "İmar/tapu bilgisi belirtmeyen ilanlar bu filtrede dışında kalır."
+
     pps_vals = sorted(x["pps"] for x in selected if x["pps"] > 0)
     if not pps_vals:
+        pool_pps = [x["pps"] for x in pool if x["pps"] > 0]
+        pool_med = int(round(median(pool_pps))) if pool_pps else 0
+        fallback_pts = []
+        for x in pool:
+            if 35.0 <= x["lat"] <= 43.0 and 25.0 <= x["lng"] <= 46.0:
+                d_pct = int(round(((x["pps"] - pool_med) / float(pool_med)) * 100.0)) if pool_med > 0 else 0
+                band = "deal" if d_pct <= -12 else ("high" if d_pct >= 15 else "fair")
+                pc = _pc_for(x)
+                fallback_pts.append(
+                    {
+                        "id": x["id"],
+                        "source": x["source"],
+                        "title": x["title"][:80],
+                        "neighborhood": x["neighborhood"],
+                        "price": x["price"],
+                        "sqm": x["sqm"],
+                        "price_per_sqm": x["pps"],
+                        "price_date": x.get("price_date") or "",
+                        "price_change": pc,
+                        "age_bucket": x["age_bucket"],
+                        "in_site": x["in_site"],
+                        "lat": x["lat"],
+                        "lng": x["lng"],
+                        "distance_m": x["distance_m"],
+                        "in_scope": False,
+                        "band": band,
+                        "delta_pct": d_pct,
+                        "amort_years": _amort_years_for(x["pps"], x.get("neighborhood") or "", rent_nb_med, rent_city_med, lt_f),
+                        "drop_pct": int(pc.get("delta_pct") or 0) if pc and int(pc.get("delta_pct") or 0) < 0 else 0,
+                        "land_zoning": x.get("land_zoning") or "",
+                        "land_deed": x.get("land_deed") or "",
+                        "url": x.get("url") or "",
+                    }
+                )
+                if len(fallback_pts) >= 400:
+                    break
         return {
             "ok": True,
             "has_estimate": False,
+            "is_land": is_land,
+            "nb_cells": nb_cells,
             "scope": scope,
             "scope_label": scope_label,
             "scope_note": scope_note,
@@ -1246,7 +1438,7 @@ def valuate_property(
             "estimate": {},
             "adjustments": [],
             "comparables": [],
-            "all_map_points": [],
+            "all_map_points": fallback_pts,
             "neighborhoods": sorted({x["neighborhood"] for x in pool if x.get("neighborhood")}),
         }
 
@@ -1254,12 +1446,12 @@ def valuate_property(
     base_med = _percentile(pps_vals, 0.50)
     base_p75 = _percentile(pps_vals, 0.75)
 
-    # Şeffaf bina yaşı ve site içi düzeltme çarpanları (yalnızca seçili kümede temsil azsa uygula)
+    # Şeffaf bina yaşı ve site içi düzeltme çarpanları (yalnızca konut/işyerinde, seçili kümede temsil azsa uygula)
     adjustments: List[Dict[str, Any]] = []
     mult = 1.0
     city_med = int(round(median(x["pps"] for x in pool))) if pool else base_med
 
-    if age_bucket in AGE_BUCKET_LABELS:
+    if not is_land and age_bucket in AGE_BUCKET_LABELS:
         sel_age_ratio = sum(1 for x in selected if _matches_age_filter(x, age_bucket)) / max(1, len(selected))
         age_pool = [x["pps"] for x in pool if _matches_age_filter(x, age_bucket)]
         if sel_age_ratio < 0.6 and len(age_pool) >= 3 and city_med > 0:
@@ -1270,7 +1462,7 @@ def valuate_property(
                 mult *= 1.0 + (capped / 100.0)
                 adjustments.append({"label": f"Bina Yaşı ({AGE_BUCKET_LABELS[age_bucket]})", "pct": capped})
 
-    if in_site in ("1", "0"):
+    if not is_land and in_site in ("1", "0"):
         want_site = in_site == "1"
         sel_site_ratio = sum(1 for x in selected if bool(x.get("in_site")) == want_site) / max(1, len(selected))
         site_vals = [x["pps"] for x in pool if x.get("in_site")]
@@ -1330,19 +1522,6 @@ def valuate_property(
     )
     selected_ids = {(x["source"], x["id"]) for x in selected}
 
-    # Fiyat geçmişi değişimlerini toplu çek (FSBO + Ofis + İnşaat + Banka -> 'fsbo', Portföy -> 'property')
-    fsbo_pc = db_obj.get_price_change_map(
-        "fsbo", [x["id"] for x in pool if x["source"] != "portfolio"]
-    )
-    prop_pc = db_obj.get_price_change_map(
-        "property", [x["id"] for x in pool if x["source"] == "portfolio"]
-    )
-
-    def _pc_for(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        if item["source"] == "portfolio":
-            return prop_pc.get(item["id"])
-        return fsbo_pc.get(item["id"])
-
     drop_pcts = [
         int(pc["delta_pct"])
         for x in selected
@@ -1372,6 +1551,8 @@ def valuate_property(
             "age_bucket": x["age_bucket"],
             "in_site": x["in_site"],
             "builder_name": x["builder_name"],
+            "land_zoning": x.get("land_zoning") or "",
+            "land_deed": x.get("land_deed") or "",
             "lat": x["lat"],
             "lng": x["lng"],
             "distance_m": x["distance_m"],
@@ -1405,6 +1586,10 @@ def valuate_property(
                     "in_scope": (x["source"], x["id"]) in selected_ids,
                     "band": band,
                     "delta_pct": d_pct,
+                    "amort_years": _amort_years_for(x["pps"], x.get("neighborhood") or "", rent_nb_med, rent_city_med, lt_f),
+                    "drop_pct": int((_pc_for(x) or {}).get("delta_pct") or 0) if int(((_pc_for(x) or {}).get("delta_pct")) or 0) < 0 else 0,
+                    "land_zoning": x.get("land_zoning") or "",
+                    "land_deed": x.get("land_deed") or "",
                     "url": x.get("url") or "",
                 }
             )
@@ -1414,6 +1599,8 @@ def valuate_property(
     def _round_price(v: float) -> int:
         if lt_f == "kiralik":
             return int(round(v / 500.0) * 500)
+        if v < 1_000_000:
+            return int(round(v / 1_000.0) * 1_000)
         return int(round(v / 10_000.0) * 10_000)
 
     return {
@@ -1427,6 +1614,8 @@ def valuate_property(
         "isochrone_geojson": isochrone_geom,
         "inflation_monthly_pct": eff_infl,
         "inflation_adjusted_count": infl_adj_count,
+        "is_land": is_land,
+        "nb_cells": nb_cells,
         "sample_count": n_cnt,
         "source_counts": {
             "fsbo": sum(1 for x in selected if x["source"] == "fsbo"),
@@ -1441,6 +1630,9 @@ def valuate_property(
             "m2_low": adj_p25,
             "m2_median": adj_med,
             "m2_high": adj_p75,
+            "donum_low": adj_p25 * 1000,
+            "donum_median": adj_med * 1000,
+            "donum_high": adj_p75 * 1000,
             "quick_sale_price": _round_price(adj_p25 * eff_sqm),
             "fair_price": _round_price(adj_med * eff_sqm),
             "list_price": _round_price(adj_p75 * eff_sqm),

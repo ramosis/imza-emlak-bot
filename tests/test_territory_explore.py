@@ -242,6 +242,136 @@ class TerritoryExploreTests(unittest.TestCase):
         self.assertEqual(res_infl["comparables"][0]["raw_price"] in (2_000_000, 2_200_000), True)
         self.assertGreater(res_infl["comparables"][0]["inflation_adj_pct"], 15)
 
+    def test_land_valuation_donum_zoning_deed_and_heatmap_nb_cells(self):
+        from datetime import datetime
+        from services.market_analytics import valuate_property
+
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.db.connect() as conn:
+            # 1) Tarla (düşük TL/m²: 200 TL/m² -> eskiden <4000 TL/m² filtresi eliyordu!)
+            conn.execute(
+                """
+                INSERT INTO fsbo_leads (
+                    title, owner_name, district, neighborhood, neighborhood_std, property_type,
+                    price, price_updated_at, gross_sqm, net_sqm, lat, lng,
+                    description, listing_url, seller_type, status, created_at
+                ) VALUES (?, 'Köy Sahibi', ?, ?, ?, 'Tarla', ?, ?, 5000, 5000, 39.4240, 29.9840, ?, ?, 'Sahibinden', 'yeni', ?)
+                """,
+                (
+                    "Alipaşa Yakını 5 Dönüm Müstakil Tarla",
+                    "Merkez / Alipaşa Mah.",
+                    "Alipaşa",
+                    "Alipaşa",
+                    1_000_000,
+                    now,
+                    "Müstakil tapu kadastro yolu var imarsız tarla",
+                    "https://www.sahibinden.com/ilan/emlak-arsa-satilik-tarla-88000001/detay",
+                    now,
+                ),
+            )
+            # 2) İmarlı Arsa (küçük m² bandı, farklı imar)
+            conn.execute(
+                """
+                INSERT INTO fsbo_leads (
+                    title, owner_name, district, neighborhood, neighborhood_std, property_type,
+                    price, price_updated_at, gross_sqm, net_sqm, lat, lng,
+                    description, listing_url, seller_type, status, created_at
+                ) VALUES (?, 'Arsa Sahibi', ?, ?, ?, 'Arsa', ?, ?, 400, 400, 39.4235, 29.9835, ?, ?, 'Sahibinden', 'yeni', ?)
+                """,
+                (
+                    "Alipaşa Konut İmarlı Arsa",
+                    "Merkez / Alipaşa Mah.",
+                    "Alipaşa",
+                    "Alipaşa",
+                    2_400_000,
+                    now,
+                    "Tek tapu müstakil konut imarlı arsa",
+                    "https://www.sahibinden.com/ilan/emlak-arsa-satilik-arsa-88000002/detay",
+                    now,
+                ),
+            )
+            # 3) Hisseli Tarla
+            conn.execute(
+                """
+                INSERT INTO fsbo_leads (
+                    title, owner_name, district, neighborhood, neighborhood_std, property_type,
+                    price, price_updated_at, gross_sqm, net_sqm, lat, lng,
+                    description, listing_url, seller_type, status, created_at
+                ) VALUES (?, 'Hissedar', ?, ?, ?, 'Tarla', ?, ?, 6000, 6000, 39.4210, 29.9860, ?, ?, 'Emlak Ofisi', 'emlak_ofisi', ?)
+                """,
+                (
+                    "Cumhuriyet Tarla Hisseli",
+                    "Merkez / Cumhuriyet Mah.",
+                    "Cumhuriyet",
+                    "Cumhuriyet",
+                    600_000,
+                    now,
+                    "Hisseli tapu tarla",
+                    "https://www.sahibinden.com/ilan/emlak-arsa-satilik-tarla-88000003/detay",
+                    now,
+                ),
+            )
+            # 4) Satılık + Kiralık konut (amortisman & nb_cells katmanları için)
+            for idx, (lt_slug, price) in enumerate([("satilik", 3_000_000), ("kiralik", 15_000), ("kiralik", 15_000)], start=1):
+                conn.execute(
+                    """
+                    INSERT INTO fsbo_leads (
+                        title, owner_name, district, neighborhood, neighborhood_std, property_type,
+                        price, price_updated_at, gross_sqm, net_sqm, lat, lng,
+                        listing_url, seller_type, status, created_at
+                    ) VALUES (?, 'Ev Sahibi', ?, ?, ?, 'Daire', ?, ?, 110, 100, 39.4235, 29.9835, ?, 'Sahibinden', 'yeni', ?)
+                    """,
+                    (
+                        f"{lt_slug.title()} Alipaşa Daire {idx}",
+                        "Merkez / Alipaşa Mah.",
+                        "Alipaşa",
+                        "Alipaşa",
+                        price,
+                        now,
+                        f"https://www.sahibinden.com/ilan/emlak-konut-{lt_slug}-daire-8800001{idx}/detay",
+                        now,
+                    ),
+                )
+
+        # Arsa/Tarla filtresi: tüm arsa+tarlalar içinden sadece 2-10 Dönüm + Müstakil + İmarsız seç -> yalnızca 1. tarla gelmeli (200 TL/m², 200.000 TL/dönüm)
+        res_tarla = valuate_property(
+            self.db,
+            listing_type="satilik",
+            property_category="arsa",
+            property_type="tumu",
+            sqm=5000,
+            days=0,
+            area_band="2000-10000",
+            land_zoning="imarsiz",
+            land_deed="mustakil",
+        )
+        self.assertTrue(res_tarla["has_estimate"])
+        self.assertTrue(res_tarla["is_land"])
+        self.assertEqual(res_tarla["sample_count"], 1)
+        self.assertEqual(res_tarla["estimate"]["m2_median"], 200)
+        self.assertEqual(res_tarla["estimate"]["donum_median"], 200_000)
+        self.assertEqual(res_tarla["comparables"][0]["land_zoning"], "imarsiz")
+        self.assertEqual(res_tarla["comparables"][0]["land_deed"], "mustakil")
+
+        # Konut nb_cells katmanı: Alipaşa için amortisman (30.000 / (150*12) = 16.7 yıl) & fsbo_count dolmalı
+        res_konut = valuate_property(
+            self.db,
+            lat=39.4235,
+            lng=29.9835,
+            listing_type="satilik",
+            property_category="konut",
+            property_type="Daire",
+            sqm=100,
+            days=0,
+        )
+        self.assertTrue(res_konut["has_estimate"])
+        self.assertFalse(res_konut["is_land"])
+        alipasa_cells = [c for c in res_konut["nb_cells"] if c["neighborhood"] == "Alipaşa"]
+        self.assertEqual(len(alipasa_cells), 1)
+        self.assertGreater(alipasa_cells[0]["amort_years"], 10.0)
+        self.assertEqual(alipasa_cells[0]["fsbo_count"], 1)
+        self.assertGreater(res_konut["all_map_points"][0]["amort_years"], 10.0)
+
 
 if __name__ == "__main__":
     unittest.main()
