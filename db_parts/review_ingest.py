@@ -158,7 +158,14 @@ class ReviewIngestMixin:
 
         with self.connect() as conn:
             existing = self._find_fsbo_by_url_or_ext(conn, url, ext_id)
-            is_inactive = bool(data.get("is_inactive")) or "yayinda degil" in tr_norm(seller_type_in)
+            title_norm_chk = tr_norm(title_in)
+            is_inactive = (
+                bool(data.get("is_inactive"))
+                or "yayinda degil" in tr_norm(seller_type_in)
+                or "aradiginiz sayfa artik bulunamiyor" in title_norm_chk
+                or "aradiginiz sayfa bulunamadi" in title_norm_chk
+                or "ilan yayinda degil" in title_norm_chk
+            )
             if is_inactive:
                 if not existing:
                     return {}, False

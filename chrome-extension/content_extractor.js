@@ -111,6 +111,9 @@
       "yayindan kaldirilmistir",
       "yayindan kaldirildi",
       "aradiginiz ilan bulunamadi",
+      "aradiginiz sayfa artik bulunamiyor",
+      "aradiginiz sayfa bulunamadi",
+      "sayfa artik bulunamiyor",
       "ilan aktif degildir",
       "benzer ilanlara asagidan ulasabilirsiniz",
     ];
