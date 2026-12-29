@@ -75,6 +75,9 @@ function isItemComplete(it) {
 }
 
 function passesFilter(item) {
+  if ((currentMode === "missing_fsbo" || currentMode === "missing_agency") && isItemComplete(item)) {
+    return false;
+  }
   if (currentMode === "page" && onlyFsbo && isAgencyItem(item)) {
     return false;
   }
