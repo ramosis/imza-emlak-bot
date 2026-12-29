@@ -171,7 +171,7 @@
       <aside class="sidebar">
         <div class="card">
           <div class="sec-title">1. Değerlenecek Mülk</div>
-          <div class="grid-2">
+          <div class="grid-3">
             <label class="fld">İşlem Türü
               <select id="f-lt">
                 <option value="satilik" selected>Satılık</option>
@@ -182,23 +182,20 @@
                 <option value="kat_karsiligi">Kat Karşılığı</option>
               </select>
             </label>
+            <label class="fld">Üst Kategori
+              <select id="f-cat">
+                <option value="konut" selected>🏠 Konut</option>
+                <option value="is_yeri">🏢 İş Yeri</option>
+                <option value="arsa">🌿 Arsa / Tarla</option>
+                <option value="bina">🏗 Bina (Komple)</option>
+                <option value="turistik_tesis">🏨 Turistik Tesis</option>
+                <option value="devre_mulk">🗓 Devre Mülk</option>
+                <option value="all">Tümü (Hepsi)</option>
+              </select>
+            </label>
             <label class="fld">Mülk Tipi
               <select id="f-pt">
                 <option value="Daire" selected>Daire</option>
-                <option value="Rezidans">Rezidans</option>
-                <option value="Villa">Villa</option>
-                <option value="Müstakil Ev">Müstakil Ev</option>
-                <option value="Bina">Bina (Komple)</option>
-                <option value="Dükkan & Mağaza">Dükkan &amp; Mağaza</option>
-                <option value="İş Yeri">İş Yeri</option>
-                <option value="Fabrika & Atölye">Fabrika &amp; Atölye</option>
-                <option value="Depo">Depo</option>
-                <option value="Arsa">Arsa</option>
-                <option value="Tarla">Tarla</option>
-                <option value="Bağ & Bahçe">Bağ &amp; Bahçe</option>
-                <option value="Turistik Tesis">Turistik Tesis</option>
-                <option value="Devre Mülk">Devre Mülk</option>
-                <option value="tumu">Tip: Tümü</option>
               </select>
             </label>
           </div>
@@ -635,6 +632,7 @@
         radius_m: document.getElementById("f-radius").value,
         neighborhood: document.getElementById("f-nb").value,
         listing_type: document.getElementById("f-lt").value,
+        property_category: document.getElementById("f-cat").value,
         property_type: document.getElementById("f-pt").value,
         sqm: document.getElementById("f-sqm").value || "100",
         rooms: document.getElementById("f-rooms").value,
@@ -686,9 +684,72 @@
       runValuation();
     });
 
+    const CAT_SUBTYPES = {
+      konut: [
+        ["Daire", "Daire"],
+        ["tumu", "Tüm Konutlar"],
+        ["Rezidans", "Rezidans"],
+        ["Villa", "Villa"],
+        ["Müstakil Ev", "Müstakil Ev"],
+        ["Yazlık", "Yazlık"],
+        ["Bungalov", "Bungalov"],
+        ["Prefabrik Ev", "Prefabrik Ev"],
+        ["Çiftlik Evi", "Çiftlik Evi"],
+        ["Köşk & Konak", "Köşk & Konak"],
+        ["Kooperatif", "Kooperatif"],
+      ],
+      is_yeri: [
+        ["tumu", "Tüm İş Yerleri"],
+        ["Dükkan & Mağaza", "Dükkan & Mağaza"],
+        ["İş Yeri", "Ofis / Büro / İş Yeri"],
+        ["Fabrika & Atölye", "Fabrika & Atölye"],
+        ["Depo", "Depo / Antrepo"],
+      ],
+      arsa: [
+        ["tumu", "Tüm Arsa & Tarlalar"],
+        ["Arsa", "Arsa"],
+        ["Tarla", "Tarla"],
+        ["Bağ & Bahçe", "Bağ & Bahçe"],
+        ["Zeytinlik", "Zeytinlik"],
+      ],
+      bina: [["Bina", "Bina (Komple)"]],
+      turistik_tesis: [["Turistik Tesis", "Turistik Tesis"]],
+      devre_mulk: [["Devre Mülk", "Devre Mülk"]],
+      all: [
+        ["tumu", "Tümü"],
+        ["Daire", "Daire"],
+        ["Villa", "Villa"],
+        ["Müstakil Ev", "Müstakil Ev"],
+        ["Dükkan & Mağaza", "Dükkan & Mağaza"],
+        ["İş Yeri", "İş Yeri"],
+        ["Arsa", "Arsa"],
+        ["Tarla", "Tarla"],
+        ["Bina", "Bina (Komple)"],
+      ],
+    };
+
+    function syncSubtypesForCategory(preferVal = "") {
+      const cat = document.getElementById("f-cat").value;
+      const ptSel = document.getElementById("f-pt");
+      const opts = CAT_SUBTYPES[cat] || CAT_SUBTYPES.all;
+      ptSel.innerHTML = opts.map(([v, lbl]) => `<option value="${esc(v)}">${esc(lbl)}</option>`).join("");
+      if (preferVal && opts.some(([v]) => v === preferVal)) ptSel.value = preferVal;
+      else ptSel.value = opts[0][0];
+      const isLand = cat === "arsa" || ["Arsa", "Tarla", "Bağ & Bahçe", "Zeytinlik"].includes(ptSel.value);
+      document.getElementById("f-dist-mode").value = isLand ? "straight" : "walking";
+    }
+
+    syncSubtypesForCategory("Daire");
+
+    document.getElementById("f-cat").addEventListener("change", () => {
+      syncSubtypesForCategory();
+      if (selectedLat && selectedLng) setTargetPoint(selectedLat, selectedLng, true);
+      else runValuation();
+    });
     document.getElementById("f-pt").addEventListener("change", () => {
+      const cat = document.getElementById("f-cat").value;
       const pt = document.getElementById("f-pt").value;
-      const isLand = ["Arsa", "Tarla", "Bağ & Bahçe"].includes(pt);
+      const isLand = cat === "arsa" || ["Arsa", "Tarla", "Bağ & Bahçe", "Zeytinlik"].includes(pt);
       document.getElementById("f-dist-mode").value = isLand ? "straight" : "walking";
       if (selectedLat && selectedLng) setTargetPoint(selectedLat, selectedLng, true);
       else runValuation();

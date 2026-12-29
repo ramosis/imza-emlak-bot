@@ -139,6 +139,18 @@ _PROPERTY_TYPE_RULES = [
     ("Daire", ("daire", "konut")),
 ]
 
+PROPERTY_CATEGORY_GROUPS = {
+    "konut": {
+        "Daire", "Rezidans", "Villa", "Müstakil Ev", "Yazlık",
+        "Bungalov", "Prefabrik Ev", "Çiftlik Evi", "Köşk & Konak", "Yalı", "Kooperatif",
+    },
+    "is_yeri": {"Dükkan & Mağaza", "İş Yeri", "Fabrika & Atölye", "Depo"},
+    "arsa": {"Arsa", "Tarla", "Bağ & Bahçe", "Zeytinlik"},
+    "bina": {"Bina"},
+    "turistik_tesis": {"Turistik Tesis"},
+    "devre_mulk": {"Devre Mülk"},
+}
+
 _ROOMS_ALIASES = {
     "studio": "1+0",
     "studyo": "1+0",
@@ -246,6 +258,10 @@ def normalize_property_type(raw_or_blob: str, default: str = "Daire") -> str:
     norm = tr_norm(raw_or_blob)
     if not norm:
         return default
+    # 0. Tam kanonik tip adı eşleşmesi (ör. 'Bina' -> 'Bina', 'Daire'ye düşmesin!)
+    for canonical, _ in _PROPERTY_TYPE_RULES:
+        if norm == tr_norm(canonical):
+            return canonical
     # 1. URL kategori önceliği: Sahibinden ana kategori yolundan kesin tip ayrımı
     if "/ilan/emlak-turistik-tesis-" in norm or "/emlak-turistik-tesis" in norm:
         return "Turistik Tesis"

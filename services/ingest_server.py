@@ -1106,6 +1106,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     radius_m=_pi("radius_m", 500),
                     neighborhood=((qs.get("neighborhood") or [""])[0] or "").strip(),
                     listing_type=((qs.get("listing_type") or ["satilik"])[0] or "satilik").strip(),
+                    property_category=((qs.get("property_category") or [""])[0] or "").strip(),
                     property_type=((qs.get("property_type") or ["Daire"])[0] or "Daire").strip(),
                     sqm=_pi("sqm", 100),
                     rooms=((qs.get("rooms") or [""])[0] or "").strip(),

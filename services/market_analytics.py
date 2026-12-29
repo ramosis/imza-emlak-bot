@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from services.hook_extractor import extract_listing_hooks
 from services.normalizer import (
+    PROPERTY_CATEGORY_GROUPS,
     normalize_listing_type,
     normalize_neighborhood,
     normalize_property_type,
@@ -1008,6 +1009,7 @@ def valuate_property(
     radius_m: int = 500,
     neighborhood: str = "",
     listing_type: str = "satilik",
+    property_category: str = "",
     property_type: str = "Daire",
     sqm: int = 100,
     rooms: str = "",
@@ -1035,7 +1037,9 @@ def valuate_property(
     eff_infl = 0.0 if eff_infl_mode == "off" else max(0.0, min(15.0, float(inflation_monthly_pct or 0.0)))
     req_dist_mode = "walking" if str(distance_mode or "").strip().lower() == "walking" else "straight"
     lt_f = normalize_listing_type(listing_type) or "satilik"
-    pt_f = normalize_property_type(property_type) if property_type and tr_norm(property_type) != "tumu" else ""
+    cat_f = tr_norm(property_category).replace(" ", "_") if property_category else ""
+    cat_allowed = PROPERTY_CATEGORY_GROUPS.get(cat_f) if cat_f and cat_f not in ("all", "tumu") else None
+    pt_f = normalize_property_type(property_type) if property_type and tr_norm(property_type) not in ("tumu", "all") else ""
     nb_f = normalize_neighborhood(neighborhood) if neighborhood else ""
     has_coord = 35.0 <= float(lat or 0) <= 43.0 and 25.0 <= float(lng or 0) <= 46.0
 
@@ -1088,6 +1092,8 @@ def valuate_property(
     pool: List[Dict[str, Any]] = []
     rent_pool: List[Dict[str, Any]] = []
     for r in all_rows:
+        if cat_allowed is not None and r["property_type"] not in cat_allowed:
+            continue
         if pt_f and r["property_type"] != pt_f:
             continue
         if r["listing_type"] == "kiralik":
