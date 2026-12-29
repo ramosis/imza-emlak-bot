@@ -114,7 +114,7 @@ class ReviewIngestMixin:
             params,
         ).fetchone()
 
-    def upsert_fsbo_ingest(self, data: Dict[str, Any]) -> tuple[Dict[str, Any], bool]:
+    def upsert_fsbo_ingest(self, data: Dict[str, Any], defer_est: bool = False) -> tuple[Dict[str, Any], bool]:
         """Tarayıcı eklentisinden veya sohbetten gelen ilanı doğrudan fsbo_leads'e yazar/günceller."""
         now = datetime.now().isoformat(timespec="seconds")
         raw_url = str(data.get("url") or data.get("listing_url") or "").strip()
@@ -349,9 +349,12 @@ class ReviewIngestMixin:
                     out_row = dict(row)
                 else:
                     out_row = ex
-                need_est = any(
-                    k in updates for k in ("price", "net_sqm", "gross_sqm", "neighborhood_std", "building_age", "property_type")
-                ) or not int(out_row.get("est_value_mid") or 0)
+                need_est = (not defer_est) and (
+                    any(
+                        k in updates for k in ("price", "net_sqm", "gross_sqm", "neighborhood_std", "building_age", "property_type")
+                    )
+                    or not int(out_row.get("est_value_mid") or 0)
+                )
                 conn.commit()
                 if need_est:
                     out_row = self._post_refresh_fsbo_est(out_row)
@@ -442,7 +445,7 @@ class ReviewIngestMixin:
             row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (new_id,)).fetchone()
             out_row = dict(row)
             conn.commit()
-        return self._post_refresh_fsbo_est(out_row), True
+        return (out_row if defer_est else self._post_refresh_fsbo_est(out_row)), True
 
     def _post_refresh_fsbo_est(self, row: Dict[str, Any]) -> Dict[str, Any]:
         fid = int(row.get("id") or 0)
@@ -489,6 +492,8 @@ class ReviewIngestMixin:
             )
 
     def upsert_fsbo_batch(self, items: List[Dict[str, Any]]) -> Dict[str, Any]:
+        import threading
+
         added_items: List[Dict[str, Any]] = []
         updated_items: List[Dict[str, Any]] = []
         skipped = 0
@@ -496,7 +501,7 @@ class ReviewIngestMixin:
             u = str(item.get("url") or item.get("listing_url") or "").strip()
             eid = str(item.get("external_id") or "").strip()
             before_sig = self._fsbo_detail_sig(u, eid)
-            row, created = self.upsert_fsbo_ingest(item)
+            row, created = self.upsert_fsbo_ingest(item, defer_est=True)
             if not row:
                 skipped += 1
                 continue
@@ -508,6 +513,16 @@ class ReviewIngestMixin:
                 updated_items.append(row)
             else:
                 skipped += 1
+
+        affected_ids = [int(r["id"]) for r in (*added_items, *updated_items) if r.get("id")]
+        if affected_ids:
+            try:
+                from services.market_analytics import refresh_fsbo_valuations_for_ids
+
+                refresh_fsbo_valuations_for_ids(self, affected_ids)
+            except Exception:
+                pass
+
         return {"added_items": added_items, "updated_items": updated_items, "skipped": skipped}
 
     def check_fsbo_archive_status(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

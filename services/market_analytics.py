@@ -517,6 +517,46 @@ def refresh_single_fsbo_valuation(db_obj: Any, fsbo_id: int) -> bool:
         return False
 
 
+def refresh_fsbo_valuations_for_ids(db_obj: Any, fsbo_ids: List[int]) -> int:
+    """Verilen FSBO ID listesinin tahmini değer kolonlarını tek benchmark + tek transaction ile günceller."""
+    clean_ids = sorted({int(x) for x in fsbo_ids if int(x or 0) > 0})
+    if not clean_ids:
+        return 0
+    bench = build_market_benchmarks(db_obj)
+    now = datetime.now().isoformat(timespec="seconds")
+    updated = 0
+    placeholders = ",".join("?" for _ in clean_ids)
+    with db_obj.connect() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM fsbo_leads WHERE id IN ({placeholders}) AND price > 0",
+            clean_ids,
+        ).fetchall()
+        for r in rows:
+            d = dict(r)
+            ev = evaluate_item_vs_market(d, bench)
+            if ev:
+                lbl = f"{ev['bench_label']} (n={ev['sample_count']})"
+                conn.execute(
+                    """
+                    UPDATE fsbo_leads
+                    SET est_value_low = ?, est_value_mid = ?, est_value_high = ?,
+                        est_delta_pct = ?, est_bench_label = ?, est_updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        int(ev["est_value_low"]),
+                        int(ev["est_value_mid"]),
+                        int(ev["est_value_high"]),
+                        int(ev["delta_pct"]),
+                        lbl,
+                        now,
+                        int(d["id"]),
+                    ),
+                )
+                updated += 1
+    return updated
+
+
 def refresh_all_fsbo_valuations(db_obj: Any) -> int:
     """Tüm açık FSBO kayıtlarının tahmini değer kolonlarını tek seferde topluca günceller (haftalık görev)."""
     _BENCH_CACHE.clear()

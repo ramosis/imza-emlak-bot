@@ -536,7 +536,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
     }
 
-    const count = parseInt(document.getElementById("batch-size").value || "5", 10) || 5;
+    const rawBatchVal = document.getElementById("batch-size").value || "5";
+    const isAllMode = rawBatchVal === "all";
+    const count = isAllMode ? 60 : (parseInt(rawBatchVal, 10) || 5);
     const allIncomplete = getSelectedItems(true).filter((x) => x.url);
     if (!allIncomplete.length) {
       return setStatus(
@@ -550,13 +552,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     const remainingAfter = Math.max(0, allIncomplete.length - batch.length);
     const closeAfter = document.getElementById("chk-close-after").checked;
     setStatus(
-      `${saveSummary ? `✅ ${saveSummary} • ` : ""}🚀 ${batch.length} eksik ilan kontrollü açılıyor...`
+      `${saveSummary ? `✅ ${saveSummary} • ` : ""}${isAllMode ? `🛡️ Korumalı mod: ${batch.length} ilan sırayla (10'da bir molalı) çekiliyor...` : `🚀 ${batch.length} eksik ilan kontrollü açılıyor...`}`
     );
     chrome.runtime.sendMessage({
       type: "OPEN_BATCH_TABS",
       urls: batch.map((t) => t.url),
       closeAfter,
       remainingAfter,
+      safeAllMode: isAllMode,
     });
   });
 

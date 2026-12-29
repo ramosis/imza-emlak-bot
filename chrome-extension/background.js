@@ -314,12 +314,104 @@ async function collectOpenDetailTabs(closeAfter) {
   }
 }
 
-async function openBatchTabs(urls, closeAfter, remainingAfter = 0) {
+async function openBatchTabs(urls, closeAfter, remainingAfter = 0, safeAllMode = false) {
   batchCancelled = false;
-  const list = Array.from(new Set((urls || []).map(normTabUrl).filter(Boolean))).slice(0, 10);
+  const maxCap = safeAllMode ? 60 : 10;
+  const list = Array.from(new Set((urls || []).map(normTabUrl).filter(Boolean))).slice(0, maxCap);
   if (!list.length) {
     await setOpenState({ batchRunning: false, message: "Açılacak eksik ilan bulunamadı.", isError: true });
     return { ok: false };
+  }
+
+  // Korumalı "Hepsini Çek" modu: tek tek aç -> oku -> kapat + her 10 ilanda 12-18sn anti-bot molası
+  if (safeAllMode || list.length > 10) {
+    let syncedCount = 0;
+    let inactiveCount = 0;
+    let blockedHit = false;
+    await setOpenState({
+      batchRunning: true,
+      message: `🛡️ Korumalı çekim başladı (0/${list.length}) — her 10 ilanda otomatik mola...`,
+      isError: false,
+    });
+
+    for (let i = 0; i < list.length; i++) {
+      if (batchCancelled) break;
+      const u = list[i];
+      batchTargetUrls.add(u);
+      let tabId = null;
+      try {
+        const created = await chrome.tabs.create({ url: u, active: false });
+        tabId = created && created.id ? created.id : null;
+      } catch {
+        batchTargetUrls.delete(u);
+        continue;
+      }
+      if (!tabId) {
+        batchTargetUrls.delete(u);
+        continue;
+      }
+
+      const done = await captureAndSyncTab(tabId, u, Boolean(closeAfter));
+      batchTargetUrls.delete(u);
+      if (done.blocked) {
+        blockedHit = true;
+        break;
+      }
+      if (done.ok) {
+        syncedCount++;
+        if (done.item && done.item.is_inactive) inactiveCount++;
+      } else if (done.skippedInFlight) {
+        await sleep(2200);
+        syncedCount++;
+      }
+
+      await setOpenState({
+        batchRunning: true,
+        message: `🛡️ Korumalı çekim (${i + 1}/${list.length}) • ✅ ${syncedCount} işlendi${inactiveCount ? ` (${inactiveCount} kalkmış)` : ""}`,
+        isError: false,
+      });
+
+      if (i + 1 < list.length && !batchCancelled) {
+        if ((i + 1) % 10 === 0) {
+          const coolSec = 12 + Math.floor(Math.random() * 7);
+          await setOpenState({
+            batchRunning: true,
+            message: `☕ Anti-bot molası (${i + 1}/${list.length} tamam) — ${coolSec} sn bekleniyor...`,
+            isError: false,
+          });
+          for (let s = 0; s < coolSec && !batchCancelled; s++) {
+            await sleep(1000);
+          }
+        } else {
+          const jitterMs = 2200 + Math.floor(Math.random() * 2000);
+          await sleep(jitterMs);
+        }
+      }
+    }
+
+    if (blockedHit) {
+      await setOpenState({
+        batchRunning: false,
+        message: `⚠️ Doğrulama ekranı algılandı; güvenli durduruldu (${syncedCount}/${list.length} tamamlandı).`,
+        isError: true,
+      });
+      return { ok: false, blocked: true };
+    }
+    if (batchCancelled) {
+      await setOpenState({
+        batchRunning: false,
+        message: `⏹ Durduruldu (${syncedCount}/${list.length} ilan işlendi).`,
+        isError: false,
+      });
+      return { ok: true, stopped: true };
+    }
+    const remNote = remainingAfter > 0 ? ` • Kalan ${remainingAfter} ilan için tekrar basabilirsiniz.` : "";
+    await setOpenState({
+      batchRunning: false,
+      message: `✅ Korumalı çekim tamamlandı: ${syncedCount}/${list.length} ilan${inactiveCount ? ` (${inactiveCount} yayında değil)` : ""}${remNote}`,
+      isError: false,
+    });
+    return { ok: true, syncedCount, inactiveCount };
   }
 
   let opened = 0;
@@ -470,7 +562,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg.type === "OPEN_BATCH_TABS") {
-    openBatchTabs(msg.urls || [], Boolean(msg.closeAfter), parseInt(msg.remainingAfter || "0", 10) || 0).then((r) => sendResponse(r));
+    openBatchTabs(
+      msg.urls || [],
+      Boolean(msg.closeAfter),
+      parseInt(msg.remainingAfter || "0", 10) || 0,
+      Boolean(msg.safeAllMode)
+    ).then((r) => sendResponse(r));
     return true;
   }
   if (msg.type === "STOP_BATCH_TABS") {
