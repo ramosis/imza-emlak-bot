@@ -247,6 +247,22 @@
   };
 
   if (host.includes("sahibinden.com")) {
+    const pageUnavailable = isPageUnavailable();
+    if (pageUnavailable) {
+      const mIdPath = location.pathname.match(/-(\d{7,12})(?:\/|$)/);
+      const pathExtId = mIdPath ? mIdPath[1] : "";
+      if (pathExtId) {
+        items.push({
+          is_detail: true,
+          is_inactive: true,
+          url: absUrl(location.href),
+          portal: "sahibinden",
+          external_id: pathExtId,
+          seller_type: "Yayında Değil",
+        });
+      }
+      return { host, pageUrl: location.href, isPageUnavailable: true, items };
+    }
     const pageLocMeta = extractLocationFromPage();
     const pageSellerFilter = detectPageSellerFilter();
     extractSearchConfig();

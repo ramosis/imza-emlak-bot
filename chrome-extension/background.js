@@ -143,7 +143,8 @@ async function extractTabReadOnly(tabId, retryIfIncomplete = true) {
     });
     const payload = extRes && extRes[0] ? extRes[0].result : null;
     const item = payload && payload.items && payload.items[0] ? payload.items[0] : null;
-    return { blocked: false, item };
+    const isPageUnavailable = Boolean(payload && payload.isPageUnavailable);
+    return { blocked: false, item, isPageUnavailable };
   };
 
   let res = await runExtract();
@@ -194,11 +195,27 @@ async function captureAndSyncTab(tabId, rawUrl, closeAfter = false) {
   try {
     const res = await extractTabReadOnly(tabId, true);
     if (res.blocked) return { ok: false, blocked: true };
-    if (!res.item) return { ok: false };
-    const up = await postFsboItems([res.item]);
+    let itemToSend = res.item;
+    if (res.isPageUnavailable && (!itemToSend || !itemToSend.is_inactive)) {
+      const mOrig = keyUrl.match(/-(\d{7,12})(?:\/|$)/);
+      itemToSend = {
+        is_detail: true,
+        is_inactive: true,
+        url: keyUrl,
+        portal: keyUrl.includes("hepsiemlak.com") ? "hepsiemlak" : "sahibinden",
+        external_id: mOrig ? mOrig[1] : "",
+        seller_type: "Yayında Değil",
+      };
+    } else if (itemToSend && itemToSend.is_inactive && !itemToSend.external_id) {
+      const mOrig = keyUrl.match(/-(\d{7,12})(?:\/|$)/);
+      if (mOrig) itemToSend.external_id = mOrig[1];
+      if (!itemToSend.url || !itemToSend.url.includes("/ilan/")) itemToSend.url = keyUrl;
+    }
+    if (!itemToSend) return { ok: false };
+    const up = await postFsboItems([itemToSend]);
     if (!up.ok) return { ok: false, error: up.error };
     recentPassiveUrls.set(keyUrl, Date.now());
-    await markUrlSynced(res.item, keyUrl);
+    await markUrlSynced(itemToSend, keyUrl);
     if (closeAfter) {
       await sleep(900);
       try {
@@ -207,7 +224,7 @@ async function captureAndSyncTab(tabId, rawUrl, closeAfter = false) {
         // kullanıcı kapatmış olabilir
       }
     }
-    return { ok: true, item: res.item, data: up.data };
+    return { ok: true, item: itemToSend, data: up.data };
   } finally {
     inFlightUrls.delete(keyUrl);
   }
