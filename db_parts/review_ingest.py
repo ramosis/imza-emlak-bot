@@ -480,6 +480,7 @@ class ReviewIngestMixin:
     def check_fsbo_archive_status(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Arama sayfasındaki ilan numaralarının/URL'lerin FSBO arşivindeki detay durumunu döndürür."""
         results: List[Dict[str, Any]] = []
+        today_iso = datetime.now().isoformat()[:10]
         with self.connect() as conn:
             for item in items[:120]:
                 url = str(item.get("url") or item.get("listing_url") or "").strip().split("?")[0].rstrip("/")
@@ -493,11 +494,15 @@ class ReviewIngestMixin:
                             "state": "new",
                             "has_detail": False,
                             "missing_hint": "Yeni",
+                            "price_updated_today": False,
+                            "archived_price": 0,
                         }
                     )
                     continue
                 d = dict(row)
                 st = (d.get("status") or "yeni").lower()
+                p_today = str(d.get("price_updated_at") or "")[:10] == today_iso
+                a_price = int(d.get("price") or 0)
                 if st == "yayinda_degil" or "yayinda degil" in tr_norm(d.get("seller_type") or ""):
                     results.append(
                         {
@@ -507,6 +512,8 @@ class ReviewIngestMixin:
                             "state": "inactive",
                             "has_detail": True,
                             "missing_hint": "Yayında Değil",
+                            "price_updated_today": True,
+                            "archived_price": a_price,
                         }
                     )
                     continue
@@ -521,6 +528,8 @@ class ReviewIngestMixin:
                                 "state": "agency_needs_detail",
                                 "has_detail": False,
                                 "missing_hint": ", ".join(ag_miss),
+                                "price_updated_today": p_today,
+                                "archived_price": a_price,
                             }
                         )
                     else:
@@ -532,6 +541,8 @@ class ReviewIngestMixin:
                                 "state": "agency",
                                 "has_detail": True,
                                 "missing_hint": "Ofis Tam",
+                                "price_updated_today": p_today,
+                                "archived_price": a_price,
                             }
                         )
                     continue
@@ -544,6 +555,8 @@ class ReviewIngestMixin:
                             "state": "closed",
                             "has_detail": True,
                             "missing_hint": st,
+                            "price_updated_today": p_today,
+                            "archived_price": a_price,
                         }
                     )
                     continue
@@ -557,6 +570,8 @@ class ReviewIngestMixin:
                             "state": "needs_detail",
                             "has_detail": False,
                             "missing_hint": ", ".join(missing),
+                            "price_updated_today": p_today,
+                            "archived_price": a_price,
                         }
                     )
                 else:
@@ -568,6 +583,8 @@ class ReviewIngestMixin:
                             "state": "complete",
                             "has_detail": True,
                             "missing_hint": "",
+                            "price_updated_today": p_today,
+                            "archived_price": a_price,
                         }
                     )
         return results

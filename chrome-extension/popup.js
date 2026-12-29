@@ -131,19 +131,34 @@ function applySyncedMapToItems(syncedMap) {
   if (changed) renderList();
 }
 
+function needsPriceOrDetailSync(it) {
+  if (!isItemComplete(it)) return true;
+  if (it.archiveState === "inactive") return false;
+  const curP = Number(it.price || 0);
+  const archP = Number(it.archivedPrice || 0);
+  if (curP > 0 && archP > 0 && curP !== archP) return true;
+  if (it.priceUpdatedToday) return false;
+  return true;
+}
+
 function renderList() {
   const box = document.getElementById("list-box");
   const visible = allItems.filter(passesFilter);
   const missCount = visible.filter((x) => !isItemComplete(x)).length;
+  const syncCount = visible.filter(needsPriceOrDetailSync).length;
   document.getElementById("count-visible").textContent = String(visible.length);
   document.getElementById("count-missing").textContent = String(missCount);
 
   const runBtn = document.getElementById("btn-smart-run");
   if (runBtn) {
     if (currentMode === "page") {
-      runBtn.textContent = missCount > 0
-        ? `⚡ Kaydet & ${missCount} Eksiği Çek`
-        : "💾 Fiyatları Güncelle";
+      if (missCount > 0) {
+        runBtn.textContent = `⚡ Kaydet & ${missCount} Eksiği Çek`;
+      } else if (syncCount > 0) {
+        runBtn.textContent = `💾 Fiyatları Güncelle (${syncCount})`;
+      } else {
+        runBtn.textContent = "✅ Hepsi Bugün Güncel";
+      }
     } else {
       runBtn.textContent = missCount > 0
         ? `🚀 Eksikleri Aç & Çek (${missCount})`
@@ -246,6 +261,8 @@ async function annotateArchiveStatus(items) {
       if (hit) {
         it.archiveState = hit.state;
         it.missing_hint = hit.missing_hint || "";
+        it.priceUpdatedToday = Boolean(hit.price_updated_today);
+        it.archivedPrice = Number(hit.archived_price || 0);
       }
     }
     const { syncedMap } = await chrome.storage.local.get(["syncedMap"]);
@@ -482,30 +499,37 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (currentMode === "page") {
       const visible = allItems.filter(passesFilter);
       if (!visible.length) return setStatus("Bu sayfada işlenecek emlak ilanı yok.", true);
-      setStatus(`⏳ ${visible.length} ilan arşive kaydediliyor ve fiyatlar güncelleniyor...`);
-      try {
-        const resp = await fetch(`${serverUrl}/api/fsbo-ingest`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Api-Key": cfg.apiKey },
-          body: JSON.stringify({
-            telegram_user_id: parseInt(cfg.telegramUserId || "0", 10) || 0,
-            items: visible,
-          }),
-        });
-        const data = await resp.json();
-        if (!resp.ok || !data.ok) {
-          return setStatus(`❌ Hata: ${data.error || resp.status}`, true);
+      const toSync = visible.filter(needsPriceOrDetailSync);
+      const skippedToday = visible.length - toSync.length;
+      if (toSync.length > 0) {
+        setStatus(`⏳ ${toSync.length} ilan kaydediliyor${skippedToday ? ` (${skippedToday} bugün güncel atlandı)` : ""}...`);
+        try {
+          const resp = await fetch(`${serverUrl}/api/fsbo-ingest`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Api-Key": cfg.apiKey },
+            body: JSON.stringify({
+              telegram_user_id: parseInt(cfg.telegramUserId || "0", 10) || 0,
+              items: toSync,
+            }),
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            return setStatus(`❌ Hata: ${data.error || resp.status}`, true);
+          }
+          const parts = [];
+          if (data.fsbo_added) parts.push(`${data.fsbo_added} yeni FSBO`);
+          if (data.agency_added) parts.push(`${data.agency_added} ofis arşivi`);
+          if (data.updated) parts.push(`${data.updated} güncellendi`);
+          if (skippedToday) parts.push(`${skippedToday} bugün güncel atlandı`);
+          saveSummary = parts.join(", ") || "fiyatlar güncel";
+          await chrome.storage.local.set({ lastScanAt: Date.now() });
+          await refreshLastScanUI();
+          await annotateArchiveStatus(allItems);
+        } catch (err) {
+          return setStatus(`❌ Sunucuya ulaşılamadı: ${err.message}`, true);
         }
-        const parts = [];
-        if (data.fsbo_added) parts.push(`${data.fsbo_added} yeni FSBO`);
-        if (data.agency_added) parts.push(`${data.agency_added} ofis arşivi`);
-        if (data.updated) parts.push(`${data.updated} fiyat/bilgi güncellendi`);
-        saveSummary = parts.join(", ") || "fiyatlar güncel";
-        await chrome.storage.local.set({ lastScanAt: Date.now() });
-        await refreshLastScanUI();
-        await annotateArchiveStatus(allItems);
-      } catch (err) {
-        return setStatus(`❌ Sunucuya ulaşılamadı: ${err.message}`, true);
+      } else {
+        saveSummary = `${skippedToday} ilan zaten bugün güncel (atlandı)`;
       }
     }
 
