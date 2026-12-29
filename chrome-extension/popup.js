@@ -364,6 +364,39 @@ async function loadSettings() {
   document.getElementById("chk-close-after").checked = cfg.closeAfterCollect === undefined ? true : Boolean(cfg.closeAfterCollect);
 }
 
+function computeSinceLastBucket(lastScanAt) {
+  if (!lastScanAt) return { param: "3days", label: "Son 3 Gün" };
+  const diffDays = (Date.now() - Number(lastScanAt)) / 86400000;
+  if (diffDays <= 1.2) return { param: "1day", label: "Son 24 Saat" };
+  if (diffDays <= 3.2) return { param: "3days", label: "Son 3 Gün" };
+  if (diffDays <= 7.2) return { param: "7days", label: "Son 7 Gün" };
+  if (diffDays <= 15.2) return { param: "15days", label: "Son 15 Gün" };
+  return { param: "30days", label: "Son 30 Gün" };
+}
+
+function formatLastScan(ts) {
+  if (!ts) return "🕒 Son tarama: henüz yok";
+  const d = new Date(Number(ts));
+  const diffH = Math.max(0, Math.floor((Date.now() - Number(ts)) / 3600000));
+  const ago = diffH < 1 ? "az önce" : diffH < 24 ? `${diffH}s önce` : `${Math.floor(diffH / 24)}g önce`;
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mi = String(d.getMinutes()).padStart(2, "0");
+  return `🕒 Son: ${dd}.${mm} ${hh}:${mi} (${ago})`;
+}
+
+async function refreshLastScanUI() {
+  const { lastScanAt } = await chrome.storage.local.get(["lastScanAt"]);
+  const lbl = document.getElementById("last-scan-lbl");
+  const btn = document.getElementById("btn-since-last");
+  if (lbl) lbl.textContent = formatLastScan(lastScanAt);
+  if (btn) {
+    const b = computeSinceLastBucket(lastScanAt);
+    btn.textContent = `🆕 Yeni İlanlar (${b.label})`;
+  }
+}
+
 async function syncOpenStateUI() {
   const { openCollectState } = await chrome.storage.local.get(["openCollectState"]);
   if (!openCollectState) return;
@@ -378,9 +411,40 @@ async function syncOpenStateUI() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   await loadSettings();
+  await refreshLastScanUI();
   await refreshOpenTabsCount();
   await scanActiveTab();
   await syncOpenStateUI();
+
+  document.getElementById("btn-since-last").addEventListener("click", async () => {
+    const { lastScanAt } = await chrome.storage.local.get(["lastScanAt"]);
+    const bucket = computeSinceLastBucket(lastScanAt);
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    let targetUrl = `https://www.sahibinden.com/emlak/kutahya?date=${bucket.param}&sorting=date_desc`;
+    if (tab && tab.url) {
+      try {
+        const u = new URL(tab.url);
+        const lowP = u.pathname.toLowerCase();
+        if (
+          u.hostname.includes("sahibinden.com") &&
+          !lowP.startsWith("/ilan/") &&
+          !lowP.startsWith("/listing/") &&
+          (lowP.includes("emlak") || lowP.includes("satilik") || lowP.includes("kiralik") || lowP.includes("arsa") || lowP.includes("konut") || lowP.includes("is-yeri"))
+        ) {
+          u.searchParams.set("date", bucket.param);
+          u.searchParams.set("sorting", "date_desc");
+          u.searchParams.delete("pagingOffset");
+          targetUrl = u.toString();
+        }
+      } catch {}
+    }
+    if (tab && tab.id) {
+      await chrome.tabs.update(tab.id, { url: targetUrl });
+    } else {
+      await chrome.tabs.create({ url: targetUrl });
+    }
+    setStatus(`🆕 ${bucket.label} tarih aralığı açıldı (en yeniden eskiye).`);
+  });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
@@ -437,6 +501,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (data.agency_added) parts.push(`${data.agency_added} ofis arşivi`);
         if (data.updated) parts.push(`${data.updated} fiyat/bilgi güncellendi`);
         saveSummary = parts.join(", ") || "fiyatlar güncel";
+        await chrome.storage.local.set({ lastScanAt: Date.now() });
+        await refreshLastScanUI();
         await annotateArchiveStatus(allItems);
       } catch (err) {
         return setStatus(`❌ Sunucuya ulaşılamadı: ${err.message}`, true);

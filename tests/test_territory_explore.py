@@ -85,6 +85,24 @@ class TerritoryExploreTests(unittest.TestCase):
         acc_own = self.db.check_fsbo_territory_access(201, self.items[0], "district")
         self.assertFalse(acc_own["read_only"])
 
+    def test_normalizer_no_false_yali_or_depo_and_semt_mh_parsing(self):
+        from services.normalizer import normalize_property_type, parse_location_text
+
+        self.assertEqual(
+            normalize_property_type("Eşyalı 2+1 Kiralık Daire Depozito Yok https://www.sahibinden.com/ilan/emlak-konut-kiralik-esyali-123/detay"),
+            "Daire",
+        )
+        self.assertEqual(normalize_property_type("Full eşyalı sıfır boyalı daire"), "Daire")
+        self.assertEqual(normalize_property_type("Boğazda Satılık Yalı"), "Yalı")
+        self.assertEqual(normalize_property_type("Kiralık 1+1 depozito 1 kira"), "Daire")
+
+        p1 = parse_location_text("Alipaşa / Dumlupınar Mh.")
+        self.assertEqual(p1["neighborhood"], "Dumlupınar")
+        p2 = parse_location_text("Ağaçköy / Bölücek Mh.")
+        self.assertEqual(p2["neighborhood"], "Bölücek")
+        p3 = parse_location_text("Köyler / Soğukçeşme Köyü")
+        self.assertEqual(p3["neighborhood"], "Soğukçeşme")
+
 
 if __name__ == "__main__":
     unittest.main()

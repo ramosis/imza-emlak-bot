@@ -228,8 +228,27 @@
     return cfg;
   };
 
+  const detectPageSellerFilter = () => {
+    const p = (location.pathname || "").toLowerCase();
+    if (/\/sahibinden(?:\/|$)/.test(p)) return "Sahibinden";
+    if (/\/emlak-ofisinden(?:\/|$)/.test(p)) return "Emlak Ofisinden";
+    if (/\/insaat-firmasindan(?:\/|$)/.test(p)) return "İnşaat Firmasından";
+    if (/\/bankadan(?:\/|$)/.test(p)) return "Bankadan";
+    if (/\/turizm-isletmesinden(?:\/|$)/.test(p)) return "Turizm İşletmesinden";
+    const bcText = Array.from(document.querySelectorAll(".search-result-bc, .breadcrumb, .activeFilter, .facetSelected"))
+      .map((el) => cleanText(el).toLowerCase())
+      .join(" ");
+    if (bcText.includes("emlak ofisinden")) return "Emlak Ofisinden";
+    if (bcText.includes("inşaat firmasından") || bcText.includes("insaat firmasindan")) return "İnşaat Firmasından";
+    if (bcText.includes("bankadan")) return "Bankadan";
+    if (bcText.includes("turizm işletmesinden") || bcText.includes("turizm isletmesinden")) return "Turizm İşletmesinden";
+    if (bcText.includes("kimden: sahibinden") || bcText.includes("kimden sahibinden")) return "Sahibinden";
+    return "";
+  };
+
   if (host.includes("sahibinden.com")) {
     const pageLocMeta = extractLocationFromPage();
+    const pageSellerFilter = detectPageSellerFilter();
     extractSearchConfig();
     const rows = document.querySelectorAll("table#searchResultsTable tr.searchResultsItem[data-id]");
     if (rows.length > 0) {
@@ -270,6 +289,7 @@
             ".store-icon, .classifiedStoreIcon, [title*='Mağaza'], [title*='Emlak Ofis'], [alt*='Mağaza'], [alt*='Emlak Ofis'], [data-is-store='true']"
           )
         );
+        const rowSellerType = pageSellerFilter || (hasStore ? "Emlak Ofisi / Firma" : "");
         let photoUrl = "";
         for (const im of tr.querySelectorAll("td.searchResultsLargeThumbnail img, td.searchResultsSmallThumbnail img")) {
           const raw = im.getAttribute("data-src") || im.getAttribute("data-original") || im.getAttribute("src") || "";
@@ -298,7 +318,7 @@
           photo_urls: photoUrl ? [photoUrl] : [],
           advertiser_name: "",
           advertiser_phone: "",
-          seller_type: hasStore ? "Emlak Ofisi / Firma" : "",
+          seller_type: rowSellerType,
         });
       });
     } else if (

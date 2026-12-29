@@ -201,17 +201,23 @@ def parse_location_text(location_text: str) -> dict[str, str]:
     if len(parts) == 2:
         p0_n = tr_norm(parts[0])
         p1_n = tr_norm(parts[1])
-        # "Merkez / Alipaşa Mah." gibi il adı olmadan gelen 2 parçalı konum
-        if p0_n == "merkez" or "mah" in p1_n or p1_n.rstrip(".") in NEIGHBORHOOD_ALIASES:
+        p1_clean = _SUFFIX_RE.sub(" ", p1_n).replace(".", " ").strip()
+        # "Merkez / Alipaşa Mah." veya "Alipaşa / Dumlupınar Mh." gibi il adı olmadan gelen 2 parçalı konum
+        if (
+            p0_n == "merkez"
+            or re.search(r"\b(?:mah|mh|koy|koyu|bld|beldesi)\b", p1_n)
+            or p1_clean in NEIGHBORHOOD_ALIASES
+        ):
             return {
                 "city": "Kütahya",
-                "district": parts[0],
+                "district": "Merkez" if p0_n != "merkez" else parts[0],
                 "neighborhood": normalize_neighborhood(parts[1]),
             }
         return {"city": parts[0], "district": parts[1], "neighborhood": ""}
     if len(parts) == 1:
         p0_n = tr_norm(parts[0])
-        if "mah" in p0_n or _SUFFIX_RE.sub(" ", p0_n).replace(".", " ").strip() in NEIGHBORHOOD_ALIASES:
+        p0_clean = _SUFFIX_RE.sub(" ", p0_n).replace(".", " ").strip()
+        if re.search(r"\b(?:mah|mh|koy|koyu|bld|beldesi)\b", p0_n) or p0_clean in NEIGHBORHOOD_ALIASES:
             return {"city": "Kütahya", "district": "Merkez", "neighborhood": normalize_neighborhood(parts[0])}
         return {"city": parts[0], "district": "", "neighborhood": ""}
     return {"city": "", "district": "", "neighborhood": ""}
@@ -272,6 +278,10 @@ def normalize_property_type(raw_or_blob: str, default: str = "Daire") -> str:
         " ",
         norm,
     )
+
+    def _has_kw(text: str, kw: str) -> bool:
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", text))
+
     if "/ilan/emlak-konut-" in norm:
         # Konut URL'sinde ticari/arsa kuralları tetiklenmesin
         for canonical, keywords in _PROPERTY_TYPE_RULES:
@@ -288,12 +298,12 @@ def normalize_property_type(raw_or_blob: str, default: str = "Daire") -> str:
                 "Kooperatif",
                 "Devre Mülk",
             ):
-                if any(kw in cleaned for kw in keywords):
+                if any(_has_kw(cleaned, kw) for kw in keywords):
                     return canonical
         return "Daire"
 
     for canonical, keywords in _PROPERTY_TYPE_RULES:
-        if any(kw in cleaned for kw in keywords):
+        if any(_has_kw(cleaned, kw) for kw in keywords):
             return canonical
     return default
 
