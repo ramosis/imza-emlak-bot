@@ -309,17 +309,168 @@ class RequestsAgentsMixin:
         return out
 
     def find_region_owner(self, location_text: str) -> Optional[int]:
+        info = self.get_region_owner_info(location_text)
+        return int(info["telegram_user_id"]) if info else None
+
+    def get_region_owner_info(self, location_text: str) -> Optional[Dict[str, Any]]:
         if not location_text:
             return None
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT telegram_user_id, assigned_regions FROM agents WHERE status = 'approved' AND role != 'admin' AND assigned_regions != ''"
+                "SELECT telegram_user_id, full_name, phone, assigned_regions FROM agents WHERE status = 'approved' AND role != 'admin' AND assigned_regions != ''"
             ).fetchall()
         for r in rows:
             regs = [p.strip() for p in (r["assigned_regions"] or "").split(",") if p.strip()]
             if self._matches_any_region(location_text, regs):
-                return int(r["telegram_user_id"])
+                uid = int(r["telegram_user_id"])
+                return {
+                    "telegram_user_id": uid,
+                    "full_name": (r["full_name"] or "").strip() or f"Danışman {uid}",
+                    "phone": (r["phone"] or "").strip(),
+                }
         return None
+
+    def check_fsbo_territory_access(
+        self,
+        user_id: int,
+        item: Dict[str, Any],
+        loc_field: str = "district",
+        has_unfinished_own: bool = False,
+    ) -> Dict[str, Any]:
+        """Bir danışmanın belirli bir FSBO kaydı üzerindeki erişim durumunu döner."""
+        if self.is_admin(user_id):
+            return {
+                "read_only": False,
+                "territory_owner_id": 0,
+                "territory_owner_name": "",
+                "territory_reason": "",
+            }
+        loc = str(item.get(loc_field) or "")
+        owner = self.get_region_owner_info(loc)
+        if owner and int(owner["telegram_user_id"]) != int(user_id):
+            return {
+                "read_only": True,
+                "territory_owner_id": int(owner["telegram_user_id"]),
+                "territory_owner_name": owner["full_name"],
+                "territory_reason": "other_agent",
+            }
+        assigned_to = int(item.get("assigned_to") or 0)
+        if assigned_to and assigned_to != int(user_id):
+            ag = self.get_agent(assigned_to)
+            ag_name = (ag.get("full_name") or "").strip() if ag else ""
+            return {
+                "read_only": True,
+                "territory_owner_id": assigned_to,
+                "territory_owner_name": ag_name or f"Danışman {assigned_to}",
+                "territory_reason": "assigned_other",
+            }
+        my_regions = self.get_agent_regions(user_id)
+        if my_regions and has_unfinished_own and not self._matches_any_region(loc, my_regions):
+            return {
+                "read_only": True,
+                "territory_owner_id": 0,
+                "territory_owner_name": "",
+                "territory_reason": "own_unfinished",
+            }
+        return {
+            "read_only": False,
+            "territory_owner_id": 0,
+            "territory_owner_name": "",
+            "territory_reason": "",
+        }
+
+    def annotate_explore_items_for_agent(
+        self,
+        user_id: int,
+        items: List[Dict[str, Any]],
+        loc_field: str = "district",
+        unfinished_statuses: Optional[set[str]] = None,
+    ) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        """
+        'Bölgeyi Koru, Bilgiyi Aç' modu:
+        - Hiçbir mahalleyi gizlemez; danışman tüm Kütahya'da arama ve piyasa incelemesi yapabilir.
+        - Başka danışmanın bölgesindeki veya başkasına atanmış kayıtlarda read_only=True + sorumlu adı işaretler.
+        - Kendi bölgesinde bitmemiş kaydı varsa serbest bölgeleri salt-okunur işaretler.
+        """
+        if self.is_admin(user_id):
+            out = [
+                {
+                    **it,
+                    "read_only": False,
+                    "territory_owner_id": 0,
+                    "territory_owner_name": "",
+                    "territory_reason": "",
+                }
+                for it in items
+            ]
+            return out, {"restricted_to_own": False, "my_regions": [], "explore_mode": True}
+
+        unfinished = unfinished_statuses if unfinished_statuses is not None else {"yeni"}
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT telegram_user_id, full_name, role, status, assigned_regions FROM agents WHERE status = 'approved'"
+            ).fetchall()
+
+        name_by_uid: Dict[int, str] = {}
+        other_region_owners: List[tuple[int, str, List[str]]] = []
+        my_regions: List[str] = []
+        for r in rows:
+            ruid = int(r["telegram_user_id"])
+            rname = (r["full_name"] or "").strip() or f"Danışman {ruid}"
+            name_by_uid[ruid] = rname
+            regs = [p.strip() for p in (r["assigned_regions"] or "").split(",") if p.strip()]
+            if ruid == int(user_id):
+                my_regions = regs
+            elif r["role"] != "admin" and regs:
+                other_region_owners.append((ruid, rname, regs))
+
+        has_unfinished_own = False
+        if my_regions:
+            for it in items:
+                if it.get("status") in unfinished and self._matches_any_region(
+                    str(it.get(loc_field) or ""), my_regions
+                ):
+                    has_unfinished_own = True
+                    break
+
+        annotated: List[Dict[str, Any]] = []
+        for it in items:
+            loc = str(it.get(loc_field) or "")
+            ro = False
+            owner_id = 0
+            owner_name = ""
+            reason = ""
+
+            for ruid, rname, regs in other_region_owners:
+                if self._matches_any_region(loc, regs):
+                    ro = True
+                    owner_id = ruid
+                    owner_name = rname
+                    reason = "other_agent"
+                    break
+
+            if not ro:
+                assigned_to = int(it.get("assigned_to") or 0)
+                if assigned_to and assigned_to != int(user_id):
+                    ro = True
+                    owner_id = assigned_to
+                    owner_name = name_by_uid.get(assigned_to, f"Danışman {assigned_to}")
+                    reason = "assigned_other"
+                elif my_regions and has_unfinished_own and not self._matches_any_region(loc, my_regions):
+                    ro = True
+                    reason = "own_unfinished"
+
+            annotated.append(
+                {
+                    **it,
+                    "read_only": ro,
+                    "territory_owner_id": owner_id,
+                    "territory_owner_name": owner_name,
+                    "territory_reason": reason,
+                }
+            )
+
+        return annotated, {"restricted_to_own": False, "my_regions": my_regions, "explore_mode": True}
 
     def filter_items_for_agent(
         self,

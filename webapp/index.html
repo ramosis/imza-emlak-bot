@@ -249,6 +249,7 @@
   <div class="fsbo-sub-bar" id="fsbo-sub-row">
     <button class="tab-btn active" data-i18n="sub_unreviewed" onclick="setFsboSub('cards', this)">🆕 İncelenmemiş</button>
     <button class="tab-btn" data-i18n="sub_recall" onclick="setFsboSub('recall', this)">⏰ Yeniden Ara</button>
+    <button class="tab-btn" id="btn-sub-explore" data-i18n="sub_explore" onclick="setFsboSub('explore', this)">🔎 Tüm Kütahya</button>
     <button class="tab-btn" data-i18n="sub_agency" onclick="setFsboSub('agency', this)">🏢 Ofis Arşivi</button>
   </div>
 
@@ -293,6 +294,10 @@
     <input id="max-price" type="number" inputmode="numeric" placeholder="Max TL" style="flex:1;min-width:74px;" />
     <input id="fsbo-q" type="text" placeholder="🔎 Ara..." style="flex:1;min-width:80px;" />
     <button class="focus-btn" type="button" data-i18n="btn_reset" onclick="resetFsboFilters()">Sıfırla</button>
+  </div>
+  <div id="region-lock-banner" class="hidden" style="margin:0 10px 6px;padding:7px 10px;border-radius:8px;background:rgba(59,130,246,0.12);border:1px solid rgba(96,165,250,0.4);color:#bfdbfe;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+    <span data-i18n="region_lock_msg">📍 Kendi bölgeniz gösteriliyor. Başka mahalle bilgisi için:</span>
+    <button type="button" class="focus-btn" style="border-color:#60a5fa;color:#e0f2fe;" data-i18n="btn_open_explore" onclick="openExploreMode()">🔎 Tüm Kütahya (Bilgi)</button>
   </div>
 
   <div class="focus-row hidden" id="listings-filter-row">
@@ -523,7 +528,19 @@
         price_rise_lbl: "📈 Fiyat Arttı",
         sub_unreviewed: "🆕 İncelenmemiş",
         sub_recall: "⏰ Yeniden Ara",
+        sub_explore: "🔎 Tüm Kütahya",
         sub_agency: "🏢 Ofis Arşivi",
+        region_lock_msg: "📍 Kendi bölgeniz gösteriliyor. Başka mahalle bilgisi için:",
+        btn_open_explore: "🔎 Tüm Kütahya (Bilgi)",
+        ro_badge: "🔒 Bilgi Modu",
+        ro_owner_lbl: "Bölge Sorumlusu",
+        ro_phone_locked: "🔒 İletişim bilgisi bölge koruması nedeniyle gizlidir.",
+        ro_own_unfinished: "🔒 Serbest bölge — kendi bölgenizde açık kayıt olduğu için salt-okunur görüntüleniyor.",
+        btn_refer_owner: "🤝 Bölge Danışmanına Yönlendir / Bilgi İste",
+        btn_refer_office: "🤝 Ofis Yönetimine Bilgi Talebi Gönder",
+        refer_prompt: "Bölge danışmanına iletilecek kısa not (ör. Müşterim 3+1 arıyor, detay/randevu rica ediyorum):",
+        refer_sent: "✅ Bilgi / ortak işlem talebi iletildi:",
+        refer_err: "❌ Talep gönderilemedi.",
         focus_all: "Tümü",
         focus_req: "🎯 Talep",
         focus_drop: "📉 Fiyatı Düşen",
@@ -765,7 +782,19 @@
         price_rise_lbl: "📈 Preis erhöht",
         sub_unreviewed: "🆕 Ungeprüft",
         sub_recall: "⏰ Wiedervorlage",
+        sub_explore: "🔎 Ganz Kütahya",
         sub_agency: "🏢 Makler-Archiv",
+        region_lock_msg: "📍 Nur Ihr Gebiet aktiv. Für Infos zu anderen Stadtteilen:",
+        btn_open_explore: "🔎 Ganz Kütahya (Info)",
+        ro_badge: "🔒 Info-Modus",
+        ro_owner_lbl: "Gebietsberater",
+        ro_phone_locked: "🔒 Kontaktdaten sind durch Gebietsschutz ausgeblendet.",
+        ro_own_unfinished: "🔒 Freies Gebiet — Nur Ansicht, solange offene Einträge im eigenen Gebiet bestehen.",
+        btn_refer_owner: "🤝 An Gebietsberater weiterleiten / Info anfragen",
+        btn_refer_office: "🤝 Info-Anfrage an Büroleitung senden",
+        refer_prompt: "Kurze Notiz an den Gebietsberater (z. B. Mein Kunde sucht 3+1, bitte um Infos):",
+        refer_sent: "✅ Info- / Kooperationsanfrage gesendet an:",
+        refer_err: "❌ Anfrage konnte nicht gesendet werden.",
         focus_all: "Alle",
         focus_req: "🎯 Treffer",
         focus_drop: "📉 Preissenkung",
@@ -1047,6 +1076,10 @@
       document.getElementById("fsbo-sub-row").classList.toggle("hidden", clientMode || !isFsbo);
       document.getElementById("fsbo-focus-row").classList.toggle("hidden", clientMode || !isFsbo);
       document.getElementById("fsbo-filter-row").classList.toggle("hidden", clientMode || !isFsbo);
+      if (clientMode || !isFsbo) {
+        const rb = document.getElementById("region-lock-banner");
+        if (rb) rb.classList.add("hidden");
+      }
       document.getElementById("nav-row").classList.toggle("hidden", !(isFsbo || isPropCards));
       document.getElementById("note-wrap").classList.toggle("hidden", clientMode || !isFsbo || fsboSub === "agency");
       document.getElementById("action-bar").classList.toggle("hidden", clientMode || !isFsbo);
@@ -1082,6 +1115,11 @@
       document.getElementById("nb-select").value = "";
       updateBarForTab();
       loadCards();
+    }
+
+    function openExploreMode() {
+      const btn = document.getElementById("btn-sub-explore");
+      setFsboSub("explore", btn);
     }
 
     function setFocus(f, btn) {
@@ -1238,6 +1276,10 @@
       totalMatching = cards.length;
       idx = 0;
       photoIdx = 0;
+      const rb = document.getElementById("region-lock-banner");
+      if (rb) {
+        rb.classList.toggle("hidden", !data.restricted_to_own || fsboSub === "explore" || fsboSub === "agency" || clientMode);
+      }
       const sel = document.getElementById("nb-select");
       if (!nb && data.neighborhoods) {
         sel.innerHTML = `<option value="">${t("nb_all_open")}</option>`;
@@ -1395,6 +1437,12 @@
         st.innerHTML = `<div class="empty">${t("empty_cards")}</div>`;
         return;
       }
+      const isRo = Boolean(c.read_only);
+      const noteWrap = document.getElementById("note-wrap");
+      const actBar = document.getElementById("action-bar");
+      if (noteWrap) noteWrap.classList.toggle("hidden", clientMode || currentHub !== "fsbo" || fsboSub === "agency" || isRo);
+      if (actBar) actBar.classList.toggle("hidden", clientMode || currentHub !== "fsbo" || isRo);
+
       const photos = (c.photo_urls && c.photo_urls.length) ? c.photo_urls : (c.photo_url ? [c.photo_url] : []);
       if (photoIdx >= photos.length) photoIdx = 0;
       const curPhoto = photos[photoIdx] || "";
@@ -1404,9 +1452,24 @@
              ${photos.length > 1 ? `<div class="img-nav"><button onclick="shiftPhoto(-1, event)">${t("prev_photo")}</button><span class="img-badge">📷 ${photoIdx + 1}/${photos.length}</span><button onclick="shiftPhoto(1, event)">${t("next_photo")}</button></div>` : ""}
            </div>`
         : "";
-      const phoneHtml = c.advertiser_phone && !c.advertiser_phone.includes("Gizli")
-        ? `<a class="call-btn" href="tel:${c.advertiser_phone.replace(/[^\d+]/g,'')}">${t("call_now")} ${c.advertiser_phone}</a>`
-        : `<div class="meta">${t("phone_lbl")} ${c.advertiser_phone || t("phone_missing")}</div>`;
+      let phoneHtml = "";
+      if (isRo) {
+        const ownerLine = c.territory_owner_name
+          ? `<div class="meta" style="color:#fcd34d;font-weight:600;margin-top:4px;">👤 ${t("ro_owner_lbl")}: ${esc(c.territory_owner_name)}</div>`
+          : "";
+        const lockText = c.territory_reason === "own_unfinished" ? t("ro_own_unfinished") : t("ro_phone_locked");
+        const refBtnLabel = c.territory_owner_name ? t("btn_refer_owner") : t("btn_refer_office");
+        phoneHtml = `
+          <div style="margin-top:6px;padding:9px 10px;border-radius:8px;background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.42);">
+            <div class="meta" style="color:#fde68a;">${lockText}</div>
+            ${ownerLine}
+            <button type="button" class="nav-btn" style="margin-top:7px;width:100%;color:#fef3c7;border-color:#d97706;background:#78350f;font-weight:600;" onclick="referTerritory(${Number(c.id)}, '${(c.territory_owner_name || "").replace(/'/g, "\\'")}')">${refBtnLabel}</button>
+          </div>`;
+      } else {
+        phoneHtml = c.advertiser_phone && !c.advertiser_phone.includes("Gizli")
+          ? `<a class="call-btn" href="tel:${c.advertiser_phone.replace(/[^\d+]/g,'')}">${t("call_now")} ${c.advertiser_phone}</a>`
+          : `<div class="meta">${t("phone_lbl")} ${c.advertiser_phone || t("phone_missing")}</div>`;
+      }
       const oppHtml = c.opportunity_score
         ? `<div class="meta" style="color:#e5c67e;font-weight:600;">${t("opp_prefix")} ${Math.round(c.opportunity_score * 100)}/100${c.opportunity_reasons && c.opportunity_reasons.length ? ' • ' + c.opportunity_reasons.join(', ') : ''})</div>`
         : "";
@@ -1421,9 +1484,10 @@
       const mktHtml = renderMarketEvalBadge(c.market_eval);
       const fsboPriceHistHtml = renderPriceChangeBadge(c.price_change, c.price_date);
       const statusTag = `<span class="status-tag">${t("status_prefix")} ${c.status_label || t("unreviewed_pill")}${c.next_call_at ? " • " + c.next_call_at : ""}</span>`;
+      const roTag = isRo ? `<span class="off-tag" style="background:rgba(245,158,11,0.18);border-color:#f59e0b;color:#fde68a;">${t("ro_badge")}</span>` : "";
       const isOff = (c.seller_type || "").toLowerCase().includes("yayında değil");
       const offTag = isOff ? `<span class="off-tag">${t("off_market")}</span>` : "";
-      const skipBtn = fsboSub !== "agency"
+      const skipBtn = (fsboSub !== "agency" && !isRo)
         ? `<button type="button" class="skip-mini-btn" onclick="act('skip', 0)">${t("skip_neg")}</button>`
         : "";
       st.innerHTML = `
@@ -1431,7 +1495,7 @@
           ${imgHtml}
           <div class="card-body">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">${statusTag}${offTag}</div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">${statusTag}${roTag}${offTag}</div>
               ${skipBtn}
             </div>
             <div class="price">${c.price ? Number(c.price).toLocaleString("tr-TR") + " TL" : t("no_price")}</div>
@@ -1458,10 +1522,35 @@
       });
     }
 
+    async function referTerritory(fsboId, ownerName) {
+      const note = window.prompt(t("refer_prompt"), "");
+      if (note === null) return;
+      try {
+        const resp = await fetch("/api/territory-referral", {
+          method: "POST",
+          headers: apiHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            fsbo_id: fsboId,
+            note: note.trim(),
+            telegram_user_id: parseInt(uid, 10) || 0
+          })
+        });
+        const data = await resp.json();
+        if (resp.ok && data.ok) {
+          const who = data.notified_name || ownerName || "";
+          alert(`${t("refer_sent")} ${who}`);
+        } else {
+          alert(t("refer_err"));
+        }
+      } catch {
+        alert(t("refer_err"));
+      }
+    }
+
     async function act(action, days = 1) {
       if (!cards.length) return;
       const c = cards[idx];
-      if (!c) return;
+      if (!c || c.read_only) return;
       const noteEl = document.getElementById("note-input");
       const note = noteEl ? noteEl.value.trim() : "";
       if (noteEl) noteEl.value = "";
@@ -1471,11 +1560,16 @@
       if (idx >= cards.length) idx = Math.max(0, cards.length - 1);
       photoIdx = 0;
       renderCard();
-      await fetch("/api/swipe-action", {
+      const resp = await fetch("/api/swipe-action", {
         method: "POST",
         headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ id: c.id, source: c.source || "review", action, days, note, telegram_user_id: parseInt(uid, 10) || 0 })
       });
+      if (resp.status === 403) {
+        alert(t("ro_phone_locked"));
+        await loadCards();
+        return;
+      }
       if (!cards.length && fsboSub === "cards") {
         document.getElementById("nb-select").value = "";
         await loadCards();

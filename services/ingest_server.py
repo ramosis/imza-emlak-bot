@@ -587,6 +587,28 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     photos = _get_item_photo_urls(x)
                     st = x.get("status") or "yeni"
                     fallback_title = "FSBO-Inserat" if lang == "de" else "FSBO İlanı"
+                    is_ro = bool(x.get("read_only"))
+                    t_reason = str(x.get("territory_reason") or "")
+                    t_owner_id = int(x.get("territory_owner_id") or 0)
+                    t_owner_name = str(x.get("territory_owner_name") or "")
+                    adv_name = x.get("advertiser_name") or x.get("owner_name") or ""
+                    adv_phone = x.get("phone") or ""
+                    card_url = x.get("listing_url") or ""
+                    if is_ro:
+                        adv_phone = ""
+                        card_url = ""
+                        if t_reason in ("other_agent", "assigned_other"):
+                            adv_name = (
+                                "🔒 Geschützt (Gebietsschutz)"
+                                if lang == "de"
+                                else "🔒 Gizli (Bölge Korumalı)"
+                            )
+                        else:
+                            adv_name = (
+                                "🔒 Nur Ansicht"
+                                if lang == "de"
+                                else "🔒 Salt-Okunur (Bilgi Modu)"
+                            )
                     card_d = {
                         "id": x["id"],
                         "source": src_name,
@@ -605,17 +627,21 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         "builder_name": x.get("builder_name") or "",
                         "description": x.get("description") or "",
                         "specs_text": x.get("specs_text") or "",
-                        "advertiser_name": x.get("advertiser_name") or x.get("owner_name") or "",
-                        "advertiser_phone": x.get("phone") or "",
+                        "advertiser_name": adv_name,
+                        "advertiser_phone": adv_phone,
                         "listing_date": x.get("listing_date") or (x.get("next_call_at") or "")[:10],
                         "price_date": str(x.get("price_updated_at") or x.get("created_at") or "")[:10],
                         "next_call_at": (x.get("next_call_at") or "")[:10],
-                        "url": x.get("listing_url") or "",
+                        "url": card_url,
                         "lat": float(x.get("lat") or 0),
                         "lng": float(x.get("lng") or 0),
                         "photo_url": photos[0] if photos else "",
                         "photo_urls": photos,
                         "seller_type": x.get("seller_type") or "",
+                        "read_only": is_ro,
+                        "territory_owner_id": t_owner_id,
+                        "territory_owner_name": t_owner_name,
+                        "territory_reason": t_reason,
                     }
                     if need_all_hooks:
                         h_info = extract_listing_hooks(card_d, include_internal=False)
@@ -639,6 +665,15 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     raw_agency = db.list_fsbo_leads(status="emlak_ofisi", exclude_agency=False, limit=0)
                     items_out = [_to_fsbo_card(x, "agency") for x in raw_agency]
                     meta = {"restricted_to_own": False}
+                elif tab == "explore":
+                    raw_all = db.list_fsbo_leads_by_statuses(
+                        ["yeni", "ulasilamadi", "tekrar_ara", "gorusuldu", "randevu"],
+                        limit=0,
+                        order_by_call=False,
+                    )
+                    non_agency = [x for x in raw_all if not db.is_agency_item(x)]
+                    allowed, meta = db.annotate_explore_items_for_agent(uid, non_agency, "district", {"yeni"})
+                    items_out = [_to_fsbo_card(x, "explore") for x in allowed]
                 else:
                     # İncelenmemiş FSBO kartı = yeni kart (yeni statusündeki açık kayıtlar)
                     raw_new = db.list_fsbo_leads(status="yeni", exclude_agency=True, limit=0)
@@ -1389,6 +1424,17 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 if not lead:
                     self._send_json(404, {"ok": False, "error": "not_found"})
                     return
+                access = db.check_fsbo_territory_access(uid, lead, "district", has_unfinished_own=False)
+                if access.get("read_only"):
+                    self._send_json(
+                        403,
+                        {
+                            "ok": False,
+                            "error": "territory_protected",
+                            "owner_name": access.get("territory_owner_name") or "",
+                        },
+                    )
+                    return
                 from services.fsbo_scripts import reminder_iso_from_days
 
                 if action == "restore_fsbo":
@@ -1413,6 +1459,87 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         rev_id, fsbo_status, reminder_iso_from_days(days), note_param, assigned_to=uid
                     )
                 self._send_json(200, {"ok": True})
+                return
+
+            if path_only == "/api/territory-referral":
+                data = self._read_json_body(max_bytes=20_000)
+                if data is None:
+                    self._send_json(400, {"ok": False, "error": "invalid_json"})
+                    return
+                auth_uid = self._authorize(int(data.get("telegram_user_id") or 0))
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                try:
+                    fsbo_id = int(data.get("fsbo_id") or 0)
+                except (TypeError, ValueError):
+                    fsbo_id = 0
+                note = str(data.get("note") or "").strip()[:400]
+                lead = db.get_fsbo_lead(fsbo_id) if fsbo_id > 0 else None
+                if not lead:
+                    self._send_json(404, {"ok": False, "error": "not_found"})
+                    return
+                req_agent = db.get_agent(auth_uid) or {}
+                req_name = (req_agent.get("full_name") or "").strip() or f"Danışman {auth_uid}"
+                req_phone = (req_agent.get("phone") or "").strip()
+
+                owner = db.get_region_owner_info(str(lead.get("district") or ""))
+                targets: List[int] = []
+                target_name = ""
+                if owner and int(owner["telegram_user_id"]) != auth_uid:
+                    targets = [int(owner["telegram_user_id"])]
+                    target_name = owner["full_name"]
+                else:
+                    assigned_to = int(lead.get("assigned_to") or 0)
+                    if assigned_to and assigned_to != auth_uid:
+                        ag = db.get_agent(assigned_to) or {}
+                        targets = [assigned_to]
+                        target_name = (ag.get("full_name") or "").strip() or f"Danışman {assigned_to}"
+                    else:
+                        targets = [int(a) for a in settings.admin_ids if int(a) != auth_uid] or [
+                            int(a) for a in settings.admin_ids
+                        ]
+                        target_name = "Ofis Yönetimi"
+
+                from html import escape as _he
+
+                price_str = f"{int(lead.get('price') or 0):,}".replace(",", ".") + " TL" if lead.get("price") else "Belirtilmemiş"
+                msg_lines = [
+                    "🤝 <b>Bölge Dışı Bilgi / Ortak İşlem Talebi</b>",
+                    "",
+                    f"👤 <b>Talep Eden:</b> {_he(req_name)}" + (f" ({_he(req_phone)})" if req_phone else ""),
+                    f"🏠 <b>İlan #{fsbo_id}:</b> {_he(str(lead.get('title') or 'FSBO İlanı'))}",
+                    f"📍 <b>Bölge:</b> {_he(str(lead.get('district') or '-'))} • 💰 <b>{price_str}</b>",
+                ]
+                if note:
+                    msg_lines.append(f"📝 <b>Not:</b> {_he(note)}")
+                msg_lines.append("")
+                msg_lines.append("💡 Müşteri bu bölge/ilan hakkında bilgi istiyor. Lütfen ekip arkadaşınızla iletişime geçin.")
+                msg_text = "\n".join(msg_lines)
+
+                sent = 0
+                if office_app and loop and not loop.is_closed():
+                    for tid in targets:
+                        try:
+                            asyncio.run_coroutine_threadsafe(
+                                office_app.bot.send_message(chat_id=tid, text=msg_text, parse_mode="HTML"),
+                                loop,
+                            )
+                            sent += 1
+                        except Exception as exc:
+                            logger.warning("Bölge yönlendirme bildirimi gönderilemedi (%s): %s", tid, exc)
+
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "notified_name": target_name,
+                        "notified_count": sent,
+                    },
+                )
                 return
 
             if path_only.startswith("/api/listings/") and path_only.endswith("/studio"):
