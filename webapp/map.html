@@ -219,9 +219,11 @@
             <label class="fld">Bina Yaşı
               <select id="f-age">
                 <option value="">Belirtilmedi</option>
-                <option value="0-5">0–5 Yaş</option>
-                <option value="6-15">6–15 Yaş</option>
-                <option value="16+">16+ Yaş</option>
+                <option value="0">0 Yaş (Sıfır)</option>
+                <option value="1-5">1–5 Yaş (Genç)</option>
+                <option value="0-5">0–5 Yaş (Yeni Tümü)</option>
+                <option value="6-15">6–15 Yaş (Orta)</option>
+                <option value="16+">16+ Yaş (Eski)</option>
               </select>
             </label>
           </div>
@@ -260,14 +262,13 @@
                 <option value="straight">⭕ Kuş Uçuşu (Daire)</option>
               </select>
             </label>
-            <label class="fld">📈 Enflasyon Muhasebesi
+            <label class="fld">📈 Eski Emsal Güncelleme
               <select id="f-infl">
-                <option value="0">Kapalı (Ham Fiyat)</option>
-                <option value="2">%2,0 / ay</option>
-                <option value="2.5">%2,5 / ay</option>
-                <option value="3" selected>%3,0 / ay</option>
-                <option value="4">%4,0 / ay</option>
-                <option value="5">%5,0 / ay</option>
+                <option value="off" selected>Kapalı (Ham Fiyat)</option>
+                <option value="auto">📊 Otomatik (Kütahya Endeksi)</option>
+                <option value="2">⚙️ Manuel %2,0 / ay</option>
+                <option value="3">⚙️ Manuel %3,0 / ay</option>
+                <option value="4">⚙️ Manuel %4,0 / ay</option>
               </select>
             </label>
           </div>
@@ -625,6 +626,9 @@
         document.getElementById("auth-overlay").classList.remove("hidden");
         return;
       }
+      const inflVal = document.getElementById("f-infl").value;
+      const inflMode = inflVal === "auto" ? "auto" : (inflVal === "off" ? "off" : "fixed");
+      const inflPct = inflMode === "fixed" ? inflVal : "0";
       const qs = new URLSearchParams({
         lat: String(selectedLat || 0),
         lng: String(selectedLng || 0),
@@ -640,7 +644,8 @@
         source: document.getElementById("f-source").value,
         strict_radius: document.getElementById("f-strict").checked ? "1" : "0",
         distance_mode: document.getElementById("f-dist-mode").value,
-        inflation_monthly_pct: document.getElementById("f-infl").value,
+        inflation_mode: inflMode,
+        inflation_monthly_pct: inflPct,
       });
       document.getElementById("result-box").innerHTML = `<div class="muted">⏳ Emsaller taranıyor...</div>`;
       try {

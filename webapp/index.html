@@ -417,9 +417,11 @@
     </select>
     <select id="mkt-age">
       <option value="" data-i18n="age_all">Yaş: Tümü</option>
-      <option value="0-5">0–5 Yaş</option>
-      <option value="6-15">6–15 Yaş</option>
-      <option value="16+">16+ Yaş</option>
+      <option value="0">0 Yaş (Sıfır)</option>
+      <option value="1-5">1–5 Yaş (Genç)</option>
+      <option value="0-5">0–5 Yaş (Yeni Tümü)</option>
+      <option value="6-15">6–15 Yaş (Orta)</option>
+      <option value="16+">16+ Yaş (Eski)</option>
     </select>
     <select id="mkt-site">
       <option value="" data-i18n="site_all">Site: Tümü</option>
@@ -2700,6 +2702,7 @@
       if (!data.ok) { st.innerHTML = `<div class="empty">${t("mkt_empty")}</div>`; return; }
       const s = data.summary || {};
       const nbs = data.by_neighborhood || [];
+      const nbInsights = data.neighborhood_insights || [];
       const ages = data.by_age || [];
       const builders = data.by_builder || [];
       const features = data.by_feature || [];
@@ -2723,11 +2726,33 @@
           </div>`;
       }).join("") || `<div class="meta">${t("mkt_empty")}</div>`;
 
-      const ageRows = ages.map(a => `
+      const ageRows = ages.map(a => {
+        const vsz = a.bucket !== "0" && a.vs_zero_pct
+          ? ` <span style="color:${a.vs_zero_pct < 0 ? "#fca5a5" : "#86efac"};font-weight:600;">(${a.vs_zero_pct > 0 ? "+" : ""}${a.vs_zero_pct}%)</span>`
+          : "";
+        return `
         <div class="meta" style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
           <span><b>${esc(a.label)}</b> (${a.count})</span>
-          <span style="color:#e5c67e;font-weight:700;">${Number(a.median_m2).toLocaleString("tr-TR")} TL/m²</span>
-        </div>`).join("");
+          <span style="color:#e5c67e;font-weight:700;">${Number(a.median_m2).toLocaleString("tr-TR")} TL/m²${vsz}</span>
+        </div>`;
+      }).join("");
+
+      const insightRows = nbInsights.map(ni => {
+        const sign = ni.vs_city_pct > 0 ? `+${ni.vs_city_pct}%` : `${ni.vs_city_pct}%`;
+        const cCol = ni.vs_city_pct >= 8 ? "#86efac" : (ni.vs_city_pct <= -8 ? "#fca5a5" : "#e5c67e");
+        const gapTxt = ni.new_old_gap_pct != null ? ` • 0–5 vs 16+ makas: <b>%${ni.new_old_gap_pct}</b>` : "";
+        const popTxt = ni.old_popularity_label ? ` • ${esc(ni.old_popularity_label)}` : "";
+        return `
+          <div class="meta" style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+            <div style="display:flex;justify-content:space-between;gap:6px;">
+              <span><b>${esc(ni.neighborhood)}</b> (${ni.count})</span>
+              <span style="color:${cCol};font-weight:700;">Kütahya'ya göre ${sign}</span>
+            </div>
+            <div style="font-size:10px;opacity:.9;margin-top:2px;">
+              ${ni.new_m2 ? `0–5y: ${Number(ni.new_m2).toLocaleString("tr-TR")} TL/m²` : ""}${ni.old_m2 ? ` • 16+y: ${Number(ni.old_m2).toLocaleString("tr-TR")} TL/m²` : ""}${gapTxt}${popTxt}
+            </div>
+          </div>`;
+      }).join("");
 
       const bldRows = builders.map(b => `
         <div class="meta" style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
@@ -2772,6 +2797,7 @@
           ${nbRows}
         </div>
         ${ages.length ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">${t("mkt_age_head")}</div>${ageRows}</div>` : ""}
+        ${insightRows ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">🧭 MAHALLE AYRIŞMASI & ESKİ BİNA POPÜLARİTESİ</div>${insightRows}</div>` : ""}
         ${featRows ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">${t("mkt_feat_head")}</div>${featRows}</div>` : ""}
         ${builders.length ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">${t("mkt_builder_head")}</div>${bldRows}</div>` : ""}
       </div>`;

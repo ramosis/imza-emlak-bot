@@ -17,6 +17,8 @@ from services.normalizer import (
 )
 
 AGE_BUCKET_LABELS = {
+    "0": "0 Yaş (Sıfır)",
+    "1-5": "1–5 Yaş (Genç)",
     "0-5": "0–5 Yaş (Yeni)",
     "6-15": "6–15 Yaş (Orta)",
     "16+": "16+ Yaş (Eski)",
@@ -116,6 +118,47 @@ def classify_age_bucket(raw_age: str) -> str:
     if val <= 15:
         return "6-15"
     return "16+"
+
+
+def classify_age_fine(raw_age: str) -> str:
+    """Bina yaşını 4 ayrıntılı segmente ('0', '1-5', '6-15', '16+') ayırır."""
+    txt = tr_norm(str(raw_age or ""))
+    if not txt or "belirtilmemis" in txt:
+        return ""
+    if "sifir" in txt or "yapim" in txt or "oturuma" in txt or re.fullmatch(r"0(?:\s*\(oturuma.*\))?", txt):
+        return "0"
+    nums = [int(x) for x in re.findall(r"\d+", txt)]
+    if not nums:
+        return ""
+    if nums[0] == 0 and (len(nums) == 1 or nums[1] == 0):
+        return "0"
+    val = nums[0]
+    if len(nums) >= 2 and nums[1] >= nums[0]:
+        val = int(round((nums[0] + nums[1]) / 2))
+    if val <= 5:
+        return "1-5"
+    if val <= 15:
+        return "6-15"
+    return "16+"
+
+
+def _extract_age_fine_from_row(row: Dict[str, Any]) -> str:
+    raw = str(row.get("building_age") or "").strip()
+    if raw:
+        return classify_age_fine(raw)
+    specs = str(row.get("specs_text") or "")
+    m = re.search(r"ya[şs]\s*[:\-]?\s*([0-9]+\s*(?:-\s*[0-9]+)?|sıfır|0)", specs, re.IGNORECASE)
+    if m:
+        return classify_age_fine(m.group(1))
+    return ""
+
+
+def _matches_age_filter(row: Dict[str, Any], age_filter: str) -> bool:
+    if not age_filter:
+        return True
+    if age_filter in ("0", "1-5"):
+        return row.get("age_fine") == age_filter
+    return row.get("age_bucket") == age_filter
 
 
 def detect_in_site(row: Dict[str, Any]) -> bool:
@@ -243,6 +286,7 @@ def _collect_market_rows(
                 "sqm": sqm,
                 "pps": round(pps),
                 "age_bucket": _extract_age_from_row(d),
+                "age_fine": _extract_age_fine_from_row(d),
                 "in_site": hmeta["in_site"],
                 "builder_name": hmeta["builder_name"],
                 "hooks": hmeta["hooks"],
@@ -298,6 +342,7 @@ def _collect_market_rows(
                 "sqm": sqm,
                 "pps": round(pps),
                 "age_bucket": _extract_age_from_row(d),
+                "age_fine": _extract_age_fine_from_row(d),
                 "in_site": hmeta["in_site"],
                 "builder_name": hmeta["builder_name"],
                 "hooks": hmeta["hooks"],
@@ -430,7 +475,7 @@ def compute_market_index(
             continue
         if pt_f and row["property_type"] != pt_f:
             continue
-        if age_bucket and row["age_bucket"] != age_bucket:
+        if age_bucket and not _matches_age_filter(row, age_bucket):
             continue
         if in_site == "1" and not row["in_site"]:
             continue
@@ -478,22 +523,75 @@ def compute_market_index(
         )
     by_neighborhood.sort(key=lambda x: (-x["median_m2"], -x["count"], x["neighborhood"]))
 
-    # 2. Bina Yaşı kırılımı
+    # 2. Bina Yaşı kırılımı (0 Yaş Sıfır + 1-5 + 6-15 + 16+ ve 0 yaşa göre yıpranma eğrisi)
     age_groups: Dict[str, List[int]] = {}
     for r in filtered:
-        if r["age_bucket"]:
-            age_groups.setdefault(r["age_bucket"], []).append(r["pps"])
-    by_age = [
-        {
-            "bucket": b,
-            "label": AGE_BUCKET_LABELS[b],
-            "count": len(age_groups[b]),
-            "median_m2": int(round(median(age_groups[b]))),
-            "avg_m2": int(round(sum(age_groups[b]) / len(age_groups[b]))),
-        }
-        for b in ("0-5", "6-15", "16+")
-        if b in age_groups
-    ]
+        af = r.get("age_fine") or r.get("age_bucket") or ""
+        if af:
+            age_groups.setdefault(af, []).append(r["pps"])
+    zero_med = int(round(median(age_groups["0"]))) if age_groups.get("0") else (
+        int(round(median(age_groups["1-5"]))) if age_groups.get("1-5") else 0
+    )
+    by_age = []
+    for b in ("0", "1-5", "6-15", "16+"):
+        if b not in age_groups:
+            continue
+        b_med = int(round(median(age_groups[b])))
+        vs_zero = round(((b_med - zero_med) / float(zero_med)) * 100.0) if (zero_med > 0 and b != "0") else 0
+        by_age.append(
+            {
+                "bucket": b,
+                "label": AGE_BUCKET_LABELS[b],
+                "count": len(age_groups[b]),
+                "median_m2": b_med,
+                "avg_m2": int(round(sum(age_groups[b]) / len(age_groups[b]))),
+                "vs_zero_pct": int(vs_zero),
+            }
+        )
+
+    # 2b. Mahalle Ayrışması (Kütahya Geneline Göre) & Eski Bina Popülaritesi
+    global_med_pre = int(round(median(all_pps))) if all_pps else 0
+    neighborhood_insights: List[Dict[str, Any]] = []
+    for nb_row in by_neighborhood:
+        nb_name = nb_row["neighborhood"]
+        grp = nb_groups.get(nb_name, [])
+        if len(grp) < 2:
+            continue
+        nb_med = nb_row["median_m2"]
+        vs_city = round(((nb_med - global_med_pre) / float(global_med_pre)) * 100.0) if global_med_pre > 0 else 0
+        new_vals = [g["pps"] for g in grp if g.get("age_bucket") == "0-5"]
+        old_vals = [g["pps"] for g in grp if g.get("age_bucket") == "16+"]
+        new_m2 = int(round(median(new_vals))) if new_vals else 0
+        old_m2 = int(round(median(old_vals))) if old_vals else 0
+        gap_pct = round(((new_m2 - old_m2) / float(new_m2)) * 100.0) if (new_m2 > 0 and old_m2 > 0) else None
+        rent_m2 = rent_med_by_nb.get(nb_name, 0) if lt_f == "satilik" else 0
+        old_amort = round(old_m2 / (rent_m2 * 12.0), 1) if (old_m2 > 0 and rent_m2 > 0) else 0.0
+
+        pop_label = ""
+        if gap_pct is not None:
+            if gap_pct <= 22 or (old_amort > 0 and old_amort <= 14.0):
+                pop_label = "🔥 Eski Bina Güçlü"
+            elif gap_pct >= 40:
+                pop_label = "🧊 Yeni Bina Odaklı"
+            else:
+                pop_label = "⚖️ Dengeli"
+        elif old_amort > 0:
+            pop_label = "🔥 Yatırımlık / Hızlı Kira" if old_amort <= 14.0 else "⚖️ Dengeli"
+
+        neighborhood_insights.append(
+            {
+                "neighborhood": nb_name,
+                "count": len(grp),
+                "median_m2": nb_med,
+                "vs_city_pct": int(vs_city),
+                "new_m2": new_m2,
+                "old_m2": old_m2,
+                "new_old_gap_pct": int(gap_pct) if gap_pct is not None else None,
+                "old_amort_years": old_amort,
+                "old_popularity_label": pop_label,
+            }
+        )
+    neighborhood_insights.sort(key=lambda x: (-x["count"], -x["vs_city_pct"]))
 
     # 3. Müteahhit / Proje kırılımı
     builder_groups: Dict[str, List[Dict[str, Any]]] = {}
@@ -609,6 +707,7 @@ def compute_market_index(
             "mapped_count": len(map_points),
         },
         "by_neighborhood": by_neighborhood[:40],
+        "neighborhood_insights": neighborhood_insights[:25],
         "by_age": by_age,
         "by_builder": by_builder[:20],
         "by_feature": by_feature[:16],
@@ -770,6 +869,7 @@ def valuate_property(
     strict_radius: bool = False,
     distance_mode: str = "straight",
     inflation_monthly_pct: float = 0.0,
+    inflation_mode: str = "fixed",
     isochrone_override: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
@@ -779,7 +879,10 @@ def valuate_property(
     """
     eff_sqm = max(15, int(sqm or 100))
     eff_radius = max(50, min(10_000, int(radius_m or 500)))
-    eff_infl = max(0.0, min(15.0, float(inflation_monthly_pct or 0.0)))
+    eff_infl_mode = str(inflation_mode or "fixed").strip().lower()
+    if eff_infl_mode not in ("off", "auto", "fixed"):
+        eff_infl_mode = "fixed"
+    eff_infl = 0.0 if eff_infl_mode == "off" else max(0.0, min(15.0, float(inflation_monthly_pct or 0.0)))
     req_dist_mode = "walking" if str(distance_mode or "").strip().lower() == "walking" else "straight"
     lt_f = normalize_listing_type(listing_type) or "satilik"
     pt_f = normalize_property_type(property_type) if property_type and tr_norm(property_type) != "tumu" else ""
@@ -795,6 +898,41 @@ def valuate_property(
         )
 
     today_date = datetime.now().date()
+    monthly_med_map: Dict[str, int] = {}
+    latest_month_med = 0
+    if eff_infl_mode == "auto":
+        m_buckets: Dict[str, List[int]] = {}
+        for r in all_rows:
+            if r["listing_type"] != lt_f or (pt_f and r["property_type"] != pt_f):
+                continue
+            ym = str(r.get("price_date") or "")[:7]
+            if len(ym) == 7:
+                m_buckets.setdefault(ym, []).append(r["pps"])
+        for ym, vals in sorted(m_buckets.items()):
+            if len(vals) >= 5:
+                monthly_med_map[ym] = int(round(median(vals)))
+        if len(monthly_med_map) >= 2:
+            latest_month_med = monthly_med_map[sorted(monthly_med_map.keys())[-1]]
+
+    def _adjust_row_auto(item: Dict[str, Any]) -> None:
+        item["raw_price"] = int(item.get("price") or 0)
+        item["raw_pps"] = int(item.get("pps") or 0)
+        item["inflation_adj_pct"] = 0
+        item["age_days"] = 0
+        pdate = str(item.get("price_date") or "").strip()[:10]
+        if len(pdate) == 10:
+            try:
+                item["age_days"] = max(0, (today_date - datetime.strptime(pdate, "%Y-%m-%d").date()).days)
+            except ValueError:
+                pass
+        if latest_month_med > 0 and item["age_days"] >= 15:
+            ym = pdate[:7]
+            base_m = monthly_med_map.get(ym, 0)
+            if base_m > 0 and latest_month_med != base_m:
+                factor = max(0.75, min(2.5, latest_month_med / float(base_m)))
+                item["price"] = int(round(item["raw_price"] * factor))
+                item["pps"] = int(round(item["raw_pps"] * factor))
+                item["inflation_adj_pct"] = int(round((factor - 1.0) * 100.0))
 
     # Aynı işlem + mülk tipi havuzu
     pool: List[Dict[str, Any]] = []
@@ -804,12 +942,18 @@ def valuate_property(
             continue
         if r["listing_type"] == "kiralik":
             rr = dict(r)
-            _apply_inflation_to_row(rr, eff_infl, today_date)
+            if eff_infl_mode == "auto":
+                _adjust_row_auto(rr)
+            else:
+                _apply_inflation_to_row(rr, eff_infl, today_date)
             rent_pool.append(rr)
         if r["listing_type"] != lt_f:
             continue
         item = dict(r)
-        _apply_inflation_to_row(item, eff_infl, today_date)
+        if eff_infl_mode == "auto":
+            _adjust_row_auto(item)
+        else:
+            _apply_inflation_to_row(item, eff_infl, today_date)
         if has_coord and 35.0 <= r["lat"] <= 43.0 and 25.0 <= r["lng"] <= 46.0:
             item["distance_m"] = _haversine_m(float(lat), float(lng), r["lat"], r["lng"])
         else:
@@ -929,8 +1073,8 @@ def valuate_property(
     city_med = int(round(median(x["pps"] for x in pool))) if pool else base_med
 
     if age_bucket in AGE_BUCKET_LABELS:
-        sel_age_ratio = sum(1 for x in selected if x.get("age_bucket") == age_bucket) / max(1, len(selected))
-        age_pool = [x["pps"] for x in pool if x.get("age_bucket") == age_bucket]
+        sel_age_ratio = sum(1 for x in selected if _matches_age_filter(x, age_bucket)) / max(1, len(selected))
+        age_pool = [x["pps"] for x in pool if _matches_age_filter(x, age_bucket)]
         if sel_age_ratio < 0.6 and len(age_pool) >= 3 and city_med > 0:
             age_med = int(round(median(age_pool)))
             raw_pct = round(((age_med - city_med) / float(city_med)) * 100.0)
