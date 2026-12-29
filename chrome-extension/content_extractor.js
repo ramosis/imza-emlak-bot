@@ -272,6 +272,20 @@
     const rows = document.querySelectorAll("table#searchResultsTable tr.searchResultsItem[data-id]");
     if (rows.length > 0) {
       rows.forEach((tr) => {
+        // Gizli anti-bot / honeypot satırlarını kesinlikle atla
+        try {
+          const stTr = window.getComputedStyle(tr);
+          const rectTr = tr.getBoundingClientRect();
+          if (
+            stTr.display === "none" ||
+            stTr.visibility === "hidden" ||
+            parseFloat(stTr.opacity || "1") === 0 ||
+            rectTr.height < 12 ||
+            rectTr.width < 80
+          ) {
+            return;
+          }
+        } catch {}
         const a = tr.querySelector("a.classifiedTitle") || tr.querySelector("td.searchResultsTitleValue a");
         if (!a) return;
         const url = absUrl(a.getAttribute("href"));
