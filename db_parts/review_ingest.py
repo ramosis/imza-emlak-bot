@@ -452,6 +452,18 @@ class ReviewIngestMixin:
                     continue
                 d = dict(row)
                 st = (d.get("status") or "yeni").lower()
+                if st == "yayinda_degil" or "yayinda degil" in tr_norm(d.get("seller_type") or ""):
+                    results.append(
+                        {
+                            "id": d["id"],
+                            "external_id": d.get("external_id") or ext_id,
+                            "url": d.get("listing_url") or url,
+                            "state": "inactive",
+                            "has_detail": True,
+                            "missing_hint": "Yayında Değil",
+                        }
+                    )
+                    continue
                 if st == "emlak_ofisi" or self.is_agency_item(d):
                     ag_miss = self.get_agency_missing_bits(d)
                     if ag_miss:
@@ -476,18 +488,6 @@ class ReviewIngestMixin:
                                 "missing_hint": "Ofis Tam",
                             }
                         )
-                    continue
-                if st == "yayinda_degil" or "yayinda degil" in tr_norm(d.get("seller_type") or ""):
-                    results.append(
-                        {
-                            "id": d["id"],
-                            "external_id": d.get("external_id") or ext_id,
-                            "url": d.get("listing_url") or url,
-                            "state": "inactive",
-                            "has_detail": True,
-                            "missing_hint": "Yayında Değil",
-                        }
-                    )
                     continue
                 if st in ("olumsuz", "portfoye_donustu"):
                     results.append(
