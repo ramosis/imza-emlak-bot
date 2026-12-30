@@ -145,22 +145,25 @@ class WalkGraph:
         origin_lng: float,
         max_dist_m: int,
         targets: Optional[List[Tuple[int, float, float]]] = None,
+        measure_dist_m: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
-        Verilen başlangıç koordinatından yerel sokak ağı boyunca max_dist_m yürüyüş poligonu
-        ve hedef noktaların gerçek sokak yürüyüş mesafelerini hesaplar.
+        Verilen başlangıç koordinatından yerel sokak ağı boyunca max_dist_m yürüyüş poligonu,
+        sokak akış segmentleri ve hedef noktaların gerçek sokak yürüyüş mesafelerini hesaplar.
         """
         if not self.in_bounds(origin_lat, origin_lng):
-            return {"in_coverage": False, "isochrone": None, "distances": {}}
+            return {"in_coverage": False, "isochrone": None, "segments": [], "distances": {}}
 
         snap = self._snap_to_street(origin_lat, origin_lng, max_snap_m=450.0)
         if snap is None:
-            return {"in_coverage": False, "isochrone": None, "distances": {}}
+            return {"in_coverage": False, "isochrone": None, "segments": [], "distances": {}}
 
         ou, ov, ot, o_snap, o_len = snap
         # Bina/parsel ön cephe payı: sokağa <= 65 m içindeysek kaldırımdan başlat, uzaksa fazlasını ekle
         origin_penalty = max(0.0, o_snap - 65.0)
-        budget = max(30.0, float(max_dist_m) - origin_penalty)
+        zone_budget = max(30.0, float(max_dist_m) - origin_penalty)
+        eff_measure_m = max(float(max_dist_m), float(measure_dist_m or max_dist_m))
+        dijkstra_budget = max(zone_budget, eff_measure_m - origin_penalty)
 
         dist: Dict[int, float] = {}
         pq: List[Tuple[float, int]] = []
@@ -177,42 +180,98 @@ class WalkGraph:
 
         while pq:
             d, u = heapq.heappop(pq)
-            if d > budget:
+            if d > dijkstra_budget:
                 break
             if d > dist.get(u, 1e18) + 1e-6:
                 continue
             for v, w in self.adj[u]:
                 nd = d + w
-                if nd <= budget and nd < dist.get(v, 1e18):
+                if nd <= dijkstra_budget and nd < dist.get(v, 1e18):
                     dist[v] = nd
                     heapq.heappush(pq, (nd, v))
 
-        # Ulaşılan tüm düğümler + kenar üzerindeki kısmi sınır noktaları
+        # Ulaşılan tüm düğümler + sokak akış animasyonu için yönlü segmentler ([lat1, lng1, lat2, lng2, d0, d1])
         reached_pts: List[Tuple[float, float]] = [(origin_lat, origin_lng)]
+        segments: List[List[Any]] = []
+
+        # Başlangıç noktasının snapped sokak kenarı üzerindeki dalga çıkışı
+        if ou != ov:
+            ulat0, ulng0 = self.nodes[ou]
+            vlat0, vlng0 = self.nodes[ov]
+            slat = ulat0 + ot * (vlat0 - ulat0)
+            slng = ulng0 + ot * (vlng0 - ulng0)
+            if 2.0 <= o_snap <= float(max_dist_m):
+                segments.append([round(origin_lat, 6), round(origin_lng, 6), round(slat, 6), round(slng, 6), 0, int(round(origin_penalty))])
+            du0 = ot * o_len
+            dv0 = (1.0 - ot) * o_len
+            if du0 > 0.5:
+                f0 = min(1.0, zone_budget / du0)
+                elat = slat + f0 * (ulat0 - slat)
+                elng = slng + f0 * (ulng0 - slng)
+                segments.append([round(slat, 6), round(slng, 6), round(elat, 6), round(elng, 6), int(round(origin_penalty)), int(round(origin_penalty + min(zone_budget, du0)))])
+            if dv0 > 0.5:
+                f1 = min(1.0, zone_budget / dv0)
+                elat = slat + f1 * (vlat0 - slat)
+                elng = slng + f1 * (vlng0 - slng)
+                segments.append([round(slat, 6), round(slng, 6), round(elat, 6), round(elng, 6), int(round(origin_penalty)), int(round(origin_penalty + min(zone_budget, dv0)))])
+
+        zone_node_count = 0
         for u, du in dist.items():
+            if du > zone_budget:
+                continue
+            zone_node_count += 1
             ulat, ulng = self.nodes[u]
             reached_pts.append((ulat, ulng))
             for v, w in self.adj[u]:
-                dv = dist.get(v)
+                if ou != ov and ((u == ou and v == ov) or (u == ov and v == ou)):
+                    continue
+                dv_raw = dist.get(v)
+                dv = dv_raw if (dv_raw is not None and dv_raw <= zone_budget) else None
+                vlat, vlng = self.nodes[v]
                 if dv is None:
-                    rem = budget - du
-                    if 0.0 < rem < w:
+                    rem = zone_budget - du
+                    if 0.5 < rem < w:
                         frac = rem / float(w)
-                        vlat, vlng = self.nodes[v]
-                        reached_pts.append((ulat + frac * (vlat - ulat), ulng + frac * (vlng - ulng)))
-                elif u < v and w > 18:
-                    vlat, vlng = self.nodes[v]
-                    steps = max(2, int(w // 16))
-                    for k in range(1, steps):
-                        f = k / float(steps)
-                        reached_pts.append((ulat + f * (vlat - ulat), ulng + f * (vlng - ulng)))
+                        plat = ulat + frac * (vlat - ulat)
+                        plng = ulng + frac * (vlng - ulng)
+                        reached_pts.append((plat, plng))
+                        segments.append([round(ulat, 6), round(ulng, 6), round(plat, 6), round(plng, 6), int(round(origin_penalty + du)), int(round(origin_penalty + zone_budget))])
+                elif u < v:
+                    if w > 18:
+                        steps = max(2, int(w // 16))
+                        for k in range(1, steps):
+                            f = k / float(steps)
+                            reached_pts.append((ulat + f * (vlat - ulat), ulng + f * (vlng - ulng)))
+                    if du <= dv:
+                        a_lat, a_lng, da = ulat, ulng, du
+                        b_lat, b_lng, db = vlat, vlng, dv
+                    else:
+                        a_lat, a_lng, da = vlat, vlng, dv
+                        b_lat, b_lng, db = ulat, ulng, du
+                    if db - da >= w - 1.0:
+                        segments.append([round(a_lat, 6), round(a_lng, 6), round(b_lat, 6), round(b_lng, 6), int(round(origin_penalty + da)), int(round(origin_penalty + min(zone_budget, da + w)))])
+                    else:
+                        d_meet = min(zone_budget, 0.5 * (da + db + w))
+                        fm = max(0.05, min(0.95, (d_meet - da) / float(w))) if w > 0 else 0.5
+                        mlat = a_lat + fm * (b_lat - a_lat)
+                        mlng = a_lng + fm * (b_lng - a_lng)
+                        segments.append([round(a_lat, 6), round(a_lng, 6), round(mlat, 6), round(mlng, 6), int(round(origin_penalty + da)), int(round(origin_penalty + d_meet))])
+                        segments.append([round(b_lat, 6), round(b_lng, 6), round(mlat, 6), round(mlng, 6), int(round(origin_penalty + db)), int(round(origin_penalty + d_meet))])
 
-        isochrone = _build_polar_isochrone(origin_lat, origin_lng, reached_pts, pad_m=22.0)
+        if len(segments) > 4500:
+            segments.sort(key=lambda s: s[4])
+            segments = segments[:4500]
+        else:
+            segments.sort(key=lambda s: s[4])
+
+        isochrone = _build_polar_isochrone(origin_lat, origin_lng, reached_pts, pad_m=12.0, max_r_m=float(max_dist_m))
 
         target_distances: Dict[int, int] = {}
+        all_distances: Dict[int, int] = {}
         if targets:
             for tid, tlat, tlgn in targets:
-                if _dist_m_fast(origin_lat, origin_lng, tlat, tlgn) > float(max_dist_m) + 15.0:
+                straight_m = _dist_m_fast(origin_lat, origin_lng, tlat, tlgn)
+                if straight_m > eff_measure_m + 15.0:
                     continue
                 tsnap = self._snap_to_street(tlat, tlgn, max_snap_m=220.0)
                 if tsnap is None:
@@ -230,27 +289,39 @@ class WalkGraph:
                     cand = dist[tv] + (1.0 - tt) * t_len
                     if cand < best_walk:
                         best_walk = cand
-                total_walk = origin_penalty + target_penalty + best_walk
+                if best_walk >= 1e17:
+                    continue
+                total_walk = max(straight_m, origin_penalty + target_penalty + best_walk)
+                rounded = max(1, int(round(total_walk)))
                 if total_walk <= float(max_dist_m):
-                    target_distances[tid] = max(1, int(round(total_walk)))
+                    target_distances[tid] = rounded
+                if total_walk <= eff_measure_m:
+                    all_distances[tid] = rounded
 
         return {
             "in_coverage": True,
             "isochrone": isochrone,
+            "segments": segments,
+            "origin_snap_m": round(o_snap, 1),
             "distances": target_distances,
-            "reached_nodes": len(dist),
+            "all_distances": all_distances,
+            "reached_nodes": zone_node_count,
         }
 
 
 def _build_polar_isochrone(
-    olat: float, olng: float, pts: List[Tuple[float, float]], pad_m: float = 22.0, n_sectors: int = 64
+    olat: float,
+    olng: float,
+    pts: List[Tuple[float, float]],
+    pad_m: float = 12.0,
+    n_sectors: int = 72,
+    max_r_m: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Ulaşılan sokak ağından kendine kesişmeyen (star-shaped) gerçekçi yürüyüş sınırı GeoJSON poligonu üretir."""
+    """Ulaşılan sokak ağı için alttaki çok silik arka plan gölgesi (şişirme olmadan) üretir."""
     if not pts:
         return None
     sect_r = [0.0] * n_sectors
     sec_step = (2.0 * math.pi) / float(n_sectors)
-    # Her sokak noktası etrafında gerçek 8 yönlü 22m cephe derinliği uygula
     ring_offsets = [
         (pad_m * math.cos(k * math.pi / 4.0), pad_m * math.sin(k * math.pi / 4.0))
         for k in range(8)
@@ -263,6 +334,8 @@ def _build_polar_isochrone(
             dx = dx0 + ox
             dy = dy0 + oy
             r = math.hypot(dx, dy)
+            if max_r_m is not None and r > max_r_m:
+                r = max_r_m
             ang = math.atan2(dy, dx)
             if ang < 0.0:
                 ang += 2.0 * math.pi
@@ -270,26 +343,26 @@ def _build_polar_isochrone(
             if r > sect_r[idx]:
                 sect_r[idx] = r
 
-    # Tekil/iki sektörlük blok içi boşlukları yumuşat; geniş engelsiz boşlukları bariyer girintisi olarak koru
     filled = list(sect_r)
     for i in range(n_sectors):
         if filled[i] <= 0.0:
             prev1 = filled[(i - 1) % n_sectors]
             next1 = filled[(i + 1) % n_sectors]
             if prev1 > 0.0 and next1 > 0.0:
-                filled[i] = 0.5 * (prev1 + next1)
+                filled[i] = min(prev1, next1) * 0.75
     for i in range(n_sectors):
         if filled[i] <= 0.0:
-            filled[i] = pad_m * 1.25
+            filled[i] = pad_m * 1.1
 
     coords: List[List[float]] = []
     for i in range(n_sectors):
-        # Komşularla 0.2 - 0.6 - 0.2 yumuşatma
         r_smooth = (
-            0.2 * filled[(i - 1) % n_sectors]
-            + 0.6 * filled[i]
-            + 0.2 * filled[(i + 1) % n_sectors]
+            0.15 * filled[(i - 1) % n_sectors]
+            + 0.70 * filled[i]
+            + 0.15 * filled[(i + 1) % n_sectors]
         )
+        if max_r_m is not None and r_smooth > max_r_m:
+            r_smooth = max_r_m
         theta = (i + 0.5) * sec_step
         dx = r_smooth * math.cos(theta)
         dy = r_smooth * math.sin(theta)

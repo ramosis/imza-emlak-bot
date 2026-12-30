@@ -1285,6 +1285,7 @@ def valuate_property(
             item["distance_m"] = _haversine_m(float(lat), float(lng), r["lat"], r["lng"])
         else:
             item["distance_m"] = None
+        item["distance_is_walk"] = False
         pool.append(item)
 
     is_land = cat_f == "arsa" or pt_f in _LAND_TYPES
@@ -1313,6 +1314,7 @@ def valuate_property(
     inferred_nb = nb_f
     in_rad_count = 0
     isochrone_geom: Optional[Dict[str, Any]] = None
+    walk_segments: List[List[Any]] = []
     eff_dist_mode = "straight"
 
     if has_coord:
@@ -1324,19 +1326,34 @@ def valuate_property(
             wg = walk_graph_override if walk_graph_override is not None else get_kutahya_walk_graph()
             if wg is not None:
                 t_pairs = [(i, x["lat"], x["lng"]) for i, x in enumerate(with_dist)]
-                wres = wg.compute_walk_zone(float(lat), float(lng), eff_radius, targets=t_pairs)
+                wres = wg.compute_walk_zone(
+                    float(lat),
+                    float(lng),
+                    eff_radius,
+                    targets=t_pairs,
+                    measure_dist_m=max(eff_radius, 2000),
+                )
                 if wres.get("in_coverage") and wres.get("isochrone"):
                     eff_dist_mode = "local_walking"
                     isochrone_geom = wres["isochrone"]
+                    walk_segments = wres.get("segments") or []
                     wd_map = wres.get("distances") or {}
+                    all_wd_map = wres.get("all_distances") or wd_map
                     in_rad = []
                     for i, x in enumerate(with_dist):
+                        if i in all_wd_map:
+                            x["distance_m"] = all_wd_map[i]
+                            x["distance_is_walk"] = True
                         if i in wd_map:
                             x["distance_m"] = wd_map[i]
+                            x["distance_is_walk"] = True
                             in_rad.append(x)
+                    o_snap_m = float(wres.get("origin_snap_m") or 0.0)
+                    if o_snap_m > 100.0:
+                        scope_note = f"Seçilen nokta en yakın açık sokağa {int(round(o_snap_m))} m içeride (kapalı site yolları hariç)."
                 else:
                     in_rad = []
-                    scope_note = "Seçilen nokta yerel Kütahya Merkez sokak ağı dışında; '🌐 Dış Yürüyüş' veya '⭕ Kuş Uçuşu' seçebilirsiniz."
+                    scope_note = "Seçilen nokta yerel Kütahya sokak ağı dışında; '🌐 Online Yürüyüş Ağı' veya '⭕ Kuş Uçuşu' seçebilirsiniz."
             else:
                 in_rad = []
                 scope_note = "Yerel sokak ağı dosyası yüklenemedi."
@@ -1347,7 +1364,7 @@ def valuate_property(
                 in_rad = [x for x in with_dist if _point_in_geojson(x["lng"], x["lat"], isochrone_geom)]
             else:
                 in_rad = [x for x in with_dist if x["distance_m"] <= eff_radius]
-                scope_note = "⚠️ Dış yürüyüş motoru (Valhalla) yanıt vermedi; anlık sonuç için '🚶 Yerel Sokak Ağı' seçebilirsiniz."
+                scope_note = "⚠️ Online Yürüyüş Ağı şu an yanıt vermedi; anlık sonuç için '🚶 Yerel Sokak Ağı' seçebilirsiniz."
         else:
             in_rad = [x for x in with_dist if x["distance_m"] <= eff_radius]
         in_rad_count = len(in_rad)
@@ -1464,6 +1481,8 @@ def valuate_property(
             "inferred_neighborhood": inferred_nb,
             "distance_mode": eff_dist_mode,
             "isochrone_geojson": isochrone_geom,
+            "walk_segments": walk_segments,
+            "walk_radius_m": eff_radius if eff_dist_mode == "local_walking" else 0,
             "inflation_monthly_pct": eff_infl,
             "inflation_adjusted_count": 0,
             "sample_count": 0,
@@ -1589,6 +1608,7 @@ def valuate_property(
             "lat": x["lat"],
             "lng": x["lng"],
             "distance_m": x["distance_m"],
+            "distance_is_walk": bool(x.get("distance_is_walk")),
             "url": x.get("url") or "",
             "delta_pct": int(round(((x["pps"] - adj_med) / float(adj_med)) * 100.0)) if adj_med > 0 else 0,
         }
@@ -1645,6 +1665,8 @@ def valuate_property(
         "inferred_neighborhood": inferred_nb,
         "distance_mode": eff_dist_mode,
         "isochrone_geojson": isochrone_geom,
+        "walk_segments": walk_segments,
+        "walk_radius_m": eff_radius if eff_dist_mode == "local_walking" else 0,
         "inflation_monthly_pct": eff_infl,
         "inflation_adjusted_count": infl_adj_count,
         "is_land": is_land,

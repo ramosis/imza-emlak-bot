@@ -445,14 +445,52 @@ class TerritoryExploreTests(unittest.TestCase):
         self.assertEqual(res_walk["sample_count"], 1)  # Sadece doğudaki daire; bariyer ötesi B elendi!
         self.assertEqual(res_walk["estimate"]["m2_median"], 25_000)
         self.assertIsNotNone(res_walk["isochrone_geojson"])
+        self.assertGreaterEqual(len(res_walk["walk_segments"]), 1)
+        self.assertTrue(res_walk["comparables"][0]["distance_is_walk"])
+
+        # Fallback durumunda da (ör. r=100m içi 0 emsal -> Alipaşa) gerçek yürüyüş mesafesi (yürüyüş >= kuş uçuşu) korunmalı
+        res_fallback = valuate_property(
+            self.db,
+            lat=39.4200,
+            lng=29.9800,
+            radius_m=100,
+            listing_type="satilik",
+            property_category="konut",
+            property_type="Daire",
+            sqm=100,
+            days=0,
+            strict_radius=False,
+            distance_mode="local_walking",
+            walk_graph_override=synth_graph,
+        )
+        self.assertIn(res_fallback["scope"], ("neighborhood", "expanded_radius", "city"))
+        comp_a = [c for c in res_fallback["comparables"] if "Doğudaki" in c["title"]][0]
+        self.assertTrue(comp_a["distance_is_walk"])
+        self.assertGreaterEqual(comp_a["distance_m"], 115)
 
         # 2) Gerçek Kütahya Merkez OSM sokak ağı testi (assets/kutahya_walk_graph.json.gz)
         real_wg = get_kutahya_walk_graph()
         self.assertIsNotNone(real_wg)
-        z = real_wg.compute_walk_zone(39.4235, 29.9835, 500)
+        max_w = max(w for nbrs in real_wg.adj for _, w in nbrs)
+        self.assertLessEqual(max_w, 50)
+        z = real_wg.compute_walk_zone(
+            39.4226,
+            29.9897,
+            300,
+            targets=[(89, 39.423339, 29.987644)],
+            measure_dist_m=1000,
+        )
         self.assertTrue(z["in_coverage"])
         self.assertGreater(z["reached_nodes"], 50)
         self.assertEqual(z["isochrone"]["type"], "Polygon")
+        self.assertGreater(len(z["segments"]), 20)
+        # Atatürk Bulvarı karşı taraf geçidi sayesinde 195m karşıdaki nokta 300m içinde ölçülmeli
+        self.assertIn(89, z["distances"])
+        self.assertLess(z["distances"][89], 300)
+        # Çeper yerleşimler (Yoncalı, Hacıazizler, OSB) kapsamda olmalı
+        for clat, clng in [(39.495, 29.835), (39.370, 30.038), (39.3876, 30.1220)]:
+            zc = real_wg.compute_walk_zone(clat, clng, 400)
+            self.assertTrue(zc["in_coverage"])
 
 
 if __name__ == "__main__":

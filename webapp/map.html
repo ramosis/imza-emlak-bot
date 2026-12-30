@@ -304,7 +304,7 @@
             <label class="fld">Mesafe Hesabı
               <select id="f-dist-mode">
                 <option value="local_walking" selected>🚶 Yerel Sokak Ağı (Anlık)</option>
-                <option value="walking">🌐 Dış Yürüyüş (Valhalla)</option>
+                <option value="walking">🌐 Online Yürüyüş Ağı</option>
                 <option value="straight">⭕ Kuş Uçuşu (Daire)</option>
               </select>
             </label>
@@ -415,8 +415,94 @@
     let targetMarker = null;
     let radiusCircle = null;
     let isochroneLayer = null;
+    let walkFlowLayer = null;
+    let walkAnimId = null;
+    const walkCanvas = L.canvas({ padding: 0.5 });
     let pinsLayer = L.layerGroup().addTo(map);
     let heatLayer = null;
+
+    function clearWalkVisuals() {
+      if (walkAnimId) {
+        cancelAnimationFrame(walkAnimId);
+        walkAnimId = null;
+      }
+      if (walkFlowLayer) {
+        map.removeLayer(walkFlowLayer);
+        walkFlowLayer = null;
+      }
+      if (isochroneLayer) {
+        map.removeLayer(isochroneLayer);
+        isochroneLayer = null;
+      }
+    }
+
+    function animateWalkStreets(segments, maxDistM) {
+      if (walkAnimId) {
+        cancelAnimationFrame(walkAnimId);
+        walkAnimId = null;
+      }
+      if (walkFlowLayer) {
+        map.removeLayer(walkFlowLayer);
+        walkFlowLayer = null;
+      }
+      if (!Array.isArray(segments) || !segments.length) return;
+
+      walkFlowLayer = L.layerGroup().addTo(map);
+      const maxD = Math.max(50, Number(maxDistM || 500));
+      const durMs = Math.min(1800, Math.max(1050, 850 + maxD * 0.45));
+      const items = segments.map((s) => ({
+        lat1: s[0], lng1: s[1], lat2: s[2], lng2: s[3],
+        d0: Number(s[4] || 0), d1: Math.max(Number(s[4] || 0) + 1, Number(s[5] || 1)),
+        layer: null, done: false,
+      }));
+      let idx = 0;
+      const active = [];
+      const t0 = performance.now();
+
+      function step(now) {
+        if (!walkFlowLayer) return;
+        const p = Math.min(1, (now - t0) / durMs);
+        const eased = 1 - Math.pow(1 - p, 1.85);
+        const curD = eased * maxD;
+
+        while (idx < items.length && items[idx].d0 <= curD) {
+          const it = items[idx++];
+          const ratio = Math.min(1, it.d0 / maxD);
+          const col = ratio < 0.45 ? "#7dd3fc" : (ratio < 0.8 ? "#38bdf8" : "#0ea5e9");
+          it.layer = L.polyline([[it.lat1, it.lng1], [it.lat1, it.lng1]], {
+            renderer: walkCanvas,
+            color: col,
+            weight: ratio < 0.5 ? 3.5 : 2.8,
+            opacity: 0.9,
+            interactive: false,
+          }).addTo(walkFlowLayer);
+          active.push(it);
+        }
+
+        for (let i = active.length - 1; i >= 0; i--) {
+          const it = active[i];
+          if (curD >= it.d1 || p >= 1) {
+            it.layer.setLatLngs([[it.lat1, it.lng1], [it.lat2, it.lng2]]);
+            it.done = true;
+            active.splice(i, 1);
+          } else {
+            const f = Math.max(0.05, Math.min(1, (curD - it.d0) / Math.max(1, it.d1 - it.d0)));
+            it.layer.setLatLngs([
+              [it.lat1, it.lng1],
+              [it.lat1 + f * (it.lat2 - it.lat1), it.lng1 + f * (it.lng2 - it.lng1)],
+            ]);
+          }
+        }
+
+        if (p < 1) {
+          walkAnimId = requestAnimationFrame(step);
+        } else {
+          walkAnimId = null;
+        }
+      }
+
+      walkAnimId = requestAnimationFrame(step);
+    }
 
     function esc(s) {
       return String(s == null ? "" : s)
@@ -443,7 +529,7 @@
       selectedLng = Number(lng.toFixed(6));
       if (targetMarker) map.removeLayer(targetMarker);
       if (radiusCircle) { map.removeLayer(radiusCircle); radiusCircle = null; }
-      if (isochroneLayer) { map.removeLayer(isochroneLayer); isochroneLayer = null; }
+      clearWalkVisuals();
       targetMarker = L.circleMarker([selectedLat, selectedLng], {
         radius: 9,
         color: "#0e1116",
@@ -461,7 +547,7 @@
         fillColor: "#c9a45c",
         fillOpacity: 0.10,
       }).addTo(map);
-      document.getElementById("map-hint").textContent = `🎯 Hedef: ${selectedLat.toFixed(4)}, ${selectedLng.toFixed(4)} • ${rad}m ${dMode === "local_walking" ? "🚶 yerel sokak ağı" : (dMode === "walking" ? "🌐 dış yürüyüş" : "⭕ kuş uçuşu")}`;
+      document.getElementById("map-hint").textContent = `🎯 Hedef: ${selectedLat.toFixed(4)}, ${selectedLng.toFixed(4)} • ${rad}m ${dMode === "local_walking" ? "🚶 yerel sokak ağı" : (dMode === "walking" ? "🌐 online yürüyüş ağı" : "⭕ kuş uçuşu")}`;
       if (shouldRun) runValuation();
     }
 
@@ -629,25 +715,36 @@
 
     function renderResult(data) {
       lastResult = data;
-      // Yürüyüş poligonu geldiyse daire yerine gerçek sokak ağı poligonunu çiz
-      if (isochroneLayer) {
-        map.removeLayer(isochroneLayer);
-        isochroneLayer = null;
-      }
+      // Yürüyüş alanı geldiyse altta çok silik bir bölge gölgesi + sadece sokaklardan yavaş yayılma animasyonu çiz
+      clearWalkVisuals();
+      const hasWalkSegs = Boolean(data && Array.isArray(data.walk_segments) && data.walk_segments.length);
       if (data && data.isochrone_geojson) {
         if (radiusCircle) {
           map.removeLayer(radiusCircle);
           radiusCircle = null;
         }
         isochroneLayer = L.geoJSON(data.isochrone_geojson, {
-          style: {
+          style: hasWalkSegs ? {
+            color: "#38bdf8",
+            weight: 1,
+            opacity: 0.22,
+            dashArray: "4 4",
+            fillColor: "#38bdf8",
+            fillOpacity: 0.05,
+            interactive: false,
+          } : {
             color: "#38bdf8",
             weight: 2.5,
             fillColor: "#38bdf8",
             fillOpacity: 0.14,
+            interactive: false,
           },
         }).addTo(map);
-      } else if (selectedLat && selectedLng && !radiusCircle) {
+      }
+      if (hasWalkSegs) {
+        const radM = Number(data.walk_radius_m || document.getElementById("f-radius").value || 500);
+        animateWalkStreets(data.walk_segments, radM);
+      } else if (selectedLat && selectedLng && !radiusCircle && !(data && data.isochrone_geojson)) {
         const rad = parseInt(document.getElementById("f-radius").value || "500", 10);
         radiusCircle = L.circle([selectedLat, selectedLng], {
           radius: rad,
@@ -748,11 +845,10 @@
       document.getElementById("comp-count").textContent = String(comps.length);
       document.getElementById("comp-sub").textContent = data.inferred_neighborhood ? `Bölge: ${data.inferred_neighborhood}` : "";
       const listEl = document.getElementById("comps-list");
-      const walkModeUsed = data.distance_mode === "local_walking" || data.distance_mode === "walking";
       listEl.innerHTML = comps.map((c) => {
         const srcCls = c.source === "portfolio" ? "src-portfolio" : (c.source === "bank" ? "src-bank" : (c.source === "builder" ? "src-builder" : (c.source === "agency" ? "src-agency" : "src-fsbo")));
         const srcLbl = c.source === "portfolio" ? "Portföy" : (c.source === "bank" ? "Bankadan" : (c.source === "builder" ? "İnşaat" : (c.source === "agency" ? "Ofis" : "FSBO")));
-        const distTxt = c.distance_m != null ? `${walkModeUsed ? "🚶" : "📏"} ${c.distance_m} m` : "";
+        const distTxt = c.distance_m != null ? `${c.distance_is_walk ? "🚶" : "📏"} ${c.distance_m} m` : "";
         const ageTxt = !isLandRes && c.age_bucket ? `🏗 ${c.age_bucket} yaş` : "";
         const siteTxt = !isLandRes && c.in_site ? "🏢 Site" : "";
         const zoningMap = { imarli: "İmarlı", ticari: "Ticari İmarlı", sanayi: "Sanayi İmarlı", imarsiz: "İmarsız / Tarla" };
@@ -891,7 +987,7 @@
       selectedLng = 0;
       if (targetMarker) { map.removeLayer(targetMarker); targetMarker = null; }
       if (radiusCircle) { map.removeLayer(radiusCircle); radiusCircle = null; }
-      if (isochroneLayer) { map.removeLayer(isochroneLayer); isochroneLayer = null; }
+      clearWalkVisuals();
       document.getElementById("f-nb").value = "";
       document.getElementById("map-hint").textContent = "👆 Değerlemek istediğiniz konuma haritada tıklayın";
       runValuation();
