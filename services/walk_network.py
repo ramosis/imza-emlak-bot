@@ -74,6 +74,7 @@ class WalkGraph:
             if 0 <= u < n_cnt and 0 <= v < n_cnt and u != v:
                 self.adj[u].append((v, w))
                 self.adj[v].append((u, w))
+        self._snap_cache: Dict[Tuple[int, int, int], Optional[Tuple[int, int, float, float, float]]] = {}
 
     def in_bounds(self, lat: float, lng: float, margin_deg: float = 0.003) -> bool:
         s, w, n, e = self.bbox
@@ -84,22 +85,45 @@ class WalkGraph:
     ) -> Optional[Tuple[int, int, float, float, float]]:
         """
         Koordinatı en yakın sokak kenarına (u, v, t, snap_m, edge_len_m) eşler.
-        Önce ızgarada en yakın 16 düğümü bulup komşu kenarları tarar; bulamazsa None döner.
+        Önce dar 3x3 ızgara halkasına bakar, yalnızca gerekirse dışa genişler ve sonuçları önbellekler.
         """
         if not self.nodes:
             return None
+        ckey = (int(round(lat * 1_000_000)), int(round(lng * 1_000_000)), int(round(max_snap_m)))
+        if ckey in self._snap_cache:
+            return self._snap_cache[ckey]
+
         gx = int(math.floor(lat / _GRID_DEG))
         gy = int(math.floor(lng / _GRID_DEG))
         cell_r = max(1, int(math.ceil(max_snap_m / 160.0)))
+        limit_d = max_snap_m + 60.0
         candidates: List[Tuple[float, int]] = []
-        for dx in range(-cell_r, cell_r + 1):
-            for dy in range(-cell_r, cell_r + 1):
+
+        # 1. Halka (-1..+1 = 9 hücre): çoğu şehir içi eşleme burada biter
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
                 for nid in self.grid.get((gx + dx, gy + dy), ()):
                     nlat, nlng = self.nodes[nid]
                     d = _dist_m_fast(lat, lng, nlat, nlng)
-                    if d <= max_snap_m + 60.0:
+                    if d <= limit_d:
                         candidates.append((d, nid))
+
+        # Yakında yeterli düğüm yoksa (ör. kırsal / geniş yarıçap), dış halkaları tara
+        if cell_r > 1 and (not candidates or min(c[0] for c in candidates) > 130.0):
+            for dx in range(-cell_r, cell_r + 1):
+                for dy in range(-cell_r, cell_r + 1):
+                    if -1 <= dx <= 1 and -1 <= dy <= 1:
+                        continue
+                    for nid in self.grid.get((gx + dx, gy + dy), ()):
+                        nlat, nlng = self.nodes[nid]
+                        d = _dist_m_fast(lat, lng, nlat, nlng)
+                        if d <= limit_d:
+                            candidates.append((d, nid))
+
         if not candidates:
+            if len(self._snap_cache) > 25_000:
+                self._snap_cache.clear()
+            self._snap_cache[ckey] = None
             return None
         candidates.sort(key=lambda x: x[0])
 
@@ -110,7 +134,9 @@ class WalkGraph:
         best_snap = max_snap_m + 1.0
         seen_edges: set[Tuple[int, int]] = set()
 
-        for d_node, u in candidates[:18]:
+        for d_node, u in candidates[:8]:
+            if d_node > best_snap + 55.0:
+                break
             if not self.adj[u]:
                 if d_node < best_snap:
                     best_snap = d_node
@@ -136,7 +162,10 @@ class WalkGraph:
                         best = (v, u, 1.0 - t, sd, max(1.0, seg_len))
 
         if best is None or best[3] > max_snap_m:
-            return None
+            best = None
+        if len(self._snap_cache) > 25_000:
+            self._snap_cache.clear()
+        self._snap_cache[ckey] = best
         return best
 
     def compute_walk_zone(

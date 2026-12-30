@@ -47,7 +47,9 @@ _GOOGLE_TILE_CENTERS: List[Tuple[float, float, float]] = [
 
 _GOOGLE_TYPE_BATCHES: List[List[str]] = [
     ["school", "primary_school", "secondary_school", "preschool", "university", "mosque"],
-    ["hospital", "doctor", "pharmacy", "police", "fire_station", "city_hall", "courthouse", "local_government_office", "post_office"],
+    ["hospital", "doctor", "pharmacy"],
+    ["police", "fire_station"],
+    ["city_hall", "courthouse", "local_government_office", "post_office"],
     ["supermarket", "shopping_mall", "park", "bus_station", "train_station"],
 ]
 
@@ -160,9 +162,27 @@ out center tags;"""
     return out
 
 
+def _is_poi_false_positive(name_lower: str) -> bool:
+    return any(
+        tok in name_lower
+        for tok in (
+            "osgb",
+            "ortak sağlık",
+            "ortak saglik",
+            "emeklileri",
+            "tugay komutan",
+            "atış poligonu",
+            "atis poligonu",
+        )
+    )
+
+
 def _classify_google_place(place: Dict[str, Any]) -> Optional[str]:
     types = {str(t).lower() for t in (place.get("types") or [])}
     pt = str(place.get("primaryType") or "").lower()
+    dname = str((place.get("displayName") or {}).get("text") or "").strip().lower()
+    if _is_poi_false_positive(dname):
+        return None
     if pt:
         types.add(pt)
     if types & {"police", "fire_station"}:
@@ -236,7 +256,11 @@ def fetch_google_places_pois(api_key: str) -> List[Dict[str, Any]]:
                     "src": "google",
                 }
 
-    for text_q in ("Kütahya polis merkezi karakol", "Kütahya aile sağlığı merkezi"):
+    for text_q in (
+        "Kütahya polis merkezi",
+        "Kütahya ilçe emniyet müdürlüğü",
+        "Kütahya aile sağlığı merkezi",
+    ):
         payload = {
             "textQuery": text_q,
             "maxResultCount": 20,

@@ -96,25 +96,34 @@ class ReviewIngestMixin:
     def _find_fsbo_by_url_or_ext(conn: sqlite3.Connection, url: str, ext_id: str) -> Optional[sqlite3.Row]:
         u = str(url or "").strip().split("?")[0].rstrip("/")
         eid = str(ext_id or "").strip()
-        clauses: List[str] = []
-        params: List[Any] = []
-        if u:
-            clauses.append("listing_url = ?")
-            params.append(u)
+        # Önce B-Tree indeksli kesin aramalar (OR + LIKE tam tablo taramasını önler)
         if eid:
-            clauses.append("external_id = ?")
-            params.append(eid)
-            if len(eid) >= 6:
-                clauses.append("listing_url LIKE ?")
-                params.append(f"%{eid}%")
-        if not clauses:
-            return None
-        return conn.execute(
-            f"SELECT * FROM fsbo_leads WHERE {' OR '.join(clauses)} ORDER BY id ASC LIMIT 1",
-            params,
-        ).fetchone()
+            row = conn.execute(
+                "SELECT * FROM fsbo_leads WHERE external_id = ? ORDER BY id ASC LIMIT 1",
+                (eid,),
+            ).fetchone()
+            if row:
+                return row
+        if u:
+            row = conn.execute(
+                "SELECT * FROM fsbo_leads WHERE listing_url = ? ORDER BY id ASC LIMIT 1",
+                (u,),
+            ).fetchone()
+            if row:
+                return row
+        if eid and len(eid) >= 6:
+            return conn.execute(
+                "SELECT * FROM fsbo_leads WHERE listing_url LIKE ? ORDER BY id ASC LIMIT 1",
+                (f"%{eid}%",),
+            ).fetchone()
+        return None
 
-    def upsert_fsbo_ingest(self, data: Dict[str, Any], defer_est: bool = False) -> tuple[Dict[str, Any], bool]:
+    def upsert_fsbo_ingest(
+        self,
+        data: Dict[str, Any],
+        defer_est: bool = False,
+        conn_override: Optional[sqlite3.Connection] = None,
+    ) -> tuple[Dict[str, Any], bool]:
         """Tarayıcı eklentisinden veya sohbetten gelen ilanı doğrudan fsbo_leads'e yazar/günceller."""
         now = datetime.now().isoformat(timespec="seconds")
         raw_url = str(data.get("url") or data.get("listing_url") or "").strip()
@@ -156,296 +165,355 @@ class ReviewIngestMixin:
         urls_json = _json.dumps(clean_urls, ensure_ascii=False)
         cover_url = clean_urls[0] if clean_urls else ""
 
+        if conn_override is not None:
+            return self._upsert_fsbo_ingest_conn(conn_override, data, defer_est=defer_est)
         with self.connect() as conn:
-            existing = self._find_fsbo_by_url_or_ext(conn, url, ext_id)
-            title_norm_chk = tr_norm(title_in)
-            is_inactive = (
-                bool(data.get("is_inactive"))
-                or "yayinda degil" in tr_norm(seller_type_in)
-                or "aradiginiz sayfa artik bulunamiyor" in title_norm_chk
-                or "aradiginiz sayfa bulunamadi" in title_norm_chk
-                or "ilan yayinda degil" in title_norm_chk
+            out_row, created = self._upsert_fsbo_ingest_conn(conn, data, defer_est=defer_est)
+            need_est = (not defer_est) and bool(out_row) and (
+                created
+                or not int(out_row.get("est_value_mid") or 0)
+                or int(out_row.get("price") or 0) > 0 and bool(out_row.pop("_changed_est_fields", False))
             )
-            if is_inactive:
-                if not existing:
-                    return {}, False
-                ex = dict(existing)
-                cur_phone = str(ex.get("phone") or "").strip()
-                has_real_phone = bool(cur_phone) and "gizli" not in tr_norm(cur_phone)
-                upd_in: Dict[str, Any] = {}
-                if (ex.get("seller_type") or "") != "Yayında Değil":
-                    upd_in["seller_type"] = "Yayında Değil"
-                note_tag = "🔴 İlan yayından kalktı (arama fırsatı)" if has_real_phone else "🔴 İlan yayından kalktı (tel yok)"
-                cur_notes = str(ex.get("notes") or "")
-                if "yayından kalktı" not in cur_notes.lower():
-                    upd_in["notes"] = f"{cur_notes}\n{note_tag}".strip()
-                if not has_real_phone:
-                    if ex.get("status") != "yayinda_degil":
-                        upd_in["status"] = "yayinda_degil"
-                        upd_in["next_call_at"] = ""
-                if upd_in:
-                    set_sql = ", ".join(f"{k} = ?" for k in upd_in)
-                    conn.execute(
-                        f"UPDATE fsbo_leads SET {set_sql} WHERE id = ?",
-                        [*upd_in.values(), ex["id"]],
-                    )
-                    row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (ex["id"],)).fetchone()
-                    return dict(row), False
-                return ex, False
-            if existing:
-                ex = dict(existing)
-                updates: Dict[str, Any] = {}
+        if out_row:
+            out_row.pop("_changed_est_fields", None)
+        if need_est:
+            out_row = self._post_refresh_fsbo_est(out_row)
+        return out_row, created
 
-                if url and url != (ex.get("listing_url") or ""):
-                    if not ex.get("listing_url") or len(url) > len(ex.get("listing_url") or ""):
-                        updates["listing_url"] = url
+    def _upsert_fsbo_ingest_conn(
+        self,
+        conn: sqlite3.Connection,
+        data: Dict[str, Any],
+        defer_est: bool = False,
+    ) -> tuple[Dict[str, Any], bool]:
+        """Tarayıcı eklentisinden veya sohbetten gelen ilanı mevcut transaction içinde fsbo_leads'e yazar/günceller."""
+        now = datetime.now().isoformat(timespec="seconds")
+        raw_url = str(data.get("url") or data.get("listing_url") or "").strip()
+        url = raw_url.split("?")[0].rstrip("/")
+        ext_id = str(data.get("external_id") or "").strip()
+        portal = str(data.get("portal") or "sahibinden").strip()
+        seller_type_in = str(data.get("seller_type") or "").strip()
+        cleaned_adv = self._clean_advertiser_name(
+            str(data.get("advertiser_name") or data.get("owner_name") or ""), seller_type_in
+        )
+        adv_phone = str(data.get("advertiser_phone") or data.get("phone") or "").strip()
+        title_in = str(data.get("title") or "").strip()
+        loc_in = str(data.get("location_text") or data.get("district") or "").strip()
+        loc_parsed = parse_location_text(loc_in)
+        nb_std = normalize_neighborhood(data.get("neighborhood_std") or data.get("neighborhood") or loc_parsed.get("neighborhood") or "")
+        specs_in = str(data.get("specs_text") or "").strip()
+        desc_in = str(data.get("description") or "").strip()[:1800]
+        listing_date_in = str(data.get("listing_date") or "").strip()
+        inferred_ptype = normalize_property_type(
+            f"{data.get('property_type', '')} {title_in} {url} {specs_in}"
+        )
+        hook_meta = extract_listing_hooks(
+            {
+                "title": title_in,
+                "specs_text": specs_in,
+                "description": desc_in,
+                "building_age": data.get("building_age") or "",
+                "in_site": data.get("in_site") or 0,
+                "builder_name": data.get("builder_name") or "",
+            }
+        )
+        eff_in_site = 1 if (int(data.get("in_site") or 0) == 1 or hook_meta["in_site"]) else 0
+        eff_builder = str(data.get("builder_name") or "").strip()[:60] or hook_meta["builder_name"]
 
-                for field, val in (
-                    ("external_id", ext_id),
-                    ("portal", portal),
-                    ("title", title_in),
-                    ("description", desc_in),
-                    ("listing_date", listing_date_in),
-                    ("advertiser_name", cleaned_adv),
-                    ("seller_type", seller_type_in),
-                    ("specs_text", specs_in),
-                    ("district", loc_in),
-                ):
-                    if val and val != str(ex.get(field) or "").strip():
-                        # Arama listesindeki kısa özellik/konum yerine detay sayfasındaki tam veriyi koru
-                        if field == "specs_text" and len(val) < len(str(ex.get(field) or "")) and "net:" in str(ex.get(field) or "").lower():
-                            continue
-                        if field == "district" and val.count("/") < str(ex.get(field) or "").count("/"):
-                            continue
-                        updates[field] = val
+        clean_urls = clean_listing_photo_urls(
+            data.get("photo_urls_json") or data.get("photo_urls") or [],
+            str(data.get("photo_url") or ""),
+        )
+        urls_json = _json.dumps(clean_urls, ensure_ascii=False)
+        cover_url = clean_urls[0] if clean_urls else ""
 
-                if nb_std and nb_std != str(ex.get("neighborhood_std") or "").strip():
-                    updates["neighborhood"] = nb_std
-                    updates["neighborhood_std"] = nb_std
-
-                if inferred_ptype and inferred_ptype != "Daire" and inferred_ptype != ex.get("property_type"):
-                    updates["property_type"] = inferred_ptype
-
-                # Telefon: boşsa veya sadece 'Gizli' iken gerçek numara geldiyse güncelle
-                cur_phone = str(ex.get("phone") or "").strip()
-                if adv_phone and adv_phone != cur_phone:
-                    if not cur_phone or ("gizli" in cur_phone.lower() and "gizli" not in adv_phone.lower()):
-                        updates["phone"] = adv_phone
-
-                # İlan sahibi adı: gerçek advertiser_name gelmişse yer tutucu/başlık yerine yaz (başlık zaten `title` kolonunda korunur)
-                cur_owner = str(ex.get("owner_name") or "").strip()
-                cur_owner_norm = tr_norm(cur_owner)
-                old_title_norm = tr_norm(str(ex.get("title") or ""))
-                if cleaned_adv and cleaned_adv != cur_owner:
-                    if (
-                        not cur_owner
-                        or cur_owner_norm in _PLACEHOLDER_OWNERS
-                        or "imza gayrimenkul" in cur_owner_norm
-                        or (old_title_norm and cur_owner_norm == old_title_norm[:len(cur_owner_norm)])
-                    ):
-                        updates["owner_name"] = cleaned_adv
-                elif title_in and not cur_owner:
-                    updates["owner_name"] = title_in[:60]
-
-                if photos_should_upgrade(
-                    ex.get("photo_urls_json") or "[]",
-                    clean_urls,
-                    str(ex.get("photo_url") or ""),
-                    cover_url,
-                ):
-                    updates["photo_urls_json"] = urls_json
-                    updates["photo_url"] = cover_url
-
-                price_in = int(data.get("price") or 0)
-                old_price = int(ex.get("price") or 0)
-                price_changed = False
-                if price_in > 0:
-                    if price_in != old_price:
-                        updates["price"] = price_in
-                        updates["price_updated_at"] = now
-                        price_changed = True
-                    elif (ex.get("price_updated_at") or "")[:10] != now[:10]:
-                        # İlan bugün tekrar doğrulandı; fiyatın güncellik tarihini tazele
-                        updates["price_updated_at"] = now
-
-                for num_field in (
-                    "gross_sqm",
-                    "net_sqm",
-                    "sahibinden_city_id",
-                    "sahibinden_town_id",
-                    "sahibinden_neighborhood_id",
-                ):
-                    n_val = int(data.get(num_field) or 0)
-                    if n_val > 0 and n_val != int(ex.get(num_field) or 0):
-                        updates[num_field] = n_val
-
-                try:
-                    lat_in = float(data.get("lat") or 0)
-                    lng_in = float(data.get("lng") or 0)
-                except (TypeError, ValueError):
-                    lat_in, lng_in = 0.0, 0.0
-                if 35.0 <= lat_in <= 43.0 and 25.0 <= lng_in <= 46.0:
-                    if lat_in != float(ex.get("lat") or 0) or lng_in != float(ex.get("lng") or 0):
-                        updates["lat"] = round(lat_in, 6)
-                        updates["lng"] = round(lng_in, 6)
-
-                for meta_str, mv_raw in (
-                    ("building_age", str(data.get("building_age") or "").strip()[:30]),
-                    ("builder_name", eff_builder),
-                ):
-                    if mv_raw and mv_raw != str(ex.get(meta_str) or "").strip():
-                        updates[meta_str] = mv_raw
-                if eff_in_site == 1 and int(ex.get("in_site") or 0) != 1:
-                    updates["in_site"] = 1
-
-                merged_preview = {**ex, **updates}
-                eff_phone_upd = str(merged_preview.get("phone") or "").strip()
-                if eff_phone_upd and hasattr(self, "_upsert_contact_conn"):
-                    rtag_u = "agency" if self.is_agency_item(merged_preview) else "fsbo"
-                    self._upsert_contact_conn(
-                        conn,
-                        eff_phone_upd,
-                        full_name=str(merged_preview.get("advertiser_name") or merged_preview.get("owner_name") or ""),
-                        role_tag=rtag_u,
-                    )
-                if ex.get("status") == "yeni" and self.is_agency_item(merged_preview):
-                    updates["status"] = "emlak_ofisi"
-                elif (
-                    ex.get("status") == "emlak_ofisi"
-                    and not int(ex.get("assigned_to") or 0)
-                    and not cur_phone
-                    and "sahibinden" in tr_norm(seller_type_in)
-                ):
-                    updates["status"] = "yeni"
-
-                if eff_phone_upd and (updates.get("status") or ex.get("status")) == "yeni":
-                    from db_parts.contacts import normalize_phone_key
-
-                    pkey = normalize_phone_key(eff_phone_upd)
-                    if pkey:
-                        bl = conn.execute(
-                            "SELECT blacklist_reason FROM contacts WHERE phone_norm = ? AND is_blacklisted = 1 LIMIT 1",
-                            (pkey,),
-                        ).fetchone()
-                        if bl:
-                            updates["status"] = "olumsuz"
-                            bl_tag = f"🚫 Kara Liste{(': ' + bl['blacklist_reason']) if bl['blacklist_reason'] else ''}"
-                            cur_n = str(ex.get("notes") or "")
-                            if bl_tag not in cur_n:
-                                updates["notes"] = f"{cur_n}\n{bl_tag}".strip()
-
-                if updates:
-                    set_sql = ", ".join(f"{k} = ?" for k in updates)
-                    conn.execute(
-                        f"UPDATE fsbo_leads SET {set_sql} WHERE id = ?",
-                        [*updates.values(), ex["id"]],
-                    )
-                    if price_changed:
-                        if old_price > 0:
-                            old_ts = str(ex.get("price_updated_at") or ex.get("created_at") or now)
-                            self._record_price_point_conn(conn, "fsbo", int(ex["id"]), old_price, old_ts)
-                        self._record_price_point_conn(conn, "fsbo", int(ex["id"]), price_in, now)
-                    row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (ex["id"],)).fetchone()
-                    out_row = dict(row)
-                else:
-                    out_row = ex
-                need_est = (not defer_est) and (
-                    any(
-                        k in updates for k in ("price", "net_sqm", "gross_sqm", "neighborhood_std", "building_age", "property_type")
-                    )
-                    or not int(out_row.get("est_value_mid") or 0)
+        existing = self._find_fsbo_by_url_or_ext(conn, url, ext_id)
+        title_norm_chk = tr_norm(title_in)
+        is_inactive = (
+            bool(data.get("is_inactive"))
+            or "yayinda degil" in tr_norm(seller_type_in)
+            or "aradiginiz sayfa artik bulunamiyor" in title_norm_chk
+            or "aradiginiz sayfa bulunamadi" in title_norm_chk
+            or "ilan yayinda degil" in title_norm_chk
+        )
+        if is_inactive:
+            if not existing:
+                return {}, False
+            ex = dict(existing)
+            cur_phone = str(ex.get("phone") or "").strip()
+            has_real_phone = bool(cur_phone) and "gizli" not in tr_norm(cur_phone)
+            upd_in: Dict[str, Any] = {}
+            if (ex.get("seller_type") or "") != "Yayında Değil":
+                upd_in["seller_type"] = "Yayında Değil"
+            note_tag = "🔴 İlan yayından kalktı (arama fırsatı)" if has_real_phone else "🔴 İlan yayından kalktı (tel yok)"
+            cur_notes = str(ex.get("notes") or "")
+            if "yayından kalktı" not in cur_notes.lower():
+                upd_in["notes"] = f"{cur_notes}\n{note_tag}".strip()
+            if not has_real_phone:
+                if ex.get("status") != "yayinda_degil":
+                    upd_in["status"] = "yayinda_degil"
+                    upd_in["next_call_at"] = ""
+            if upd_in:
+                set_sql = ", ".join(f"{k} = ?" for k in upd_in)
+                conn.execute(
+                    f"UPDATE fsbo_leads SET {set_sql} WHERE id = ?",
+                    [*upd_in.values(), ex["id"]],
                 )
-                conn.commit()
-                if need_est:
-                    out_row = self._post_refresh_fsbo_est(out_row)
-                return out_row, False
+                row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (ex["id"],)).fetchone()
+                return dict(row), False
+            return ex, False
+        if existing:
+            ex = dict(existing)
+            updates: Dict[str, Any] = {}
 
-            initial_status = "emlak_ofisi" if self.is_agency_item({**data, "seller_type": seller_type_in}) else "yeni"
-            owner_display = cleaned_adv or title_in[:60] or "İlan Sahibi"
-            notes_ins = str(data.get("notes") or "").strip()
-            if adv_phone and hasattr(self, "_upsert_contact_conn"):
+            if url and url != (ex.get("listing_url") or ""):
+                if not ex.get("listing_url") or len(url) > len(ex.get("listing_url") or ""):
+                    updates["listing_url"] = url
+
+            for field, val in (
+                ("external_id", ext_id),
+                ("portal", portal),
+                ("title", title_in),
+                ("description", desc_in),
+                ("listing_date", listing_date_in),
+                ("advertiser_name", cleaned_adv),
+                ("seller_type", seller_type_in),
+                ("specs_text", specs_in),
+                ("district", loc_in),
+            ):
+                if val and val != str(ex.get(field) or "").strip():
+                    # Arama listesindeki kısa özellik/konum yerine detay sayfasındaki tam veriyi koru
+                    if field == "specs_text" and len(val) < len(str(ex.get(field) or "")) and "net:" in str(ex.get(field) or "").lower():
+                        continue
+                    if field == "district" and val.count("/") < str(ex.get(field) or "").count("/"):
+                        continue
+                    updates[field] = val
+
+            if nb_std and nb_std != str(ex.get("neighborhood_std") or "").strip():
+                updates["neighborhood"] = nb_std
+                updates["neighborhood_std"] = nb_std
+
+            if inferred_ptype and inferred_ptype != "Daire" and inferred_ptype != ex.get("property_type"):
+                updates["property_type"] = inferred_ptype
+
+            # Telefon: boşsa veya sadece 'Gizli' iken gerçek numara geldiyse güncelle
+            cur_phone = str(ex.get("phone") or "").strip()
+            if adv_phone and adv_phone != cur_phone:
+                if not cur_phone or ("gizli" in cur_phone.lower() and "gizli" not in adv_phone.lower()):
+                    updates["phone"] = adv_phone
+
+            # İlan sahibi adı: gerçek advertiser_name gelmişse yer tutucu/başlık yerine yaz (başlık zaten `title` kolonunda korunur)
+            cur_owner = str(ex.get("owner_name") or "").strip()
+            cur_owner_norm = tr_norm(cur_owner)
+            old_title_norm = tr_norm(str(ex.get("title") or ""))
+            if cleaned_adv and cleaned_adv != cur_owner:
+                if (
+                    not cur_owner
+                    or cur_owner_norm in _PLACEHOLDER_OWNERS
+                    or "imza gayrimenkul" in cur_owner_norm
+                    or (old_title_norm and cur_owner_norm == old_title_norm[:len(cur_owner_norm)])
+                ):
+                    updates["owner_name"] = cleaned_adv
+            elif title_in and not cur_owner:
+                updates["owner_name"] = title_in[:60]
+
+            if photos_should_upgrade(
+                ex.get("photo_urls_json") or "[]",
+                clean_urls,
+                str(ex.get("photo_url") or ""),
+                cover_url,
+            ):
+                updates["photo_urls_json"] = urls_json
+                updates["photo_url"] = cover_url
+
+            price_in = int(data.get("price") or 0)
+            old_price = int(ex.get("price") or 0)
+            price_changed = False
+            if price_in > 0:
+                if price_in != old_price:
+                    updates["price"] = price_in
+                    updates["price_updated_at"] = now
+                    price_changed = True
+                elif (ex.get("price_updated_at") or "")[:10] != now[:10]:
+                    # İlan bugün tekrar doğrulandı; fiyatın güncellik tarihini tazele
+                    updates["price_updated_at"] = now
+
+            for num_field in (
+                "gross_sqm",
+                "net_sqm",
+                "sahibinden_city_id",
+                "sahibinden_town_id",
+                "sahibinden_neighborhood_id",
+            ):
+                n_val = int(data.get(num_field) or 0)
+                if n_val > 0 and n_val != int(ex.get(num_field) or 0):
+                    updates[num_field] = n_val
+
+            try:
+                lat_in = float(data.get("lat") or 0)
+                lng_in = float(data.get("lng") or 0)
+            except (TypeError, ValueError):
+                lat_in, lng_in = 0.0, 0.0
+            if 35.0 <= lat_in <= 43.0 and 25.0 <= lng_in <= 46.0:
+                if lat_in != float(ex.get("lat") or 0) or lng_in != float(ex.get("lng") or 0):
+                    updates["lat"] = round(lat_in, 6)
+                    updates["lng"] = round(lng_in, 6)
+
+            for meta_str, mv_raw in (
+                ("building_age", str(data.get("building_age") or "").strip()[:30]),
+                ("builder_name", eff_builder),
+            ):
+                if mv_raw and mv_raw != str(ex.get(meta_str) or "").strip():
+                    updates[meta_str] = mv_raw
+            if eff_in_site == 1 and int(ex.get("in_site") or 0) != 1:
+                updates["in_site"] = 1
+
+            merged_preview = {**ex, **updates}
+            eff_phone_upd = str(merged_preview.get("phone") or "").strip()
+            if eff_phone_upd and hasattr(self, "_upsert_contact_conn"):
+                rtag_u = "agency" if self.is_agency_item(merged_preview) else "fsbo"
                 self._upsert_contact_conn(
                     conn,
-                    adv_phone,
-                    full_name=cleaned_adv,
-                    role_tag="agency" if initial_status == "emlak_ofisi" else "fsbo",
+                    eff_phone_upd,
+                    full_name=str(merged_preview.get("advertiser_name") or merged_preview.get("owner_name") or ""),
+                    role_tag=rtag_u,
                 )
-                if initial_status == "yeni":
-                    from db_parts.contacts import normalize_phone_key
+            if ex.get("status") == "yeni" and self.is_agency_item(merged_preview):
+                updates["status"] = "emlak_ofisi"
+            elif (
+                ex.get("status") == "emlak_ofisi"
+                and not int(ex.get("assigned_to") or 0)
+                and not cur_phone
+                and "sahibinden" in tr_norm(seller_type_in)
+            ):
+                updates["status"] = "yeni"
 
-                    pkey_ins = normalize_phone_key(adv_phone)
-                    if pkey_ins:
-                        bl_ins = conn.execute(
-                            "SELECT blacklist_reason FROM contacts WHERE phone_norm = ? AND is_blacklisted = 1 LIMIT 1",
-                            (pkey_ins,),
-                        ).fetchone()
-                        if bl_ins:
-                            initial_status = "olumsuz"
-                            bl_tag = f"🚫 Kara Liste{(': ' + bl_ins['blacklist_reason']) if bl_ins['blacklist_reason'] else ''}"
-                            notes_ins = f"{notes_ins}\n{bl_tag}".strip()
-            assigned_to = int(data.get("assigned_to") or 0)
-            created_by = int(data.get("added_by") or data.get("created_by") or 0)
-            try:
-                lat_ins = float(data.get("lat") or 0)
-                lng_ins = float(data.get("lng") or 0)
-            except (TypeError, ValueError):
-                lat_ins, lng_ins = 0.0, 0.0
-            if not (35.0 <= lat_ins <= 43.0 and 25.0 <= lng_ins <= 46.0):
-                lat_ins, lng_ins = 0.0, 0.0
-            cur = conn.execute(
-                """
-                INSERT INTO fsbo_leads (
-                    created_by, assigned_to, title, owner_name, phone, district, neighborhood, neighborhood_std,
-                    property_type, price, price_updated_at, gross_sqm, net_sqm, listing_url, portal, listing_date,
-                    sahibinden_city_id, sahibinden_town_id, sahibinden_neighborhood_id,
-                    lat, lng, building_age, in_site, builder_name, description,
-                    photo_url, photo_urls_json, external_id, specs_text, advertiser_name, seller_type,
-                    next_call_at, status, notes, reminded, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
-                """,
-                (
-                    created_by,
-                    assigned_to,
-                    title_in or owner_display,
-                    owner_display,
-                    adv_phone,
-                    loc_in,
-                    nb_std,
-                    nb_std,
-                    inferred_ptype,
-                    int(data.get("price") or 0),
-                    now,
-                    int(data.get("gross_sqm") or 0),
-                    int(data.get("net_sqm") or 0),
-                    url,
-                    portal,
-                    listing_date_in,
-                    int(data.get("sahibinden_city_id") or 0),
-                    int(data.get("sahibinden_town_id") or 0),
-                    int(data.get("sahibinden_neighborhood_id") or 0),
-                    round(lat_ins, 6) if lat_ins else 0.0,
-                    round(lng_ins, 6) if lng_ins else 0.0,
-                    str(data.get("building_age") or "").strip()[:30],
-                    eff_in_site,
-                    eff_builder,
-                    desc_in,
-                    cover_url,
-                    urls_json,
-                    ext_id,
-                    specs_in,
-                    cleaned_adv,
-                    seller_type_in,
-                    initial_status,
-                    notes_ins,
-                    now,
-                ),
+            if eff_phone_upd and (updates.get("status") or ex.get("status")) == "yeni":
+                from db_parts.contacts import normalize_phone_key
+
+                pkey = normalize_phone_key(eff_phone_upd)
+                if pkey:
+                    bl = conn.execute(
+                        "SELECT blacklist_reason FROM contacts WHERE phone_norm = ? AND is_blacklisted = 1 LIMIT 1",
+                        (pkey,),
+                    ).fetchone()
+                    if bl:
+                        updates["status"] = "olumsuz"
+                        bl_tag = f"🚫 Kara Liste{(': ' + bl['blacklist_reason']) if bl['blacklist_reason'] else ''}"
+                        cur_n = str(ex.get("notes") or "")
+                        if bl_tag not in cur_n:
+                            updates["notes"] = f"{cur_n}\n{bl_tag}".strip()
+
+            if updates:
+                set_sql = ", ".join(f"{k} = ?" for k in updates)
+                conn.execute(
+                    f"UPDATE fsbo_leads SET {set_sql} WHERE id = ?",
+                    [*updates.values(), ex["id"]],
+                )
+                if price_changed:
+                    if old_price > 0:
+                        old_ts = str(ex.get("price_updated_at") or ex.get("created_at") or now)
+                        self._record_price_point_conn(conn, "fsbo", int(ex["id"]), old_price, old_ts)
+                    self._record_price_point_conn(conn, "fsbo", int(ex["id"]), price_in, now)
+                row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (ex["id"],)).fetchone()
+                out_row = dict(row)
+            else:
+                out_row = ex
+            need_est = (not defer_est) and (
+                any(
+                    k in updates for k in ("price", "net_sqm", "gross_sqm", "neighborhood_std", "building_age", "property_type")
+                )
+                or not int(out_row.get("est_value_mid") or 0)
             )
-            new_id = int(cur.lastrowid)
-            self._record_price_point_conn(conn, "fsbo", new_id, int(data.get("price") or 0), now)
-            row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (new_id,)).fetchone()
-            out_row = dict(row)
-            conn.commit()
-        return (out_row if defer_est else self._post_refresh_fsbo_est(out_row)), True
+            if need_est:
+                out_row["_changed_est_fields"] = True
+            return out_row, False
+
+        initial_status = "emlak_ofisi" if self.is_agency_item({**data, "seller_type": seller_type_in}) else "yeni"
+        owner_display = cleaned_adv or title_in[:60] or "İlan Sahibi"
+        notes_ins = str(data.get("notes") or "").strip()
+        if adv_phone and hasattr(self, "_upsert_contact_conn"):
+            self._upsert_contact_conn(
+                conn,
+                adv_phone,
+                full_name=cleaned_adv,
+                role_tag="agency" if initial_status == "emlak_ofisi" else "fsbo",
+            )
+            if initial_status == "yeni":
+                from db_parts.contacts import normalize_phone_key
+
+                pkey_ins = normalize_phone_key(adv_phone)
+                if pkey_ins:
+                    bl_ins = conn.execute(
+                        "SELECT blacklist_reason FROM contacts WHERE phone_norm = ? AND is_blacklisted = 1 LIMIT 1",
+                        (pkey_ins,),
+                    ).fetchone()
+                    if bl_ins:
+                        initial_status = "olumsuz"
+                        bl_tag = f"🚫 Kara Liste{(': ' + bl_ins['blacklist_reason']) if bl_ins['blacklist_reason'] else ''}"
+                        notes_ins = f"{notes_ins}\n{bl_tag}".strip()
+        assigned_to = int(data.get("assigned_to") or 0)
+        created_by = int(data.get("added_by") or data.get("created_by") or 0)
+        try:
+            lat_ins = float(data.get("lat") or 0)
+            lng_ins = float(data.get("lng") or 0)
+        except (TypeError, ValueError):
+            lat_ins, lng_ins = 0.0, 0.0
+        if not (35.0 <= lat_ins <= 43.0 and 25.0 <= lng_ins <= 46.0):
+            lat_ins, lng_ins = 0.0, 0.0
+        cur = conn.execute(
+            """
+            INSERT INTO fsbo_leads (
+                created_by, assigned_to, title, owner_name, phone, district, neighborhood, neighborhood_std,
+                property_type, price, price_updated_at, gross_sqm, net_sqm, listing_url, portal, listing_date,
+                sahibinden_city_id, sahibinden_town_id, sahibinden_neighborhood_id,
+                lat, lng, building_age, in_site, builder_name, description,
+                photo_url, photo_urls_json, external_id, specs_text, advertiser_name, seller_type,
+                next_call_at, status, notes, reminded, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
+            """,
+            (
+                created_by,
+                assigned_to,
+                title_in or owner_display,
+                owner_display,
+                adv_phone,
+                loc_in,
+                nb_std,
+                nb_std,
+                inferred_ptype,
+                int(data.get("price") or 0),
+                now,
+                int(data.get("gross_sqm") or 0),
+                int(data.get("net_sqm") or 0),
+                url,
+                portal,
+                listing_date_in,
+                int(data.get("sahibinden_city_id") or 0),
+                int(data.get("sahibinden_town_id") or 0),
+                int(data.get("sahibinden_neighborhood_id") or 0),
+                round(lat_ins, 6) if lat_ins else 0.0,
+                round(lng_ins, 6) if lng_ins else 0.0,
+                str(data.get("building_age") or "").strip()[:30],
+                eff_in_site,
+                eff_builder,
+                desc_in,
+                cover_url,
+                urls_json,
+                ext_id,
+                specs_in,
+                cleaned_adv,
+                seller_type_in,
+                initial_status,
+                notes_ins,
+                now,
+            ),
+        )
+        new_id = int(cur.lastrowid)
+        self._record_price_point_conn(conn, "fsbo", new_id, int(data.get("price") or 0), now)
+        row = conn.execute("SELECT * FROM fsbo_leads WHERE id = ?", (new_id,)).fetchone()
+        out_row = dict(row)
+        return out_row, True
 
     def _post_refresh_fsbo_est(self, row: Dict[str, Any]) -> Dict[str, Any]:
         fid = int(row.get("id") or 0)
@@ -463,56 +531,59 @@ class ReviewIngestMixin:
             pass
         return row
 
+    @staticmethod
+    def _row_detail_sig(row: Optional[Any]) -> Optional[tuple]:
+        if not row:
+            return None
+        d = dict(row) if not isinstance(row, dict) else row
+        return (
+            d.get("title"),
+            d.get("owner_name"),
+            d.get("advertiser_name"),
+            d.get("phone"),
+            d.get("seller_type"),
+            d.get("specs_text"),
+            d.get("district"),
+            d.get("photo_url"),
+            d.get("photo_urls_json"),
+            d.get("price"),
+            d.get("gross_sqm"),
+            d.get("net_sqm"),
+            d.get("external_id"),
+            d.get("listing_date"),
+            d.get("status"),
+            d.get("description") or "",
+            d.get("lat") or 0.0,
+            d.get("lng") or 0.0,
+            d.get("builder_name") or "",
+            d.get("in_site") or 0,
+        )
+
     def _fsbo_detail_sig(self, url: str, ext_id: str) -> Optional[tuple]:
         with self.connect() as conn:
-            row = self._find_fsbo_by_url_or_ext(conn, url, ext_id)
-            if not row:
-                return None
-            return (
-                row["title"],
-                row["owner_name"],
-                row["advertiser_name"],
-                row["phone"],
-                row["seller_type"],
-                row["specs_text"],
-                row["district"],
-                row["photo_url"],
-                row["photo_urls_json"],
-                row["price"],
-                row["gross_sqm"],
-                row["net_sqm"],
-                row["external_id"],
-                row["listing_date"],
-                row["status"],
-                row["description"] if "description" in row.keys() else "",
-                row["lat"] if "lat" in row.keys() else 0.0,
-                row["lng"] if "lng" in row.keys() else 0.0,
-                row["builder_name"] if "builder_name" in row.keys() else "",
-                row["in_site"] if "in_site" in row.keys() else 0,
-            )
+            return self._row_detail_sig(self._find_fsbo_by_url_or_ext(conn, url, ext_id))
 
     def upsert_fsbo_batch(self, items: List[Dict[str, Any]]) -> Dict[str, Any]:
-        import threading
-
         added_items: List[Dict[str, Any]] = []
         updated_items: List[Dict[str, Any]] = []
         skipped = 0
-        for item in items:
-            u = str(item.get("url") or item.get("listing_url") or "").strip()
-            eid = str(item.get("external_id") or "").strip()
-            before_sig = self._fsbo_detail_sig(u, eid)
-            row, created = self.upsert_fsbo_ingest(item, defer_est=True)
-            if not row:
-                skipped += 1
-                continue
-            if created:
-                added_items.append(row)
-                continue
-            after_sig = self._fsbo_detail_sig(row.get("listing_url") or u, row.get("external_id") or eid)
-            if before_sig != after_sig:
-                updated_items.append(row)
-            else:
-                skipped += 1
+        with self.connect() as conn:
+            for item in items:
+                u = str(item.get("url") or item.get("listing_url") or "").strip().split("?")[0].rstrip("/")
+                eid = str(item.get("external_id") or "").strip()
+                before_sig = self._row_detail_sig(self._find_fsbo_by_url_or_ext(conn, u, eid))
+                row, created = self._upsert_fsbo_ingest_conn(conn, item, defer_est=True)
+                if not row:
+                    skipped += 1
+                    continue
+                row.pop("_changed_est_fields", None)
+                if created:
+                    added_items.append(row)
+                    continue
+                if before_sig != self._row_detail_sig(row):
+                    updated_items.append(row)
+                else:
+                    skipped += 1
 
         affected_ids = [int(r["id"]) for r in (*added_items, *updated_items) if r.get("id")]
         if affected_ids:
@@ -529,11 +600,32 @@ class ReviewIngestMixin:
         """Arama sayfasındaki ilan numaralarının/URL'lerin FSBO arşivindeki detay durumunu döndürür."""
         results: List[Dict[str, Any]] = []
         today_iso = datetime.now().isoformat()[:10]
+        slice_items = items[:120]
+        ext_ids = sorted({str(it.get("external_id") or "").strip() for it in slice_items if str(it.get("external_id") or "").strip()})
+        urls = sorted({str(it.get("url") or it.get("listing_url") or "").strip().split("?")[0].rstrip("/") for it in slice_items if str(it.get("url") or it.get("listing_url") or "").strip()})
+        by_ext: Dict[str, sqlite3.Row] = {}
+        by_url: Dict[str, sqlite3.Row] = {}
         with self.connect() as conn:
-            for item in items[:120]:
+            if ext_ids:
+                ph_e = ",".join("?" for _ in ext_ids)
+                for r in conn.execute(f"SELECT * FROM fsbo_leads WHERE external_id IN ({ph_e}) ORDER BY id ASC", ext_ids).fetchall():
+                    ek = str(r["external_id"] or "").strip()
+                    if ek and ek not in by_ext:
+                        by_ext[ek] = r
+            if urls:
+                ph_u = ",".join("?" for _ in urls)
+                for r in conn.execute(f"SELECT * FROM fsbo_leads WHERE listing_url IN ({ph_u}) ORDER BY id ASC", urls).fetchall():
+                    uk = str(r["listing_url"] or "").strip()
+                    if uk and uk not in by_url:
+                        by_url[uk] = r
+            for item in slice_items:
                 url = str(item.get("url") or item.get("listing_url") or "").strip().split("?")[0].rstrip("/")
                 ext_id = str(item.get("external_id") or "").strip()
-                row = self._find_fsbo_by_url_or_ext(conn, url, ext_id)
+                row = by_ext.get(ext_id) if ext_id else None
+                if row is None and url:
+                    row = by_url.get(url)
+                if row is None and ext_id and len(ext_id) >= 6:
+                    row = self._find_fsbo_by_url_or_ext(conn, url, ext_id)
                 if not row:
                     results.append(
                         {

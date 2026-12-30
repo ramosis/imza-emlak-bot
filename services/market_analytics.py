@@ -273,8 +273,47 @@ def _classify_fsbo_source(row: Dict[str, Any]) -> str:
 
 
 _BENCH_CACHE: Dict[Tuple[Any, ...], Tuple[float, Dict[Tuple[str, ...], Tuple[int, ...]]]] = {}
-_BENCH_TTL_SEC = 45.0
+_STALE_BENCH_CACHE: Dict[Tuple[Any, ...], Tuple[float, Dict[Tuple[str, ...], Tuple[int, ...]]]] = {}
+_BENCH_TTL_SEC = 300.0
 _MARKET_ROWS_CACHE: Dict[Tuple[Any, ...], Tuple[float, List[Dict[str, Any]]]] = {}
+_DATE_PARSE_CACHE: Dict[str, Any] = {}
+
+
+def invalidate_market_cache() -> None:
+    """Yeni ilan ekleme/güncelleme sonrası bellek içi emsal ve endeks önbelleğini temizler."""
+    _MARKET_ROWS_CACHE.clear()
+    _BENCH_CACHE.clear()
+    _STALE_BENCH_CACHE.clear()
+
+
+def _fast_age_days(pdate: str, today_date: Any) -> int:
+    if not pdate or len(pdate) < 10:
+        return 0
+    key = pdate[:10]
+    dt = _DATE_PARSE_CACHE.get(key)
+    if dt is None:
+        try:
+            from datetime import date as _date
+
+            dt = _date.fromisoformat(key)
+        except ValueError:
+            dt = False
+        if len(_DATE_PARSE_CACHE) > 2048:
+            _DATE_PARSE_CACHE.clear()
+        _DATE_PARSE_CACHE[key] = dt
+    if not dt:
+        return 0
+    return max(0, (today_date - dt).days)
+
+
+def _db_market_sig(conn: Any) -> Tuple[Any, ...]:
+    cnt_p = conn.execute(
+        "SELECT COUNT(*), COALESCE(MAX(id),0), COALESCE(MAX(price_updated_at),'') FROM properties"
+    ).fetchone()
+    cnt_f = conn.execute(
+        "SELECT COUNT(*), COALESCE(MAX(id),0), COALESCE(MAX(price_updated_at),'') FROM fsbo_leads"
+    ).fetchone()
+    return (cnt_p[0], cnt_p[1], cnt_p[2], cnt_f[0], cnt_f[1], cnt_f[2])
 
 
 def _collect_market_rows(
@@ -291,155 +330,168 @@ def _collect_market_rows(
     )
     src_f = str(source_filter or "all").strip().lower()
     with db_obj.connect() as conn:
-        cnt_p = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0) FROM properties").fetchone()
-        cnt_f = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0) FROM fsbo_leads").fetchone()
-        ckey = (
-            str(getattr(db_obj, "db_path", "")),
-            sqm_mode,
-            int(days or 0),
-            src_f,
-            bool(need_hooks),
-            cnt_p[0],
-            cnt_p[1],
-            cnt_f[0],
-            cnt_f[1],
-        )
+        sig = _db_market_sig(conn)
+        ckey = (str(getattr(db_obj, "db_path", "")), sqm_mode, bool(need_hooks), sig)
         now_t = time.monotonic()
         cached = _MARKET_ROWS_CACHE.get(ckey)
         if cached and (now_t - cached[0]) < _BENCH_TTL_SEC:
-            return cached[1]
-        prop_rows = conn.execute(
-            "SELECT * FROM properties WHERE status != 'pasif' AND price > 0"
-        ).fetchall()
-        fsbo_rows = conn.execute(
-            "SELECT * FROM fsbo_leads WHERE status != 'yayinda_degil' AND price > 0"
-        ).fetchall()
-    rows: List[Dict[str, Any]] = []
-
-    for r in prop_rows:
-        d = dict(r)
-        if src_f not in ("", "all", "portfolio"):
-            continue
-        price_ts = str(d.get("price_updated_at") or d.get("created_at") or "").strip()
-        if cutoff_iso and price_ts and price_ts < cutoff_iso:
-            continue
-        sqm = _extract_effective_sqm(d, sqm_mode)
-        if sqm < 15:
-            continue
-        lt = normalize_listing_type(str(d.get("listing_type") or ""), int(d.get("price") or 0)) or "satilik"
-        pps = float(d["price"]) / float(sqm)
-        if not _valid_pps(pps, lt, normalize_property_type(str(d.get("property_type") or "Daire"))):
-            continue
-        nb = normalize_neighborhood(str(d.get("neighborhood") or ""))
-        pt = normalize_property_type(str(d.get("property_type") or "Daire"))
-        if need_hooks:
-            hmeta = extract_listing_hooks(d)
+            base_rows = cached[1]
         else:
-            hmeta = {"in_site": False, "builder_name": str(d.get("builder_name") or ""), "hooks": [], "keys": set()}
-        rows.append(
-            {
-                "id": int(d["id"]),
-                "source": "portfolio",
-                "title": d.get("title") or d.get("code") or "",
-                "neighborhood": nb,
-                "property_type": pt,
-                "listing_type": lt,
-                "rooms": _extract_rooms_from_row(d),
-                "price": int(d["price"]),
-                "price_date": price_ts[:10],
-                "sqm": sqm,
-                "pps": round(pps),
-                "age_bucket": _extract_age_from_row(d),
-                "age_fine": _extract_age_fine_from_row(d),
-                "land_zoning": _land_flags(d, pt)[0],
-                "land_deed": _land_flags(d, pt)[1],
-                "in_site": hmeta["in_site"],
-                "builder_name": hmeta["builder_name"],
-                "hooks": hmeta["hooks"],
-                "hook_keys": hmeta["keys"],
-                "lat": float(d.get("lat") or 0),
-                "lng": float(d.get("lng") or 0),
-                "url": str(d.get("portal_url") or ""),
-            }
-        )
+            prop_rows = conn.execute(
+                """
+                SELECT id, code, listing_type, property_type, neighborhood, title, rooms,
+                       area_sqm, gross_sqm, net_sqm, price, building_age, features,
+                       description, zoning_status, builder_name, portal_url,
+                       lat, lng, created_at, price_updated_at
+                FROM properties
+                WHERE status != 'pasif' AND price > 0
+                """
+            ).fetchall()
+            fsbo_rows = conn.execute(
+                """
+                SELECT id, title, owner_name, seller_type, status, district, neighborhood,
+                       neighborhood_std, property_type, price, gross_sqm, net_sqm,
+                       listing_url, specs_text, description, building_age, in_site,
+                       builder_name, lat, lng, created_at, price_updated_at
+                FROM fsbo_leads
+                WHERE status != 'yayinda_degil' AND price > 0
+                """
+            ).fetchall()
+            base_rows = []
+            for r in prop_rows:
+                d = dict(r)
+                price_ts = str(d.get("price_updated_at") or d.get("created_at") or "").strip()
+                sqm = _extract_effective_sqm(d, sqm_mode)
+                if sqm < 15:
+                    continue
+                pt = normalize_property_type(str(d.get("property_type") or "Daire"))
+                lt = normalize_listing_type(str(d.get("listing_type") or ""), int(d.get("price") or 0)) or "satilik"
+                pps = float(d["price"]) / float(sqm)
+                if not _valid_pps(pps, lt, pt):
+                    continue
+                nb = normalize_neighborhood(str(d.get("neighborhood") or ""))
+                zoning, deed = _land_flags(d, pt)
+                if need_hooks:
+                    hmeta = extract_listing_hooks(d)
+                else:
+                    hmeta = {"in_site": False, "builder_name": str(d.get("builder_name") or ""), "hooks": [], "keys": set()}
+                base_rows.append(
+                    {
+                        "id": int(d["id"]),
+                        "source": "portfolio",
+                        "title": d.get("title") or d.get("code") or "",
+                        "neighborhood": nb,
+                        "property_type": pt,
+                        "listing_type": lt,
+                        "rooms": _extract_rooms_from_row(d),
+                        "price": int(d["price"]),
+                        "price_ts": price_ts,
+                        "price_date": price_ts[:10],
+                        "sqm": sqm,
+                        "pps": round(pps),
+                        "age_bucket": _extract_age_from_row(d),
+                        "age_fine": _extract_age_fine_from_row(d),
+                        "land_zoning": zoning,
+                        "land_deed": deed,
+                        "in_site": hmeta["in_site"],
+                        "builder_name": hmeta["builder_name"],
+                        "hooks": hmeta["hooks"],
+                        "hook_keys": hmeta["keys"],
+                        "lat": float(d.get("lat") or 0),
+                        "lng": float(d.get("lng") or 0),
+                        "url": str(d.get("portal_url") or ""),
+                    }
+                )
 
-    for r in fsbo_rows:
-        d = dict(r)
-        row_src = _classify_fsbo_source(d)
-        if src_f not in ("", "all", row_src):
-            continue
-        price_ts = str(d.get("price_updated_at") or d.get("created_at") or "").strip()
-        if cutoff_iso and price_ts and price_ts < cutoff_iso:
-            continue
-        sqm = _extract_effective_sqm(d, sqm_mode)
-        if sqm < 15:
-            continue
-        blob = f"{d.get('listing_url') or ''} {d.get('title') or ''} {d.get('specs_text') or ''}"
-        lt = normalize_listing_type(blob, int(d.get("price") or 0)) or "satilik"
-        pps = float(d["price"]) / float(sqm)
-        if not _valid_pps(pps, lt, normalize_property_type(str(d.get("property_type") or "Daire"))):
-            continue
-        nb = normalize_neighborhood(str(d.get("neighborhood_std") or d.get("neighborhood") or ""))
-        if not nb and d.get("district"):
-            parts = [p.strip() for p in str(d["district"]).split("/") if p.strip()]
-            if len(parts) >= 3:
-                nb = normalize_neighborhood(parts[-1])
-        pt = normalize_property_type(str(d.get("property_type") or "Daire"))
-        if need_hooks:
-            hmeta = extract_listing_hooks(d)
-        else:
-            hmeta = {
-                "in_site": int(d.get("in_site") or 0) == 1,
-                "builder_name": str(d.get("builder_name") or ""),
-                "hooks": [],
-                "keys": set(),
-            }
-        rows.append(
-            {
-                "id": int(d["id"]),
-                "source": row_src,
-                "title": d.get("title") or d.get("owner_name") or ("Ofis İlanı" if row_src == "agency" else "FSBO"),
-                "neighborhood": nb,
-                "property_type": pt,
-                "listing_type": lt,
-                "rooms": _extract_rooms_from_row(d),
-                "price": int(d["price"]),
-                "price_date": price_ts[:10],
-                "sqm": sqm,
-                "pps": round(pps),
-                "age_bucket": _extract_age_from_row(d),
-                "age_fine": _extract_age_fine_from_row(d),
-                "land_zoning": _land_flags(d, pt)[0],
-                "land_deed": _land_flags(d, pt)[1],
-                "in_site": hmeta["in_site"],
-                "builder_name": hmeta["builder_name"],
-                "hooks": hmeta["hooks"],
-                "hook_keys": hmeta["keys"],
-                "lat": float(d.get("lat") or 0),
-                "lng": float(d.get("lng") or 0),
-                "url": str(d.get("listing_url") or ""),
-            }
-        )
-    if len(_MARKET_ROWS_CACHE) > 24:
-        _MARKET_ROWS_CACHE.clear()
-    _MARKET_ROWS_CACHE[ckey] = (now_t, rows)
-    return rows
+            for r in fsbo_rows:
+                d = dict(r)
+                row_src = _classify_fsbo_source(d)
+                price_ts = str(d.get("price_updated_at") or d.get("created_at") or "").strip()
+                sqm = _extract_effective_sqm(d, sqm_mode)
+                if sqm < 15:
+                    continue
+                pt = normalize_property_type(str(d.get("property_type") or "Daire"))
+                blob = f"{d.get('listing_url') or ''} {d.get('title') or ''} {d.get('specs_text') or ''}"
+                lt = normalize_listing_type(blob, int(d.get("price") or 0)) or "satilik"
+                pps = float(d["price"]) / float(sqm)
+                if not _valid_pps(pps, lt, pt):
+                    continue
+                nb = normalize_neighborhood(str(d.get("neighborhood_std") or d.get("neighborhood") or ""))
+                if not nb and d.get("district"):
+                    parts = [p.strip() for p in str(d["district"]).split("/") if p.strip()]
+                    if len(parts) >= 3:
+                        nb = normalize_neighborhood(parts[-1])
+                zoning, deed = _land_flags(d, pt)
+                if need_hooks:
+                    hmeta = extract_listing_hooks(d)
+                else:
+                    hmeta = {
+                        "in_site": int(d.get("in_site") or 0) == 1,
+                        "builder_name": str(d.get("builder_name") or ""),
+                        "hooks": [],
+                        "keys": set(),
+                    }
+                base_rows.append(
+                    {
+                        "id": int(d["id"]),
+                        "source": row_src,
+                        "title": d.get("title") or d.get("owner_name") or ("Ofis İlanı" if row_src == "agency" else "FSBO"),
+                        "neighborhood": nb,
+                        "property_type": pt,
+                        "listing_type": lt,
+                        "rooms": _extract_rooms_from_row(d),
+                        "price": int(d["price"]),
+                        "price_ts": price_ts,
+                        "price_date": price_ts[:10],
+                        "sqm": sqm,
+                        "pps": round(pps),
+                        "age_bucket": _extract_age_from_row(d),
+                        "age_fine": _extract_age_fine_from_row(d),
+                        "land_zoning": zoning,
+                        "land_deed": deed,
+                        "in_site": hmeta["in_site"],
+                        "builder_name": hmeta["builder_name"],
+                        "hooks": hmeta["hooks"],
+                        "hook_keys": hmeta["keys"],
+                        "lat": float(d.get("lat") or 0),
+                        "lng": float(d.get("lng") or 0),
+                        "url": str(d.get("listing_url") or ""),
+                    }
+                )
+            if len(_MARKET_ROWS_CACHE) > 8:
+                _MARKET_ROWS_CACHE.clear()
+            _MARKET_ROWS_CACHE[ckey] = (now_t, base_rows)
+
+    if not cutoff_iso and src_f in ("", "all"):
+        return base_rows
+    return [
+        row
+        for row in base_rows
+        if (src_f in ("", "all") or row["source"] == src_f)
+        and (not cutoff_iso or not row["price_ts"] or row["price_ts"] >= cutoff_iso)
+    ]
 
 
 def build_market_benchmarks(
-    db_obj: Any, sqm_mode: str = "auto", days: int = 90
+    db_obj: Any, sqm_mode: str = "auto", days: int = 90, max_stale_sec: float = 0.0
 ) -> Dict[Tuple[str, ...], Tuple[int, int, int, int]]:
     """
     Her (listing_type, property_type, neighborhood, age) ve genel (listing_type, property_type, neighborhood)
-    kümesi için (medyan_tl_m2, örneklem_sayısı, p25_tl_m2, p75_tl_m2) haritası üretir (45sn önbellekli).
+    kümesi için (medyan_tl_m2, örneklem_sayısı, p25_tl_m2, p75_tl_m2) haritası üretir (300sn önbellekli).
     """
-    with db_obj.connect() as conn:
-        cnt_p = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0) FROM properties").fetchone()
-        cnt_f = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0) FROM fsbo_leads").fetchone()
-    ckey = (str(getattr(db_obj, "db_path", "")), sqm_mode, int(days), cnt_p[0], cnt_p[1], cnt_f[0], cnt_f[1])
     now_t = time.monotonic()
+    skey = (str(getattr(db_obj, "db_path", "")), sqm_mode, int(days))
+    if max_stale_sec > 0.0:
+        stale_hit = _STALE_BENCH_CACHE.get(skey)
+        if stale_hit and (now_t - stale_hit[0]) < max_stale_sec:
+            return stale_hit[1]
+
+    with db_obj.connect() as conn:
+        sig = _db_market_sig(conn)
+    ckey = (str(getattr(db_obj, "db_path", "")), sqm_mode, int(days), sig)
     hit = _BENCH_CACHE.get(ckey)
     if hit and (now_t - hit[0]) < _BENCH_TTL_SEC:
+        _STALE_BENCH_CACHE[skey] = hit
         return hit[1]
 
     rows = _collect_market_rows(db_obj, sqm_mode=sqm_mode, days=days, need_hooks=False)
@@ -471,6 +523,9 @@ def build_market_benchmarks(
     if len(_BENCH_CACHE) > 24:
         _BENCH_CACHE.clear()
     _BENCH_CACHE[ckey] = (now_t, res)
+    if len(_STALE_BENCH_CACHE) > 24:
+        _STALE_BENCH_CACHE.clear()
+    _STALE_BENCH_CACHE[skey] = (now_t, res)
     return res
 
 
@@ -550,7 +605,7 @@ def refresh_single_fsbo_valuation(db_obj: Any, fsbo_id: int) -> bool:
             if not row:
                 return False
             d = dict(row)
-        bench = build_market_benchmarks(db_obj)
+        bench = build_market_benchmarks(db_obj, max_stale_sec=300.0)
         ev = evaluate_item_vs_market(d, bench)
         now = datetime.now().isoformat(timespec="seconds")
         with db_obj.connect() as conn:
@@ -593,7 +648,7 @@ def refresh_fsbo_valuations_for_ids(db_obj: Any, fsbo_ids: List[int]) -> int:
     clean_ids = sorted({int(x) for x in fsbo_ids if int(x or 0) > 0})
     if not clean_ids:
         return 0
-    bench = build_market_benchmarks(db_obj)
+    bench = build_market_benchmarks(db_obj, max_stale_sec=300.0)
     now = datetime.now().isoformat(timespec="seconds")
     updated = 0
     placeholders = ",".join("?" for _ in clean_ids)
@@ -1064,13 +1119,7 @@ def _apply_inflation_to_row(item: Dict[str, Any], monthly_pct: float, today_date
     item["inflation_adj_pct"] = 0
     item["age_days"] = 0
     pdate = str(item.get("price_date") or "").strip()[:10]
-    if not pdate:
-        return False
-    try:
-        dt = datetime.strptime(pdate, "%Y-%m-%d").date()
-        age_days = max(0, (today_date - dt).days)
-    except ValueError:
-        return False
+    age_days = _fast_age_days(pdate, today_date)
     item["age_days"] = age_days
     if monthly_pct <= 0.0 or age_days < 15:
         return False
@@ -1234,11 +1283,7 @@ def valuate_property(
         item["inflation_adj_pct"] = 0
         item["age_days"] = 0
         pdate = str(item.get("price_date") or "").strip()[:10]
-        if len(pdate) == 10:
-            try:
-                item["age_days"] = max(0, (today_date - datetime.strptime(pdate, "%Y-%m-%d").date()).days)
-            except ValueError:
-                pass
+        item["age_days"] = _fast_age_days(pdate, today_date)
         if latest_month_med > 0 and item["age_days"] >= 15:
             ym = pdate[:7]
             base_m = monthly_med_map.get(ym, 0)
