@@ -1315,6 +1315,7 @@ def valuate_property(
     in_rad_count = 0
     isochrone_geom: Optional[Dict[str, Any]] = None
     walk_segments: List[List[Any]] = []
+    wg_used: Any = walk_graph_override
     eff_dist_mode = "straight"
 
     if has_coord:
@@ -1324,6 +1325,7 @@ def valuate_property(
             from services.walk_network import get_kutahya_walk_graph
 
             wg = walk_graph_override if walk_graph_override is not None else get_kutahya_walk_graph()
+            wg_used = wg
             if wg is not None:
                 t_pairs = [(i, x["lat"], x["lng"]) for i, x in enumerate(with_dist)]
                 wres = wg.compute_walk_zone(
@@ -1432,6 +1434,17 @@ def valuate_property(
     if is_land and (land_zoning or land_deed):
         scope_note = (scope_note + " ").lstrip() + "İmar/tapu bilgisi belirtmeyen ilanlar bu filtrede dışında kalır."
 
+    nearby_pois: List[Dict[str, Any]] = []
+    if has_coord:
+        from services.poi_service import find_nearby_pois
+
+        nearby_pois = find_nearby_pois(
+            float(lat),
+            float(lng),
+            walk_graph=wg_used,
+            max_walk_m=2000,
+        )
+
     pps_vals = sorted(x["pps"] for x in selected if x["pps"] > 0)
     if not pps_vals:
         pool_pps = [x["pps"] for x in pool if x["pps"] > 0]
@@ -1483,6 +1496,7 @@ def valuate_property(
             "isochrone_geojson": isochrone_geom,
             "walk_segments": walk_segments,
             "walk_radius_m": eff_radius if eff_dist_mode == "local_walking" else 0,
+            "nearby_pois": nearby_pois,
             "inflation_monthly_pct": eff_infl,
             "inflation_adjusted_count": 0,
             "sample_count": 0,
@@ -1667,6 +1681,7 @@ def valuate_property(
         "isochrone_geojson": isochrone_geom,
         "walk_segments": walk_segments,
         "walk_radius_m": eff_radius if eff_dist_mode == "local_walking" else 0,
+        "nearby_pois": nearby_pois,
         "inflation_monthly_pct": eff_infl,
         "inflation_adjusted_count": infl_adj_count,
         "is_land": is_land,

@@ -492,6 +492,66 @@ class TerritoryExploreTests(unittest.TestCase):
             zc = real_wg.compute_walk_zone(clat, clng, 400)
             self.assertTrue(zc["in_coverage"])
 
+    def test_poi_archive_nearby_walk_and_http_endpoint(self):
+        import asyncio
+        import json
+        import urllib.request
+        from unittest.mock import patch
+        import config
+        from services import ingest_server
+        from services.market_analytics import valuate_property
+        from services.poi_service import find_nearby_pois, load_pois
+
+        pois = load_pois()
+        self.assertGreaterEqual(len(pois), 400)
+        cats = {p["cat"] for p in pois}
+        for req_cat in ("okul", "cami", "eczane", "market", "park"):
+            self.assertIn(req_cat, cats)
+
+        near = find_nearby_pois(39.4226, 29.9897)
+        by_cat = {p["cat"]: p for p in near}
+        self.assertIn("okul", by_cat)
+        self.assertIn("cami", by_cat)
+        self.assertTrue(by_cat["cami"]["distance_is_walk"])
+        self.assertLess(by_cat["cami"]["distance_m"], 400)
+
+        res_val = valuate_property(
+            self.db,
+            lat=39.4226,
+            lng=29.9897,
+            radius_m=300,
+            distance_mode="local_walking",
+            days=0,
+        )
+        self.assertGreaterEqual(len(res_val.get("nearby_pois") or []), 4)
+
+        loop = asyncio.new_event_loop()
+        srv = None
+        try:
+            with (
+                patch.object(ingest_server, "db", self.db),
+                patch.object(config.settings, "ingest_api_key", "poi-test-key"),
+                patch.object(config.settings, "ingest_port", 0),
+                patch.object(config.settings, "admin_ids", (100,)),
+            ):
+                srv = ingest_server.start_ingest_server(None, loop)
+                port = srv.server_address[1]
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/pois?cats=okul,cami",
+                    headers={"X-Api-Key": "poi-test-key"},
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    data = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(data["ok"])
+                self.assertGreater(data["count"], 100)
+                self.assertTrue(all(p["cat"] in ("okul", "cami") for p in data["pois"]))
+        finally:
+            if srv:
+                srv.shutdown()
+                srv.server_close()
+            loop.close()
+
 
 if __name__ == "__main__":
     unittest.main()

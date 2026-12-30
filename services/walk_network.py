@@ -146,6 +146,7 @@ class WalkGraph:
         max_dist_m: int,
         targets: Optional[List[Tuple[int, float, float]]] = None,
         measure_dist_m: Optional[int] = None,
+        skip_geometry: bool = False,
     ) -> Dict[str, Any]:
         """
         Verilen başlangıç koordinatından yerel sokak ağı boyunca max_dist_m yürüyüş poligonu,
@@ -193,78 +194,82 @@ class WalkGraph:
         # Ulaşılan tüm düğümler + sokak akış animasyonu için yönlü segmentler ([lat1, lng1, lat2, lng2, d0, d1])
         reached_pts: List[Tuple[float, float]] = [(origin_lat, origin_lng)]
         segments: List[List[Any]] = []
-
-        # Başlangıç noktasının snapped sokak kenarı üzerindeki dalga çıkışı
-        if ou != ov:
-            ulat0, ulng0 = self.nodes[ou]
-            vlat0, vlng0 = self.nodes[ov]
-            slat = ulat0 + ot * (vlat0 - ulat0)
-            slng = ulng0 + ot * (vlng0 - ulng0)
-            if 2.0 <= o_snap <= float(max_dist_m):
-                segments.append([round(origin_lat, 6), round(origin_lng, 6), round(slat, 6), round(slng, 6), 0, int(round(origin_penalty))])
-            du0 = ot * o_len
-            dv0 = (1.0 - ot) * o_len
-            if du0 > 0.5:
-                f0 = min(1.0, zone_budget / du0)
-                elat = slat + f0 * (ulat0 - slat)
-                elng = slng + f0 * (ulng0 - slng)
-                segments.append([round(slat, 6), round(slng, 6), round(elat, 6), round(elng, 6), int(round(origin_penalty)), int(round(origin_penalty + min(zone_budget, du0)))])
-            if dv0 > 0.5:
-                f1 = min(1.0, zone_budget / dv0)
-                elat = slat + f1 * (vlat0 - slat)
-                elng = slng + f1 * (vlng0 - slng)
-                segments.append([round(slat, 6), round(slng, 6), round(elat, 6), round(elng, 6), int(round(origin_penalty)), int(round(origin_penalty + min(zone_budget, dv0)))])
-
         zone_node_count = 0
-        for u, du in dist.items():
-            if du > zone_budget:
-                continue
-            zone_node_count += 1
-            ulat, ulng = self.nodes[u]
-            reached_pts.append((ulat, ulng))
-            for v, w in self.adj[u]:
-                if ou != ov and ((u == ou and v == ov) or (u == ov and v == ou)):
+        isochrone = None
+
+        if not skip_geometry:
+            # Başlangıç noktasının snapped sokak kenarı üzerindeki dalga çıkışı
+            if ou != ov:
+                ulat0, ulng0 = self.nodes[ou]
+                vlat0, vlng0 = self.nodes[ov]
+                slat = ulat0 + ot * (vlat0 - ulat0)
+                slng = ulng0 + ot * (vlng0 - ulng0)
+                if 2.0 <= o_snap <= float(max_dist_m):
+                    segments.append([round(origin_lat, 6), round(origin_lng, 6), round(slat, 6), round(slng, 6), 0, int(round(origin_penalty))])
+                du0 = ot * o_len
+                dv0 = (1.0 - ot) * o_len
+                if du0 > 0.5:
+                    f0 = min(1.0, zone_budget / du0)
+                    elat = slat + f0 * (ulat0 - slat)
+                    elng = slng + f0 * (ulng0 - slng)
+                    segments.append([round(slat, 6), round(slng, 6), round(elat, 6), round(elng, 6), int(round(origin_penalty)), int(round(origin_penalty + min(zone_budget, du0)))])
+                if dv0 > 0.5:
+                    f1 = min(1.0, zone_budget / dv0)
+                    elat = slat + f1 * (vlat0 - slat)
+                    elng = slng + f1 * (vlng0 - slng)
+                    segments.append([round(slat, 6), round(slng, 6), round(elat, 6), round(elng, 6), int(round(origin_penalty)), int(round(origin_penalty + min(zone_budget, dv0)))])
+
+            for u, du in dist.items():
+                if du > zone_budget:
                     continue
-                dv_raw = dist.get(v)
-                dv = dv_raw if (dv_raw is not None and dv_raw <= zone_budget) else None
-                vlat, vlng = self.nodes[v]
-                if dv is None:
-                    rem = zone_budget - du
-                    if 0.5 < rem < w:
-                        frac = rem / float(w)
-                        plat = ulat + frac * (vlat - ulat)
-                        plng = ulng + frac * (vlng - ulng)
-                        reached_pts.append((plat, plng))
-                        segments.append([round(ulat, 6), round(ulng, 6), round(plat, 6), round(plng, 6), int(round(origin_penalty + du)), int(round(origin_penalty + zone_budget))])
-                elif u < v:
-                    if w > 18:
-                        steps = max(2, int(w // 16))
-                        for k in range(1, steps):
-                            f = k / float(steps)
-                            reached_pts.append((ulat + f * (vlat - ulat), ulng + f * (vlng - ulng)))
-                    if du <= dv:
-                        a_lat, a_lng, da = ulat, ulng, du
-                        b_lat, b_lng, db = vlat, vlng, dv
-                    else:
-                        a_lat, a_lng, da = vlat, vlng, dv
-                        b_lat, b_lng, db = ulat, ulng, du
-                    if db - da >= w - 1.0:
-                        segments.append([round(a_lat, 6), round(a_lng, 6), round(b_lat, 6), round(b_lng, 6), int(round(origin_penalty + da)), int(round(origin_penalty + min(zone_budget, da + w)))])
-                    else:
-                        d_meet = min(zone_budget, 0.5 * (da + db + w))
-                        fm = max(0.05, min(0.95, (d_meet - da) / float(w))) if w > 0 else 0.5
-                        mlat = a_lat + fm * (b_lat - a_lat)
-                        mlng = a_lng + fm * (b_lng - a_lng)
-                        segments.append([round(a_lat, 6), round(a_lng, 6), round(mlat, 6), round(mlng, 6), int(round(origin_penalty + da)), int(round(origin_penalty + d_meet))])
-                        segments.append([round(b_lat, 6), round(b_lng, 6), round(mlat, 6), round(mlng, 6), int(round(origin_penalty + db)), int(round(origin_penalty + d_meet))])
+                zone_node_count += 1
+                ulat, ulng = self.nodes[u]
+                reached_pts.append((ulat, ulng))
+                for v, w in self.adj[u]:
+                    if ou != ov and ((u == ou and v == ov) or (u == ov and v == ou)):
+                        continue
+                    dv_raw = dist.get(v)
+                    dv = dv_raw if (dv_raw is not None and dv_raw <= zone_budget) else None
+                    vlat, vlng = self.nodes[v]
+                    if dv is None:
+                        rem = zone_budget - du
+                        if 0.5 < rem < w:
+                            frac = rem / float(w)
+                            plat = ulat + frac * (vlat - ulat)
+                            plng = ulng + frac * (vlng - ulng)
+                            reached_pts.append((plat, plng))
+                            segments.append([round(ulat, 6), round(ulng, 6), round(plat, 6), round(plng, 6), int(round(origin_penalty + du)), int(round(origin_penalty + zone_budget))])
+                    elif u < v:
+                        if w > 18:
+                            steps = max(2, int(w // 16))
+                            for k in range(1, steps):
+                                f = k / float(steps)
+                                reached_pts.append((ulat + f * (vlat - ulat), ulng + f * (vlng - ulng)))
+                        if du <= dv:
+                            a_lat, a_lng, da = ulat, ulng, du
+                            b_lat, b_lng, db = vlat, vlng, dv
+                        else:
+                            a_lat, a_lng, da = vlat, vlng, dv
+                            b_lat, b_lng, db = ulat, ulng, du
+                        if db - da >= w - 1.0:
+                            segments.append([round(a_lat, 6), round(a_lng, 6), round(b_lat, 6), round(b_lng, 6), int(round(origin_penalty + da)), int(round(origin_penalty + min(zone_budget, da + w)))])
+                        else:
+                            d_meet = min(zone_budget, 0.5 * (da + db + w))
+                            fm = max(0.05, min(0.95, (d_meet - da) / float(w))) if w > 0 else 0.5
+                            mlat = a_lat + fm * (b_lat - a_lat)
+                            mlng = a_lng + fm * (b_lng - a_lng)
+                            segments.append([round(a_lat, 6), round(a_lng, 6), round(mlat, 6), round(mlng, 6), int(round(origin_penalty + da)), int(round(origin_penalty + d_meet))])
+                            segments.append([round(b_lat, 6), round(b_lng, 6), round(mlat, 6), round(mlng, 6), int(round(origin_penalty + db)), int(round(origin_penalty + d_meet))])
 
-        if len(segments) > 4500:
-            segments.sort(key=lambda s: s[4])
-            segments = segments[:4500]
+            if len(segments) > 4500:
+                segments.sort(key=lambda s: s[4])
+                segments = segments[:4500]
+            else:
+                segments.sort(key=lambda s: s[4])
+
+            isochrone = _build_polar_isochrone(origin_lat, origin_lng, reached_pts, pad_m=12.0, max_r_m=float(max_dist_m))
         else:
-            segments.sort(key=lambda s: s[4])
-
-        isochrone = _build_polar_isochrone(origin_lat, origin_lng, reached_pts, pad_m=12.0, max_r_m=float(max_dist_m))
+            zone_node_count = sum(1 for du in dist.values() if du <= zone_budget)
 
         target_distances: Dict[int, int] = {}
         all_distances: Dict[int, int] = {}

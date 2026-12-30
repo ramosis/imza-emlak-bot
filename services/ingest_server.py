@@ -30,6 +30,7 @@ from services.market_analytics import (
     valuate_property,
 )
 from services.neighborhood_graph import default_graph
+from services.poi_service import get_pois_payload
 from services.normalizer import (
     clean_listing_photo_urls,
     get_fsbo_missing_bits,
@@ -1123,6 +1124,19 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     inflation_mode=((qs.get("inflation_mode") or ["fixed"])[0] or "fixed").strip(),
                 )
                 self._send_json(200, res)
+            elif path_only == "/api/pois":
+                qs = parse_qs(urlparse(self.path).query)
+                uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+                auth_uid = self._authorize(uid_q)
+                if auth_uid is None:
+                    self._send_json(401, {"ok": False, "error": "unauthorized"})
+                    return
+                if auth_uid < 0:
+                    self._send_json(403, {"ok": False, "error": "agent_not_approved"})
+                    return
+                cats_raw = ((qs.get("cats") or [""])[0] or "").strip()
+                cats = [c for c in cats_raw.split(",") if c.strip()] if cats_raw else None
+                self._send_json(200, get_pois_payload(cats=cats))
             elif path_only == "/api/contacts":
                 qs = parse_qs(urlparse(self.path).query)
                 uid_q = int((qs.get("uid") or ["0"])[0] or 0)

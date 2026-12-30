@@ -65,6 +65,21 @@
     }
     .layer-bar { height: 7px; border-radius: 99px; width: 100%; }
     .layer-labels { display: flex; justify-content: space-between; font-size: 10px; color: #94a3b8; }
+    .poi-bar {
+      position: absolute; top: 12px; right: 12px; z-index: 500;
+      background: rgba(14,17,22,0.92); border: 1px solid #263144;
+      padding: 6px 8px; border-radius: 10px; display: flex; flex-wrap: wrap; gap: 4px; max-width: 340px;
+      backdrop-filter: blur(4px);
+    }
+    .poi-chip-btn {
+      border: 1px solid #334155; background: #1e293b; color: #94a3b8;
+      border-radius: 99px; padding: 2px 7px; font-size: 10px; font-weight: 600; cursor: pointer;
+    }
+    .poi-chip-btn.on { color: #f8fafc; background: rgba(56,189,248,0.16); border-color: #38bdf8; }
+    .poi-badge {
+      width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+      font-size: 12px; background: #0f172a; box-shadow: 0 1px 4px rgba(0,0,0,0.7);
+    }
     .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 4px; }
 
     .card {
@@ -180,6 +195,7 @@
         <button class="btn" id="btn-sat" type="button" title="Sokak / Uydu görüntüsü">🛰 Uydu</button>
         <button class="btn" id="btn-tkgm" type="button" title="Seçili noktanın koordinatını kopyalayıp TKGM Parsel Sorgu'yu açar">🏛 TKGM Parsel</button>
         <button class="btn active" id="btn-pins" type="button">📍 Pinler</button>
+        <button class="btn" id="btn-pois" type="button" title="Okul, cami, hastane, eczane, karakol ve çevre odaklarını göster">🏛 Çevre</button>
         <button class="btn" id="btn-present" type="button">✨ Sunum Modu</button>
         <button class="btn gold" id="btn-copy-report" type="button">📋 Ekspertiz Kopyala</button>
       </div>
@@ -362,6 +378,7 @@
 
       <main class="map-pane">
         <div class="map-hint" id="map-hint">👆 Değerlemek istediğiniz konuma haritada tıklayın</div>
+        <div id="poi-bar" class="poi-bar hidden"></div>
         <div id="map"></div>
         <div id="layer-legend" class="layer-legend hidden">
           <div id="layer-legend-title" style="font-weight:700;color:#e5c67e;"></div>
@@ -422,6 +439,13 @@
     const walkStreetPane = map.createPane("walkStreetPane");
     walkStreetPane.style.zIndex = 390;
     const walkCanvas = L.canvas({ pane: "walkStreetPane", padding: 0.5 });
+    const poiPane = map.createPane("poiPane");
+    poiPane.style.zIndex = 395;
+    let showPois = false;
+    let allPoisData = [];
+    let poiMeta = {};
+    let activePoiCats = new Set();
+    let poiLayer = L.layerGroup().addTo(map);
     let pinsLayer = L.layerGroup().addTo(map);
     let heatLayer = null;
 
@@ -827,6 +851,15 @@
       const srcPill = presentMode ? "" : `<span class="pill">${srcBits}</span>`;
 
       const isLandRes = Boolean(data.is_land);
+      const nearbyPois = Array.isArray(data.nearby_pois) ? data.nearby_pois : [];
+      const nearbyPoisHtml = nearbyPois.length
+        ? `<div style="margin-top:4px;border-top:1px solid #263144;padding-top:6px;">
+             <div class="muted" style="font-size:10px;font-weight:700;color:#93c5fd;margin-bottom:4px;">🏛 ÇEVRE ODAKLARI (EN YAKINLAR)</div>
+             <div class="pill-row">
+               ${nearbyPois.map((p) => `<span class="pill" style="cursor:pointer;" onclick="focusComparable(${p.lat}, ${p.lng}, '')" title="${esc(p.label)}: ${esc(p.name)}">${esc(p.icon)} ${esc(p.name.length > 22 ? p.name.slice(0, 21) + "…" : p.name)} · <b>${p.distance_m}m</b>${p.distance_is_walk ? " 🚶" : ""}</span>`).join("")}
+             </div>
+           </div>`
+        : "";
       box.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
           <div class="sec-title">TAHMİNİ DEĞER (${est.sqm} m²)</div>
@@ -858,6 +891,7 @@
         ${dropSummaryHtml}
         ${inflSummaryHtml}
         ${rentHtml}
+        ${nearbyPoisHtml}
       `;
 
       const comps = data.comparables || [];
@@ -1158,6 +1192,80 @@
       if (lastResult) renderMapLayers(lastResult.all_map_points || []);
     });
 
+    function renderPoiBar() {
+      const bar = document.getElementById("poi-bar");
+      if (!showPois) {
+        bar.classList.add("hidden");
+        return;
+      }
+      bar.classList.remove("hidden");
+      const cats = Object.entries(poiMeta || {});
+      bar.innerHTML = cats.map(([k, m]) => {
+        const on = activePoiCats.has(k);
+        return `<button type="button" class="poi-chip-btn ${on ? "on" : ""}" data-cat="${esc(k)}">${esc(m.icon)} ${esc(m.label.split("&")[0].trim())}</button>`;
+      }).join("");
+      bar.querySelectorAll(".poi-chip-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const cat = btn.getAttribute("data-cat");
+          if (activePoiCats.has(cat)) activePoiCats.delete(cat);
+          else activePoiCats.add(cat);
+          renderPoiBar();
+          renderPoiMarkers();
+        });
+      });
+    }
+
+    function renderPoiMarkers() {
+      poiLayer.clearLayers();
+      if (!showPois || !allPoisData.length) return;
+      const b = map.getBounds().pad(0.15);
+      allPoisData.forEach((p) => {
+        if (!activePoiCats.has(p.cat)) return;
+        if (!b.contains([p.lat, p.lng])) return;
+        const m = poiMeta[p.cat] || { icon: "📍", color: "#38bdf8", label: p.cat };
+        const ic = L.divIcon({
+          className: "",
+          iconSize: [22, 22],
+          iconAnchor: [11, 11],
+          html: `<div class="poi-badge" style="border:2px solid ${m.color};">${m.icon}</div>`,
+        });
+        L.marker([p.lat, p.lng], { icon: ic, pane: "poiPane" })
+          .bindPopup(`<b>${esc(m.icon)} ${esc(p.name)}</b><br/><span style="color:#64748b;">${esc(m.label)}</span>`)
+          .addTo(poiLayer);
+      });
+    }
+
+    map.on("moveend", () => {
+      if (showPois) renderPoiMarkers();
+    });
+
+    document.getElementById("btn-pois").addEventListener("click", async (e) => {
+      showPois = !showPois;
+      e.target.classList.toggle("active", showPois);
+      if (showPois && !allPoisData.length) {
+        if (!apiKey) {
+          document.getElementById("auth-overlay").classList.remove("hidden");
+          showPois = false;
+          e.target.classList.remove("active");
+          return;
+        }
+        try {
+          const resp = await fetch("/api/pois", { headers: { "X-Api-Key": apiKey } });
+          const data = await resp.json();
+          allPoisData = data.pois || [];
+          poiMeta = data.categories || {};
+          activePoiCats = new Set(Object.keys(poiMeta));
+        } catch (err) {
+          showToast("❌ Çevre odakları yüklenemedi");
+          showPois = false;
+          e.target.classList.remove("active");
+          return;
+        }
+      }
+      renderPoiBar();
+      renderPoiMarkers();
+    });
+
     document.getElementById("btn-present").addEventListener("click", (e) => {
       presentMode = !presentMode;
       e.target.classList.toggle("present-on", presentMode);
@@ -1186,6 +1294,10 @@
       ];
       if (e.est_rent > 0) {
         lines.push(`🔑 Tahmini Aylık Kira: ${fmtTL(e.est_rent)}${e.amort_years ? ` • Amortisman: ~${e.amort_years} yıl` : ""}`);
+      }
+      if (Array.isArray(lastResult.nearby_pois) && lastResult.nearby_pois.length) {
+        const poiBits = lastResult.nearby_pois.slice(0, 5).map((p) => `${p.icon} ${p.name} (${p.distance_m} m)`);
+        lines.push(`🏛 Çevre Odakları: ${poiBits.join(" • ")}`);
       }
       await navigator.clipboard.writeText(lines.join("\n"));
       showToast("✅ Ekspertiz özeti panoya kopyalandı!");
