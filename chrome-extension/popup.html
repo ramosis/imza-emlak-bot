@@ -65,8 +65,14 @@
         <span>Sadece FSBO</span>
       </label>
       <div style="display:flex;gap:4px;align-items:center;">
-        <button id="btn-next-page" class="link-btn" type="button" title="Açık arama listesinde bir sonraki sayfaya geç">➡️ Sonraki</button>
-        <button id="btn-rescan" class="link-btn">🔄 Tara</button>
+        <select id="list-scan-pages" class="batch-sel" style="padding:2px 4px;font-size:10px;" title="Korumalı liste tarama sayfa sınırı">
+          <option value="3">3 sf</option>
+          <option value="5" selected>5 sf</option>
+          <option value="10">10 sf</option>
+        </select>
+        <button id="btn-scan-pages" class="link-btn" type="button" title="Kullanıcı başlatmalı korumalı mod: doğrulama çıkarsa anında durur">🛡️ Tara</button>
+        <button id="btn-next-page" class="link-btn" type="button" title="Açık arama listesinde bir sonraki sayfaya geç">➡️</button>
+        <button id="btn-rescan" class="link-btn" title="Bu sayfayı yeniden tara">🔄</button>
       </div>
     </div>
 

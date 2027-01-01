@@ -6,6 +6,7 @@ const recentListUrls = new Map();
 const inFlightUrls = new Set();
 const batchTargetUrls = new Set();
 let batchCancelled = false;
+let listScanRunning = false;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -529,6 +530,157 @@ async function openBatchTabs(urls, closeAfter, remainingAfter = 0, safeAllMode =
   return { ok: true, opened, syncedCount };
 }
 
+async function scanListPagesGuarded(tabId, maxPages = 5) {
+  batchCancelled = false;
+  listScanRunning = true;
+  const pageLimit = Math.max(1, Math.min(10, parseInt(maxPages || "5", 10) || 5));
+  let totalAdded = 0;
+  let totalAgency = 0;
+  let totalUpdated = 0;
+  let pagesDone = 0;
+  let blockedHit = false;
+  let stoppedReason = "";
+
+  try {
+    await setOpenState({
+      batchRunning: true,
+      message: `🛡️ Korumalı liste tarama başladı (0/${pageLimit} sayfa)...`,
+      isError: false,
+    });
+
+    for (let p = 0; p < pageLimit; p++) {
+      if (batchCancelled) {
+        stoppedReason = "⏹ Kullanıcı tarafından durduruldu";
+        break;
+      }
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (!tab || !tab.url) {
+        stoppedReason = "⚠️ Aktif sekme kapatıldı";
+        break;
+      }
+      const lowUrl = tab.url.toLowerCase();
+      if (lowUrl.includes("/giris") || lowUrl.includes("/login")) {
+        blockedHit = true;
+        stoppedReason = "⚠️ Giriş ekranı algılandı; tarama durduruldu";
+        break;
+      }
+
+      await waitForTabReady(tabId, 10000);
+      await sleep(1600);
+      if (await checkAntiBotGate(tabId)) {
+        blockedHit = true;
+        stoppedReason = "⚠️ Doğrulama ekranı algılandı; güvenli durduruldu. Doğrulayıp kendiniz devam edin";
+        break;
+      }
+
+      const extRes = await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ["content_extractor.js"],
+      });
+      const payload = extRes && extRes[0] ? extRes[0].result : null;
+      const items = payload && Array.isArray(payload.items) ? payload.items : [];
+      if (!items.length) {
+        stoppedReason = "ℹ️ Bu sayfada ilan bulunamadı";
+        break;
+      }
+
+      const listKey = String(tab.url).split("#")[0];
+      recentListUrls.set(listKey, Date.now());
+      const st = await chrome.storage.local.get(["syncedMap"]);
+      const updatedMap = { ...(st.syncedMap || {}) };
+      const toSend = items.filter((it) => {
+        const u = normTabUrl(it.url);
+        const hit = (u && updatedMap[u]) || (it.external_id && updatedMap[`id:${it.external_id}`]);
+        if (!hit) return true;
+        if (hit.ts && (Date.now() - hit.ts) < 6 * 3600 * 1000 && Number(hit.price || 0) === Number(it.price || 0)) {
+          return false;
+        }
+        return true;
+      });
+
+      if (toSend.length) {
+        const up = await postFsboItems(toSend);
+        if (!up.ok) {
+          stoppedReason = `❌ Gönderim hatası: ${up.error}`;
+          break;
+        }
+        const d = up.data || {};
+        totalAdded += Number(d.fsbo_added || 0);
+        totalAgency += Number(d.agency_added || 0);
+        totalUpdated += Number(d.updated || 0);
+        for (const it of toSend) {
+          const u = normTabUrl(it.url);
+          const entry = {
+            ts: Date.now(),
+            external_id: it.external_id || "",
+            has_detail: Boolean((u && updatedMap[u]?.has_detail) || false),
+            inactive: false,
+            price: Number(it.price || 0),
+          };
+          if (u) updatedMap[u] = entry;
+          if (it.external_id) updatedMap[`id:${it.external_id}`] = entry;
+        }
+        await chrome.storage.local.set({ syncedMap: updatedMap, lastScanAt: Date.now() });
+      }
+
+      pagesDone++;
+      await setOpenState({
+        batchRunning: true,
+        message: `🛡️ Sayfa ${pagesDone}/${pageLimit} • +${totalAdded} FSBO • +${totalAgency} ofis • ${totalUpdated} fiyat/güncelleme`,
+        isError: false,
+      });
+
+      if (p + 1 >= pageLimit || batchCancelled) {
+        if (batchCancelled) stoppedReason = "⏹ Kullanıcı tarafından durduruldu";
+        break;
+      }
+
+      const nextRes = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          const el = document.querySelector("a.prevNextBut[title='Sonraki'], a[rel='next'], .pageNavigator a.prevNextBut:last-child");
+          return el && el.href ? el.href : "";
+        },
+      });
+      const nextUrl = nextRes && nextRes[0] ? nextRes[0].result : "";
+      if (!nextUrl) {
+        stoppedReason = "ℹ️ Son sayfaya ulaşıldı";
+        break;
+      }
+
+      if ((p + 1) % 5 === 0) {
+        const restSec = 15 + Math.floor(Math.random() * 8);
+        await setOpenState({
+          batchRunning: true,
+          message: `☕ Koruma molası (${pagesDone}/${pageLimit} tamam) — ${restSec} sn bekleniyor...`,
+          isError: false,
+        });
+        for (let s = 0; s < restSec && !batchCancelled; s++) await sleep(1000);
+      } else {
+        const waitMs = 4000 + Math.floor(Math.random() * 4000);
+        for (let ms = 0; ms < waitMs && !batchCancelled; ms += 500) await sleep(500);
+      }
+      if (batchCancelled) {
+        stoppedReason = "⏹ Kullanıcı tarafından durduruldu";
+        break;
+      }
+
+      await chrome.tabs.update(tabId, { url: nextUrl });
+      await sleep(800);
+    }
+
+    const summary = `(${pagesDone}/${pageLimit} sayfa • +${totalAdded} FSBO • +${totalAgency} ofis • ${totalUpdated} güncelleme)`;
+    await setOpenState({
+      batchRunning: false,
+      message: stoppedReason ? `${stoppedReason} ${summary}` : `✅ Korumalı liste tarama bitti ${summary}`,
+      isError: blockedHit,
+    });
+    return { ok: !blockedHit, pagesDone, totalAdded, totalAgency, totalUpdated };
+  } finally {
+    listScanRunning = false;
+  }
+}
+
 async function closeAllDetailTabs() {
   const tabs = await chrome.tabs.query({});
   const ids = tabs.filter((t) => t.id && isDetailTabUrl(t.url)).map((t) => t.id);
@@ -574,6 +726,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   }
 
   if (isListTabUrl(tab.url)) {
+    if (listScanRunning) return;
     const cfg = await chrome.storage.local.get(["passiveListCapture", "apiKey", "syncedMap"]);
     if (!cfg.apiKey || cfg.passiveListCapture === false) return;
     const listKey = String(tab.url).split("#")[0];
@@ -658,6 +811,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       parseInt(msg.remainingAfter || "0", 10) || 0,
       Boolean(msg.safeAllMode)
     ).then((r) => sendResponse(r));
+    return true;
+  }
+  if (msg.type === "SCAN_LIST_PAGES_GUARDED") {
+    scanListPagesGuarded(msg.tabId, msg.maxPages).then((r) => sendResponse(r));
     return true;
   }
   if (msg.type === "STOP_BATCH_TABS") {

@@ -535,6 +535,28 @@ document.addEventListener("DOMContentLoaded", async () => {
     await navigateActiveTab(targetUrl, `🆕 ${bucket.label} tarih aralığı açıldı (en yeniden eskiye).`);
   });
 
+  document.getElementById("btn-scan-pages").addEventListener("click", async () => {
+    const cfg = await chrome.storage.local.get(["apiKey"]);
+    if (!cfg.apiKey) {
+      document.getElementById("settings-panel").classList.remove("hidden");
+      return setStatus("⚠️ Önce ⚙️ Ayarlar'dan API Anahtarını girin.", true);
+    }
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id || !tab.url || (!tab.url.includes("sahibinden.com/") && !tab.url.includes("hepsiemlak.com/"))) {
+      return setStatus("⚠️ Önce bir Sahibinden veya Hepsiemlak arama listesi açın.", true);
+    }
+    if (isDetailTabUrl(tab.url)) {
+      return setStatus("⚠️ Bu buton arama listesi içindir; tekil ilanda değil.", true);
+    }
+    const maxPages = parseInt(document.getElementById("list-scan-pages").value || "5", 10) || 5;
+    setStatus(`🛡️ Korumalı liste tarama başlatılıyor (en fazla ${maxPages} sayfa)...`);
+    chrome.runtime.sendMessage({
+      type: "SCAN_LIST_PAGES_GUARDED",
+      tabId: tab.id,
+      maxPages,
+    });
+  });
+
   document.getElementById("btn-next-page").addEventListener("click", async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab || !tab.id || !tab.url) return setStatus("Aktif arama sekmesi bulunamadı.", true);

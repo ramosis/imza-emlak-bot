@@ -10,7 +10,7 @@
 
 ## 2. Kritik Teknik Kurallar
 - **Sıfır Disk (Zero-Disk) Medya:** Ham ve işlenmiş medya Telegram arşiv kanallarında (`telegram_file_id`) tutulur; sunucu diskinde kalıcı medya biriktirilmez.
-- **Sahibinden Anti-Bot Kuralı:** `chrome-extension/` içinde Sahibinden ilanlarını otomatik arka arkaya sekmede açan döngü/zamanlayıcı **kesinlikle eklenmez** (`olağandışı erişim` engeli). Kullanıcı **`📥 Botta Eksik`** + tekil **`🔗 Aç`** ile sekmeleri açar, **`🌐 Açık Sekmeleri Çek`** veya Pasif Mod ile toplar.
+- **Sahibinden Anti-Bot Kuralı (Korumalı Otomasyon):** `chrome-extension/` içinde kontrolsüz/sınırsız hızda istek atan döngüler eklenmez. Otomatik sayfa geçişi veya toplu çekim yalnızca **kullanıcının başlattığı korumalı modda** (`checkAntiBotGate` doğrulama algılama ile anında durma, rastgele bekleme/jitter, periyodik mola, sayfa/adet sınırı ve **`⏹ Durdur`** butonu) çalışır.
 - **Kendi Ofis Hesabı Sızıntısı Koruması:** `content_extractor.js` mağaza adını yalnızca ilanın satıcı kutusundan okur (üst menü/header hariç tutulur); `Kimden: Sahibinden` ilanlarda kendi ofis adı (`İMZA GAYRİMENKUL YATIRIM OFİSİ`) temizlenir.
 - **Bölge İzolasyonu & +%15 Esneklik:** `database.py` danışman bölge kilidi ve `services/normalizer.py` (+%15 bütçe esnekliği, Kütahya mahalle alias'ları) korunur.
 
