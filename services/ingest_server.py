@@ -345,6 +345,17 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+            elif path_only in ("/mimari", "/architecture"):
+                arch_file = BASE_DIR / "webapp" / "mimari.html"
+                if not arch_file.exists():
+                    self._send_json(404, {"ok": False, "error": "architecture_page_missing"})
+                    return
+                body = arch_file.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             elif path_only == "/harita-manifest.json":
                 manifest = {
                     "name": f"{settings.office_name} — Hızlı Değerleme & Harita",

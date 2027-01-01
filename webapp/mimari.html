@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>İmza GYO — Etkileşimli Sistem Haritası &amp; Sözleşmeler</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root { color-scheme: dark; --background:#0e1116; --content:#151a22; --card:#1a212c; --card-border:#263144; --border:#2a3445; --foreground:#e6e9ef; --muted-foreground:#9aa6b8; --placeholder:#6b778a; --code-foreground:#e5c67e; --primary:#c9a45c; --primary-foreground:#0e1116; --success:#86efac; --accent:#93c5fd; --chart-1:#60a5fa; --chart-2:#a78bfa; --chart-3:#34d399; --chart-4:#fbbf24; --chart-5:#f472b6; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size:14px; margin:0; }
+  </style></head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-4 sm:p-6">
+  <div class="max-w-6xl mx-auto space-y-5">
+    <!-- Üst Başlık -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[var(--border)]">
+      <div>
+        <h1 class="text-xl font-bold tracking-tight">🏛 İmza GYO — Sistem Haritası &amp; Programcıklar</h1>
+        <p class="text-sm text-[var(--muted-foreground)] mt-1">
+          Her modülün <b>ne işe yaradığını</b>, <b>ne istediğini (Girdi)</b> ve <b>ne ürettiğini (Çıktı)</b> sade Türkçe ile tek ekranda görün.
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-2 text-xs">
+        <span class="px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--card-border)]">💾 17 DB Tablosu</span>
+        <span class="px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--card-border)]">🚪 27+ API Ucu</span>
+        <span class="px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--card-border)]">🧩 6 Sistem Katmanı</span>
+      </div>
+    </div>
+
+    <!-- Görsel Veri Akışı -->
+    <section class="rounded-xl bg-[var(--card)] border border-[var(--card-border)] p-4">
+      <div class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)] mb-3">
+        Veri Sistem İçinde Nasıl Akar? (Tıklayarak Filtrele)
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+        <button type="button" onclick="setLayer('clients')" class="text-left p-3 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] bg-[var(--content)] transition">
+          <div class="font-bold text-sm mb-1">1. Ekranlar &amp; Toplayıcılar</div>
+          <div class="text-[var(--muted-foreground)]">Chrome Eklentisi, Harita (/harita), Mini App (/app), Telegram Botları veri toplar veya sorar.</div>
+        </button>
+        <button type="button" onclick="setLayer('api')" class="text-left p-3 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] bg-[var(--content)] transition">
+          <div class="font-bold text-sm mb-1">2. API Kapısı (Port 8787)</div>
+          <div class="text-[var(--muted-foreground)]">Yetkiyi doğrular, isteği ilgili analiz motoruna ya da veritabanına yönlendirir.</div>
+        </button>
+        <button type="button" onclick="setLayer('analytics')" class="text-left p-3 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] bg-[var(--content)] transition">
+          <div class="font-bold text-sm mb-1">3. Analiz &amp; Zeka Motoru</div>
+          <div class="text-[var(--muted-foreground)]">Net/Brüt m², sokak yürüyüşü, enflasyon, kancalar ve mahalle endekslerini hesaplar.</div>
+        </button>
+        <button type="button" onclick="setLayer('db')" class="text-left p-3 rounded-lg border border-[var(--border)] hover:border-[var(--primary)] bg-[var(--content)] transition">
+          <div class="font-bold text-sm mb-1">4. Veritabanı &amp; Yayın</div>
+          <div class="text-[var(--muted-foreground)]">SQLite (emlak.db) 17 tabloda kalıcı saklar; Medya/Yayın işçisi kanallara yollar.</div>
+        </button>
+      </div>
+    </section>
+
+    <!-- Arama ve Katman Sekmeleri -->
+    <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+      <div class="flex gap-1.5 overflow-x-auto pb-1 text-xs" id="tabs">
+        <button type="button" data-layer="all" onclick="setLayer('all')" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">Tümü</button>
+        <button type="button" data-layer="clients" onclick="setLayer('clients')" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">📱 Ekranlar</button>
+        <button type="button" data-layer="api" onclick="setLayer('api')" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">🚪 API Uçları</button>
+        <button type="button" data-layer="analytics" onclick="setLayer('analytics')" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">📊 Analiz &amp; Harita</button>
+        <button type="button" data-layer="db" onclick="setLayer('db')" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">💾 Veritabanı</button>
+        <button type="button" data-layer="bots" onclick="setLayer('bots')" class="tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap">🤖 Botlar &amp; Medya</button>
+      </div>
+      <input
+        id="search"
+        type="text"
+        placeholder="🔎 Ara (örn: Net, Rehber, /api/valuate, kara liste, sokak...)"
+        oninput="renderCards()"
+        class="w-full sm:w-80 px-3 py-1.5 text-xs rounded-lg bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] placeholder-[var(--placeholder)] focus:outline-none focus:border-[var(--primary)]"
+      />
+    </div>
+
+    <!-- Kart Listesi -->
+    <div id="cards-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+
+    <!-- Büyük Dosya Notu -->
+    <section class="rounded-xl bg-[var(--card)] border border-[var(--card-border)] p-4 text-xs">
+      <div class="font-bold text-sm mb-2">📌 Bir Sonraki Küçültme Planı (Adım 2 İçin Referans)</div>
+      <p class="text-[var(--muted-foreground)] mb-3">
+        Aşağıdaki büyük dosyalar gelecekte tek tek küçük parçalara bölündüğünde sistem bakımı çok daha hızlı hale gelir:
+      </p>
+      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+        <div class="p-2 rounded bg-[var(--content)] border border-[var(--border)]"><div class="font-mono font-semibold">index.html</div><div class="text-[var(--muted-foreground)]">3.024 satır</div></div>
+        <div class="p-2 rounded bg-[var(--content)] border border-[var(--border)]"><div class="font-mono font-semibold">ingest_server.py</div><div class="text-[var(--muted-foreground)]">1.964 satır</div></div>
+        <div class="p-2 rounded bg-[var(--content)] border border-[var(--border)]"><div class="font-mono font-semibold">market_analytics.py</div><div class="text-[var(--muted-foreground)]">1.721 satır</div></div>
+        <div class="p-2 rounded bg-[var(--content)] border border-[var(--border)]"><div class="font-mono font-semibold">map.html</div><div class="text-[var(--muted-foreground)]">1.288 satır</div></div>
+        <div class="p-2 rounded bg-[var(--content)] border border-[var(--border)]"><div class="font-mono font-semibold">media_generator.py</div><div class="text-[var(--muted-foreground)]">1.023 satır</div></div>
+        <div class="p-2 rounded bg-[var(--content)] border border-[var(--border)]"><div class="font-mono font-semibold">customer_bot.py</div><div class="text-[var(--muted-foreground)]">974 satır</div></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const ITEMS = [
+      // CLIENTS
+      {
+        layer: "clients",
+        name: "Telegram Mini App",
+        file: "webapp/index.html (3.024 satır)",
+        summary: "Danışmanın cep telefonu paneli: FSBO kartları, Portföy yönetimi, Talepler, Rehber, Piyasa Radarı ve Ofis Özeti.",
+        input: "Telegram initData kimliği, seçilen sekme, mahalle, oda, Min/Max TL ve Net/Brüt Min/Max m² filtreleri.",
+        output: "Kaydırmalı ilan kartları, Net/Brüt fiyat rozetleri, FSBO/Ofis İlanı ayrımı olan Rehber ve sunum modu.",
+        tables: "GET/POST /api/* üzerinden tüm tablolar"
+      },
+      {
+        layer: "clients",
+        name: "Değerleme & Emsal Haritası",
+        file: "webapp/map.html (1.288 satır)",
+        summary: "Haritada nokta tıklayarak sokak yürüyüş alanı veya kuş uçuşu ile anlık mülk değerlemesi ve ısı haritası üretir.",
+        input: "Harita noktası (lat/lng), yarıçap (100m–10km), Net/Brüt modu, m², dönem, enflasyon seçimi, mülk kategorisi.",
+        output: "3 fiyat bandı, yürüyen sokak çizimi, yakın okul/cami/market mesafeleri, Net/Brüt etiketli emsal listesi, kopyalanabilir özet.",
+        tables: "/api/valuate • /api/pois"
+      },
+      {
+        layer: "clients",
+        name: "Chrome Eklentisi",
+        file: "chrome-extension/content_extractor.js, popup.js, background.js",
+        summary: "Sahibinden ve Hepsiemlak listelerinden/detaylarından otomatik veri toplar, eksik linkleri sırayla açtırır.",
+        input: "Açık ilan veya arama listesi sayfası DOM'u, sunucu URL + X-Api-Key.",
+        output: "İlan JSON'u (fiyat, brüt/net m², telefon, satıcı tipi, koordinat, fotoğraflar) ve arşiv durum rozetleri.",
+        tables: "/api/fsbo-ingest • /api/fsbo-check • /api/missing-detail-links"
+      },
+
+      // ANALYTICS
+      {
+        layer: "analytics",
+        name: "Ekspertiz & Piyasa Analiz Motoru",
+        file: "services/market_analytics.py (1.721 satır)",
+        summary: "Tüm ilanların m² birim fiyatını temizler; valuate_property, compute_market_index ve mahalle benchmark'larını üretir.",
+        input: "Kriterler (lat/lng, yarıçap, mahalle, Net/Brüt modu, yürüyüş/kuş uçuşu modu, enflasyon %, dönem, kaynak).",
+        output: "Hızlı Satış / Adil Piyasa / Liste Üst bandı, Net/Brüt etiketli emsal listesi, amortisman yılları, ısı haritası pinleri.",
+        tables: "fsbo_leads • properties • listing_price_history"
+      },
+      {
+        layer: "analytics",
+        name: "Net / Brüt Dönüşüm Kuralı",
+        file: "extract_sqm_info (services/market_analytics.py)",
+        summary: "Elma-armut karışımını önler: konutta eksik tarafı Kütahya oranı (0.875) ile normalize eder; ticari ve arsaya dokunmaz.",
+        input: "İlan m² alanları (net_sqm, gross_sqm, area_sqm), mülk tipi ve seçilen mod (net / gross / auto).",
+        output: "Efektif m² sayısı + net / est_net / gross / est_gross / land etiketi.",
+        tables: "Harita, Piyasa Radarı ve Mini App m² filtreleri ortak kullanır"
+      },
+      {
+        layer: "analytics",
+        name: "Yerel Sokak Yürüyüş Ağı",
+        file: "services/walk_network.py",
+        summary: "Kütahya Merkez, Yoncalı ve OSB OSM yol ağında engelleri/bulvarları dikkate alarak gerçek yürüme alanı hesaplar.",
+        input: "Merkez (lat, lng), yürüme mesafesi (metre) ve hedef pin koordinatları.",
+        output: "Ulaşılan sokak çizgileri, kapsama poligonu (GeoJSON) ve her hedefin yürüme metre mesafesi.",
+        tables: "assets/kutahya_walk_graph.json.gz"
+      },
+      {
+        layer: "analytics",
+        name: "Çevre Odakları (POI) & Komşu Mahalle Ağı",
+        file: "services/poi_service.py • neighborhood_graph.py",
+        summary: "Yakındaki okul/cami/hastane/marketleri yürüyüş mesafesiyle sıralar; kendi mahallesi biten danışmana komşu bölge önerir.",
+        input: "Seçilen nokta (lat/lng) veya danışmanın atanmış mahalle adı.",
+        output: "En yakın 8 POI noktası ve öncelikli FSBO hedef mahalle önerileri.",
+        tables: "assets/kutahya_pois.json.gz"
+      },
+      {
+        layer: "analytics",
+        name: "Veri Temizleyici & İlan Kanca Okuyucu",
+        file: "services/normalizer.py • hook_extractor.py",
+        summary: "Mahalle adlarını standartlaştırır, +%15 bütçe esnekliğini hesaplar, başlıktan/açıklamadan site/sıfır/acil/müteahhit çıkarır.",
+        input: "Ham ilan metinleri, konum dizgisi, fiyat ve bütçe.",
+        output: "Standart mahalle/oda/mülk tipi, temiz foto listesi, 'Site İçi', 'Acil', 'Müteahhit Adı' çipleri.",
+        tables: "Tüm yazma ve eşleştirme akışları"
+      },
+
+      // API
+      {
+        layer: "api",
+        name: "Portföy & Medya API Uçları",
+        file: "/api/listings • /photos • /publish • /studio (ingest_server.py)",
+        summary: "Ofis portföylerini listeler/filtreler, yeni portföy ekler, Telegram'a foto arşivler ve stüdyo afiş/yayın tetikler.",
+        input: "Portföy filtreleri (min/max fiyat, Net/Brüt min/max m², sunum modu), Base64 foto veya mülk JSON'u.",
+        output: "Zenginleştirilmiş portföy kartları (pazar farkı + fiyat geçmişi) veya görsel/kuyruk onayı.",
+        tables: "properties • property_media • publish_queue"
+      },
+      {
+        layer: "api",
+        name: "FSBO & Müşteri Eşleştirme API Uçları",
+        file: "/api/swipe-cards • /api/swipe-action • /api/missing-detail-links • /api/requests",
+        summary: "Bölge korumalı FSBO kartlarını sunar, danışman aksiyonlarını işler, alıcı talepleriyle otomatik eşleştirir.",
+        input: "Filtreler (tab, odak, oda, fiyat, Net/Brüt m²), aksiyon (contacted, agency, skip, blacklist, recall), talep JSON.",
+        output: "FSBO kart listesi, eksik detay linkleri, eşleşen portföy ve FSBO önerileri.",
+        tables: "fsbo_leads • client_requests • seller_leads • contacts"
+      },
+      {
+        layer: "api",
+        name: "Değerleme & Piyasa Radarı API Uçları",
+        file: "/api/valuate • /api/market-index • /api/pois",
+        summary: "Harita ve Piyasa Radarı ekranlarının canlı hesaplama kapılarıdır.",
+        input: "Konum, yarıçap, mülk tipi, sqm, sqm_mode (net/gross), dönem, kaynak, enflasyon modu.",
+        output: "Tahmini değer bantları, mahalle/yaş/müteahhit endeksleri, pinler, POI listesi.",
+        tables: "fsbo_leads • properties • listing_price_history"
+      },
+      {
+        layer: "api",
+        name: "Rehber, Kara Liste & Yönlendirme API'leri",
+        file: "/api/contacts • /detail • /blacklist • /api/territory-referral",
+        summary: "Telefon rehberini arar, kara listeye alır ve bölge dışı danışmana Telegram bildirim talebi gönderir.",
+        input: "Arama metni/son 4 hane, filtre (all/fsbo/agency/multi/blacklist/owner/buyer), telefon/not.",
+        output: "FSBO ve Ofis İlanı sayıları ayrı kişi listesi, kişi geçmişi, bildirim sonucu.",
+        tables: "contacts • fsbo_leads • properties • client_requests • agents"
+      },
+
+      // DB
+      {
+        layer: "db",
+        name: "Portföy & Medya Veritabanı",
+        file: "db_parts/properties.py • schema.py",
+        summary: "Ofis portföylerini (EML-1001+), medya file_id'lerini, silme onaylarını ve foto çekim görevlerini yönetir.",
+        input: "Mülk sözlüğü, Telegram file_id, güncelleme alanı ve değer.",
+        output: "Kaydedilmiş/güncellenmiş portföy satırı, medya listesi.",
+        tables: "properties • property_media • processed_media • delete_requests • photo_tasks"
+      },
+      {
+        layer: "db",
+        name: "İlan Toplama & Arşiv Havuzu",
+        file: "db_parts/review_ingest.py • db_parts/fsbo_publish.py",
+        summary: "Eklentiden gelen ilanı URL/ID ile bulup günceller, silinmiş ilanı kapatır, fiyat geçmişini kaydeder, yayın kuyruğunu yürütür.",
+        input: "İlan paketi JSON'u, durum aksiyonu, hatırlatma tarihi veya yayın platform listesi.",
+        output: "Oluşturuldu/güncellendi bilgisi, eksik alan uyarısı, bekleyen yayın işleri.",
+        tables: "fsbo_leads • review_listings • listing_price_history • publish_queue • location_id_map"
+      },
+      {
+        layer: "db",
+        name: "Merkezi Rehber & Kara Liste",
+        file: "db_parts/contacts.py",
+        summary: "Her telefon numarasını tekilleştirir; bireysel FSBO ilanları ile Ofis Arşivi ilanlarını ayrı sayar ve kara liste koruması uygular.",
+        input: "Telefon numarası, rol (fsbo / agency / owner / buyer), arama/filtre.",
+        output: "fsbo_count vs agency_count ayrılmış kişi kartı; kara listedeki numarada yeni FSBO otomatik kapanır.",
+        tables: "contacts • fsbo_leads • properties • client_requests"
+      },
+      {
+        layer: "db",
+        name: "Talepler, Danışmanlar & Performans",
+        file: "db_parts/requests_agents.py • db_parts/music_analytics.py",
+        summary: "Alıcı taleplerini (+%15 bütçe ile), satıcı formlarını, danışman mahalle yetkilerini, müzikleri ve haftalık raporu tutar.",
+        input: "Talep kriterleri, danışman ID + bölge listesi, aktivite olayları.",
+        output: "Eşleşen portföy/talep listeleri, yetkili bölge listesi, 7 günlük performans özeti.",
+        tables: "client_requests • seller_leads • agents • music_tracks • app_settings • fsbo_activity_log"
+      },
+
+      // BOTS & MEDIA
+      {
+        layer: "bots",
+        name: "Ana Başlatıcı & Otomatik Döngüler",
+        file: "run_all.py • config.py",
+        summary: "Ofis Botu, Müşteri Botu ve Port 8787 sunucusunu aynı anda başlatır; zamanlanmış görevleri çalıştırır.",
+        input: ".env değişkenleri (tokenlar, API anahtarları, kanal ID'leri).",
+        output: "10 dk'da bir FSBO hatırlatma + 48 saat ihmal havuzu, 24 saatte DB yedek, Pazartesi 09:00 haftalık rapor.",
+        tables: "Tüm sistem"
+      },
+      {
+        layer: "bots",
+        name: "Ofis Botu (Danışman Asistanı)",
+        file: "office_bot.py • office/*.py (9 modül)",
+        summary: "Danışmanların Telegram üzerinden adım adım portföy/talep eklemesini, FSBO aramasını, afiş ve admin yönetimini yürütür.",
+        input: "Telegram komutları (/start, menü butonları, fotoğraf/video yüklemeleri).",
+        output: "Kayıtlı portföy, Telegram kanal paylaşımları, stüdyo içerikleri, bölge atamaları.",
+        tables: "Tüm CRM ve medya tabloları"
+      },
+      {
+        layer: "bots",
+        name: "Müşteri Botu",
+        file: "customer_bot.py (974 satır)",
+        summary: "Alıcı ve satıcı müşterilerin Telegram yüzü: aktif ilan vitrini, Fırsat Alarmı kurma ve Mülkümü Sat formu.",
+        input: "Alıcı kriteri (tip, ilçe, oda, max bütçe) veya satıcı mülk bilgileri ve iletişim telefonu.",
+        output: "Kayıtlı müşteri talebi/satıcı başvurusu ve danışman ekibine anlık Telegram bildirimi.",
+        tables: "properties • client_requests • seller_leads"
+      },
+      {
+        layer: "bots",
+        name: "Markalı Medya Stüdyosu & Sosyal Yayın",
+        file: "services/media_generator.py • content_generator.py • publish_worker.py • social/whatsapp_publisher.py",
+        summary: "Fotoğraflardan Story/Post ve FFmpeg ile Reels üretir (iş bitince diskten siler); günlük 50 WhatsApp limiti ile yayınlar.",
+        input: "Portföy bilgileri + geçici foto/video + seçili tema (editorial_dark / minimal_cream) + platform listesi.",
+        output: "TR/DE/EN ilan metinleri, markalı görsel/video ve Instagram/FB/TikTok/WA yayın kaydı.",
+        tables: "publish_queue • music_tracks • property_media"
+      }
+    ];
+
+    let activeLayer = "all";
+
+    function setLayer(layer) {
+      activeLayer = layer;
+      renderTabs();
+      renderCards();
+    }
+
+    function renderTabs() {
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        const isOn = btn.getAttribute("data-layer") === activeLayer;
+        btn.className = "tab-btn px-3 py-1.5 rounded-lg border font-medium whitespace-nowrap text-xs transition " +
+          (isOn
+            ? "bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]"
+            : "bg-[var(--card)] text-[var(--foreground)] border-[var(--border)] hover:border-[var(--primary)]");
+      });
+    }
+
+    function esc(s) {
+      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function renderCards() {
+      const q = (document.getElementById("search").value || "").trim().toLowerCase();
+      const filtered = ITEMS.filter(it => {
+        if (activeLayer !== "all" && it.layer !== activeLayer) return false;
+        if (!q) return true;
+        return `${it.name} ${it.file} ${it.summary} ${it.input} ${it.output} ${it.tables}`.toLowerCase().includes(q);
+      });
+      const layerMeta = {
+        clients: { lbl: "📱 Ekran", cls: "border-[var(--chart-1)] text-[var(--chart-1)]" },
+        api: { lbl: "🚪 API", cls: "border-[var(--chart-2)] text-[var(--chart-2)]" },
+        analytics: { lbl: "📊 Analiz", cls: "border-[var(--chart-3)] text-[var(--chart-3)]" },
+        db: { lbl: "💾 Veritabanı", cls: "border-[var(--chart-4)] text-[var(--chart-4)]" },
+        bots: { lbl: "🤖 Bot/Medya", cls: "border-[var(--chart-5)] text-[var(--chart-5)]" }
+      };
+      const grid = document.getElementById("cards-grid");
+      if (!filtered.length) {
+        grid.innerHTML = `<div class="col-span-full text-center py-8 text-sm text-[var(--muted-foreground)]">Aranan ifadeyle eşleşen modül bulunamadı.</div>`;
+        return;
+      }
+      grid.innerHTML = filtered.map(it => {
+        const m = layerMeta[it.layer] || { lbl: it.layer, cls: "border-[var(--border)]" };
+        return `
+          <div class="rounded-xl bg-[var(--card)] border border-[var(--card-border)] p-4 flex flex-col gap-2.5">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-bold leading-snug">${esc(it.name)}</h2>
+                <div class="font-mono text-xs text-[var(--muted-foreground)] mt-0.5">${esc(it.file)}</div>
+              </div>
+              <span class="px-2 py-0.5 rounded-full border text-xs font-medium whitespace-nowrap ${m.cls}">${m.lbl}</span>
+            </div>
+            <p class="text-xs leading-relaxed">${esc(it.summary)}</p>
+            <div class="space-y-1.5 pt-2 border-t border-[var(--border)] text-xs">
+              <div><span class="font-semibold text-[var(--success)]">📥 Ne İster (Girdi):</span> <span class="text-[var(--muted-foreground)]">${esc(it.input)}</span></div>
+              <div><span class="font-semibold text-[var(--accent)]">📤 Ne Verir (Çıktı):</span> <span class="text-[var(--muted-foreground)]">${esc(it.output)}</span></div>
+              <div><span class="font-semibold">🗄 Bağlı Tablo / Uç:</span> <span class="font-mono text-[var(--code-foreground)]">${esc(it.tables)}</span></div>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    renderTabs();
+    renderCards();
+  </script>
+</body>
+</html>
