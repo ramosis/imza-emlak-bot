@@ -1,12 +1,12 @@
 const DEFAULT_URL = "http://34.74.169.214:8787";
 
 const DEFAULT_MERKEZ_SHORTCUTS = [
-  { id: "m_all", label: "🏠 Merkez Tümü", url: "https://www.sahibinden.com/emlak/kutahya-merkez?sorting=date_desc" },
-  { id: "m_sd", label: "🏢 Satılık Daire", url: "https://www.sahibinden.com/satilik-daire/kutahya-merkez?sorting=date_desc" },
-  { id: "m_kd", label: "🔑 Kiralık", url: "https://www.sahibinden.com/kiralik-daire/kutahya-merkez?sorting=date_desc" },
-  { id: "m_ar", label: "🌿 Arsa", url: "https://www.sahibinden.com/satilik-arsa/kutahya-merkez?sorting=date_desc" },
-  { id: "m_tr", label: "🌾 Tarla", url: "https://www.sahibinden.com/satilik-tarla/kutahya-merkez?sorting=date_desc" },
-  { id: "m_iy", label: "🏪 İş Yeri", url: "https://www.sahibinden.com/emlak-isyeri/kutahya-merkez?sorting=date_desc" },
+  { id: "m_all", label: "🏠 Merkez Tümü", url: "https://www.sahibinden.com/emlak/kutahya-merkez?pagingSize=50&sorting=date_desc" },
+  { id: "m_sd", label: "🏢 Satılık Daire", url: "https://www.sahibinden.com/satilik-daire/kutahya-merkez?pagingSize=50&sorting=date_desc" },
+  { id: "m_kd", label: "🔑 Kiralık", url: "https://www.sahibinden.com/kiralik-daire/kutahya-merkez?pagingSize=50&sorting=date_desc" },
+  { id: "m_ar", label: "🌿 Arsa", url: "https://www.sahibinden.com/satilik-arsa/kutahya-merkez?pagingSize=50&sorting=date_desc" },
+  { id: "m_tr", label: "🌾 Tarla", url: "https://www.sahibinden.com/satilik-tarla/kutahya-merkez?pagingSize=50&sorting=date_desc" },
+  { id: "m_iy", label: "🏪 İş Yeri", url: "https://www.sahibinden.com/emlak-isyeri/kutahya-merkez?pagingSize=50&sorting=date_desc" },
 ];
 
 const MONTHS_TR = {
@@ -513,7 +513,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const { lastScanAt } = await chrome.storage.local.get(["lastScanAt"]);
     const bucket = computeSinceLastBucket(lastScanAt);
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    let targetUrl = `https://www.sahibinden.com/emlak/kutahya-merkez?date=${bucket.param}&sorting=date_desc`;
+    let targetUrl = `https://www.sahibinden.com/emlak/kutahya-merkez?date=${bucket.param}&pagingSize=50&sorting=date_desc`;
     if (tab && tab.url) {
       try {
         const u = new URL(tab.url);
@@ -525,6 +525,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           (lowP.includes("emlak") || lowP.includes("satilik") || lowP.includes("kiralik") || lowP.includes("arsa") || lowP.includes("konut") || lowP.includes("is-yeri"))
         ) {
           u.searchParams.set("date", bucket.param);
+          u.searchParams.set("pagingSize", "50");
           u.searchParams.set("sorting", "date_desc");
           u.searchParams.delete("pagingOffset");
           targetUrl = u.toString();
@@ -532,6 +533,32 @@ document.addEventListener("DOMContentLoaded", async () => {
       } catch {}
     }
     await navigateActiveTab(targetUrl, `🆕 ${bucket.label} tarih aralığı açıldı (en yeniden eskiye).`);
+  });
+
+  document.getElementById("btn-next-page").addEventListener("click", async () => {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id || !tab.url) return setStatus("Aktif arama sekmesi bulunamadı.", true);
+    try {
+      const res = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => {
+          const nextEl = document.querySelector("a.prevNextBut[title='Sonraki'], a[rel='next'], .pageNavigator a.prevNextBut:last-child");
+          return nextEl && nextEl.href ? nextEl.href : "";
+        },
+      });
+      let nextUrl = res && res[0] ? res[0].result : "";
+      if (!nextUrl && tab.url.includes("sahibinden.com/")) {
+        const u = new URL(tab.url);
+        const step = parseInt(u.searchParams.get("pagingSize") || (allItems.length >= 40 ? "50" : "20"), 10);
+        const curOff = parseInt(u.searchParams.get("pagingOffset") || "0", 10);
+        u.searchParams.set("pagingOffset", String(curOff + step));
+        nextUrl = u.toString();
+      }
+      if (!nextUrl) return setStatus("⚠️ Bu sayfada sonraki sayfa bulunamadı.", true);
+      await navigateActiveTab(nextUrl, "➡️ Sonraki sayfaya geçiliyor (otomatik kaydedilecek)...");
+    } catch (err) {
+      setStatus(`❌ Sayfa geçişi yapılamadı: ${err.message}`, true);
+    }
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
