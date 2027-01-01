@@ -764,6 +764,22 @@ class TerritoryExploreTests(unittest.TestCase):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/js/contacts.js", timeout=10) as rj:
                     self.assertEqual(rj.status, 200)
                     self.assertIn("loadContacts", rj.read().decode("utf-8"))
+                # /harita ve bölünmüş /js/map_*.js statik dosyaları servis edilmeli
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/harita", timeout=10) as rh:
+                    self.assertEqual(rh.status, 200)
+                    h_txt = rh.read().decode("utf-8")
+                    self.assertIn("/js/map_core.js", h_txt)
+                    self.assertIn("/js/map_valuation.js", h_txt)
+                for mf, marker in (
+                    ("map_core.js", "setTargetPoint"),
+                    ("map_walk.js", "animateWalkStreets"),
+                    ("map_layers.js", "renderHeatLayer"),
+                    ("map_pois.js", "renderPoiMarkers"),
+                    ("map_valuation.js", "runValuation"),
+                ):
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/js/{mf}", timeout=10) as rmj:
+                        self.assertEqual(rmj.status, 200)
+                        self.assertIn(marker, rmj.read().decode("utf-8"))
         finally:
             if srv:
                 srv.shutdown()
