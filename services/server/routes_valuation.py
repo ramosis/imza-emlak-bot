@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from urllib.parse import parse_qs, urlparse
 from typing import Any, Dict, List
 
@@ -44,6 +45,22 @@ def handle_valuation_get(handler: Any, path_only: str, qs: Dict[str, List[str]])
         body = arch_file.read_bytes()
         handler.send_response(200)
         handler.send_header("Content-Type", "text/html; charset=utf-8")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+    elif path_only.startswith("/js/"):
+        fname = path_only[4:]
+        if not re.fullmatch(r"[a-z0-9_]+\.js", fname):
+            handler._send_json(404, {"ok": False, "error": "not_found"})
+            return True
+        js_file = BASE_DIR / "webapp" / "js" / fname
+        if not js_file.exists():
+            handler._send_json(404, {"ok": False, "error": "js_missing"})
+            return True
+        body = js_file.read_bytes()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/javascript; charset=utf-8")
+        handler.send_header("Cache-Control", "no-cache")
         handler.send_header("Content-Length", str(len(body)))
         handler.end_headers()
         handler.wfile.write(body)

@@ -38,7 +38,7 @@ flowchart LR
 
 | Parça | Dosya | Ne İşe Yarar? | Ne Gönderir (Girdi)? | Ekranda Ne Gösterir (Çıktı)? |
 | :--- | :--- | :--- | :--- | :--- |
-| **Telegram Mini App** | `webapp/index.html` *(3.024 satır)* | Danışmanın FSBO arama, portföy kart/liste, müşteri talepleri, rehber, piyasa radarı ve özet ekranı. | Telegram `initData` (veya API key), filtreler (`mahalle`, `oda`, `fiyat`, `Net/Brüt m²`, `min/max m²`), swipe aksiyonları. | Kaydırmalı ilan kartları, `FSBO` / `Ofis İlanı` ayrımlı rehber, eşleşen talepler, sunum modu. |
+| **Telegram Mini App** | `webapp/index.html` *(500 satır)* + `webapp/js/` (`core.js`, `fsbo.js`, `portfolio.js`, `crm.js`, `market.js`, `contacts.js`, `init.js`) | Danışmanın FSBO arama, portföy kart/liste, müşteri talepleri, rehber, piyasa radarı ve özet ekranı. | Telegram `initData` (veya API key), filtreler (`mahalle`, `oda`, `fiyat`, `Net/Brüt m²`, `min/max m²`), swipe aksiyonları. | Kaydırmalı ilan kartları, `FSBO` / `Ofis İlanı` ayrımlı rehber, eşleşen talepler, sunum modu. |
 | **Hızlı Değerleme Haritası** | `webapp/map.html` *(1.288 satır)* | Haritada nokta tıklayıp gerçek sokak yürüyüşü veya kuş uçuşu ile anlık ekspertiz ve ısı haritası üretir. | Koordinat (`lat, lng`), yarıçap (`100m–10km`), `Net/Brüt` modu, m², dönem, enflasyon seçimi, mülk tipi. | Hızlı Satış / Adil Piyasa / Liste Üst bandı, yürüyüş sokağı poligonu, yakın POI'ler, etiketli emsaller, kopyalanabilir WhatsApp özeti. |
 | **Chrome Eklentisi** | `chrome-extension/` *(popup.js, background.js, content_extractor.js)* | Sahibinden/Hepsiemlak sayfalarından liste veya detay verisi toplar, mükerrer kontrolü yapar. | Kullanıcının açtığı liste/detay sekmesi, API sunucu adresi ve `X-Api-Key`. | Eklenti popup'ında arşiv durumu, `GET /api/missing-detail-links` ile eksik linkler, tek tıkla sunucuya gönderim. |
 
@@ -131,6 +131,7 @@ flowchart LR
 
 ## 3. Gelecek Modülerleştirme Adayları (Adım 2 İçin Referans)
 
-İhtiyaç duyulduğunda sistemi daha küçük parçalara ayırmak için kalan büyük dosyalar *(not: `market_analytics.py` → `services/market/` ✅ ve `ingest_server.py` → `services/server/` ✅ altına bölündü)*:
-1. `webapp/index.html` (**3.024 satır**) → sekme bazlı JS dosyaları (`fsbo.js`, `portfolio.js`, `contacts.js`, `market.js`)
-2. `webapp/map.html` (**1.288 satır**) → harita/katmanlar ve ekspertiz JS modülleri
+İhtiyaç duyulduğunda sistemi daha küçük parçalara ayırmak için kalan büyük dosyalar *(not: `market_analytics.py` → `services/market/` ✅, `ingest_server.py` → `services/server/` ✅, `webapp/index.html` → `webapp/js/` ✅ altına bölündü)*:
+1. `webapp/map.html` (**1.288 satır**) → harita/katmanlar ve ekspertiz JS modülleri
+2. `services/media_generator.py` (**1.023 satır**) → kapak/karusel/video üreticileri
+3. `customer_bot.py` (**974 satır**) → alıcı/satıcı bot akışları

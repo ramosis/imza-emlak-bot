@@ -756,6 +756,14 @@ class TerritoryExploreTests(unittest.TestCase):
                     d5 = json.loads(r5.read().decode("utf-8"))
                 self.assertEqual(d5["sqm_mode"], "gross")
                 self.assertLess(d5["estimate"]["m2_median"], 26_500)
+
+                # /app ve bölünmüş /js/*.js statik dosyaları servis edilmeli
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/app", timeout=10) as ra:
+                    self.assertEqual(ra.status, 200)
+                    self.assertIn('/js/core.js', ra.read().decode("utf-8"))
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/js/contacts.js", timeout=10) as rj:
+                    self.assertEqual(rj.status, 200)
+                    self.assertIn("loadContacts", rj.read().decode("utf-8"))
         finally:
             if srv:
                 srv.shutdown()
