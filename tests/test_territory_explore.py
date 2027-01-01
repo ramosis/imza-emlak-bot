@@ -943,6 +943,173 @@ class TerritoryExploreTests(unittest.TestCase):
                 srv.server_close()
             loop.close()
 
+    def test_client_request_sqm_range_matching_and_api(self) -> None:
+        import asyncio
+        import json
+        import urllib.request
+        from unittest.mock import patch
+
+        import config
+        from services import ingest_server
+        from services.normalizer import format_sqm_range, parse_sqm_range
+
+        self.assertEqual(parse_sqm_range("farketmez"), (0, 0))
+        self.assertEqual(parse_sqm_range("90-140"), (90, 140))
+        self.assertEqual(parse_sqm_range("150-100"), (100, 150))
+        self.assertEqual(parse_sqm_range("110+"), (110, 0))
+        self.assertEqual(parse_sqm_range("maks 120"), (0, 120))
+        self.assertEqual(format_sqm_range(90, 140, "net"), "90–140 m² Net")
+        self.assertEqual(format_sqm_range(100, 0, "gross"), "100+ m² Brüt")
+        self.assertEqual(format_sqm_range(0, 120, "net"), "≤ 120 m² Net")
+
+        p_small = self.db.add_property(
+            {
+                "listing_type": "satilik",
+                "property_type": "Daire",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Alipaşa",
+                "title": "Küçük Daire 80 Net",
+                "rooms": "2+1",
+                "gross_sqm": 95,
+                "net_sqm": 80,
+                "price": 2_500_000,
+                "created_by": 100,
+            }
+        )
+        p_mid = self.db.add_property(
+            {
+                "listing_type": "satilik",
+                "property_type": "Daire",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Alipaşa",
+                "title": "Orta Daire 120 Brüt (est_net=105)",
+                "rooms": "3+1",
+                "gross_sqm": 120,
+                "net_sqm": 0,
+                "price": 3_200_000,
+                "created_by": 100,
+            }
+        )
+        p_big = self.db.add_property(
+            {
+                "listing_type": "satilik",
+                "property_type": "Daire",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Alipaşa",
+                "title": "Büyük Daire 160 Net",
+                "rooms": "4+1",
+                "gross_sqm": 185,
+                "net_sqm": 160,
+                "price": 4_200_000,
+                "created_by": 100,
+            }
+        )
+        req_net = self.db.add_client_request(
+            {
+                "client_name": "Ayşe Hanım",
+                "listing_type": "satilik",
+                "property_type": "Daire",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Alipaşa",
+                "min_sqm": 130,
+                "max_sqm": 95,  # ters girildiğinde otomatik 95-130 olmalı
+                "sqm_mode": "net",
+                "max_price": 4_500_000,
+            }
+        )
+        self.assertEqual((req_net["min_sqm"], req_net["max_sqm"]), (95, 130))
+        matched_props = self.db.find_matching_properties(req_net)
+        self.assertEqual([p["id"] for p in matched_props], [p_mid["id"]])
+
+        # Ters yönlü (portföy -> eşleşen talepler) ve FSBO -> talep eşleştirmesi
+        self.assertEqual([r["id"] for r in self.db.find_matching_requests(p_mid)], [req_net["id"]])
+        self.assertEqual(self.db.find_matching_requests(p_small), [])
+        self.assertEqual(self.db.find_matching_requests(p_big), [])
+
+        fsbo_fit, _ = self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-91000001/detay",
+                "title": "Satılık 3+1 Daire",
+                "price": 3_400_000,
+                "gross_sqm": 130,
+                "net_sqm": 115,
+                "location_text": "Kütahya / Merkez / Alipaşa Mah.",
+                "seller_type": "Sahibinden",
+                "advertiser_phone": "0532 100 20 30",
+            }
+        )
+        fsbo_too_small, _ = self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-91000002/detay",
+                "title": "Satılık 2+1 Küçük Daire",
+                "price": 2_400_000,
+                "gross_sqm": 90,
+                "net_sqm": 75,
+                "location_text": "Kütahya / Merkez / Alipaşa Mah.",
+                "seller_type": "Sahibinden",
+                "advertiser_phone": "0532 100 20 31",
+            }
+        )
+        self.assertEqual([m["id"] for m in self.db.match_fsbo_with_requests(fsbo_fit)], [req_net["id"]])
+        self.assertEqual(self.db.match_fsbo_with_requests(fsbo_too_small), [])
+
+        # HTTP POST /api/requests & GET /api/requests/{id}/matches
+        loop = asyncio.new_event_loop()
+        srv = None
+        try:
+            with (
+                patch.object(ingest_server, "db", self.db),
+                patch.object(config.settings, "ingest_api_key", "req-sqm-key"),
+                patch.object(config.settings, "ingest_port", 0),
+                patch.object(config.settings, "admin_ids", (100,)),
+            ):
+                srv = ingest_server.start_ingest_server(None, loop)
+                port = srv.server_address[1]
+                hdr = {"X-Api-Key": "req-sqm-key", "Content-Type": "application/json"}
+                req_post = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/requests",
+                    data=json.dumps(
+                        {
+                            "telegram_user_id": 100,
+                            "client_name": "Mehmet Bey",
+                            "listing_type": "satilik",
+                            "property_type": "Daire",
+                            "neighborhood": "Alipaşa",
+                            "min_sqm": 140,
+                            "max_sqm": 200,
+                            "sqm_mode": "gross",
+                            "max_price": 5_000_000,
+                        }
+                    ).encode("utf-8"),
+                    headers=hdr,
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_post, timeout=10) as rp:
+                    dp = json.loads(rp.read().decode("utf-8"))
+                self.assertTrue(dp["ok"])
+                new_req_id = dp["item"]["id"]
+                self.assertEqual(dp["item"]["sqm_mode"], "gross")
+                self.assertEqual((dp["item"]["min_sqm"], dp["item"]["max_sqm"]), (140, 200))
+
+                with urllib.request.urlopen(
+                    urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/requests/{new_req_id}/matches?uid=100",
+                        headers={"X-Api-Key": "req-sqm-key"},
+                    ),
+                    timeout=10,
+                ) as rm:
+                    dm = json.loads(rm.read().decode("utf-8"))
+                self.assertEqual([p["id"] for p in dm["properties"]], [p_big["id"]])
+        finally:
+            if srv:
+                srv.shutdown()
+                srv.server_close()
+            loop.close()
+
 
 if __name__ == "__main__":
     unittest.main()

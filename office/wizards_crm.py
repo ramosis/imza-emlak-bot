@@ -29,6 +29,7 @@ from services.archive import (
 )
 from services.content_generator import generate_social_pack
 from services.formatting import format_price, format_property_card, listing_label, parse_price
+from services.normalizer import format_sqm_range, parse_sqm_range
 from services.fsbo_scripts import FSBO_STATUS_LABELS, OBJECTION_CARDS, fsbo_status_label, reminder_iso_from_days
 from services.i18n import ui_t
 from services.ingest_server import (
@@ -80,6 +81,7 @@ from office.ui import (
     R_PHONE,
     R_PROP_TYPE,
     R_ROOMS,
+    R_SQM,
     SEARCH_QUERY,
     _cancel_kb,
     _kb_for,
@@ -486,14 +488,18 @@ async def add_req_location_cb(update: Update, context: ContextTypes.DEFAULT_TYPE
     if context.user_data["new_req"].get("property_type") in LAND_TYPES:
         context.user_data["new_req"]["rooms"] = ""
         await query.edit_message_text(
-            ui_t(lang, "7/7 — Maksimum bütçe (TL, örn: 5m; sınırsızsa <code>0</code>):", "7/7 — Max. Budget (TL, z.B. 5m; <code>0</code> für unbegrenzt):"),
+            ui_t(
+                lang,
+                "7/8 — İstenen m² aralığı? (örn: <code>300-600</code>, <code>500+</code>, <code>maks 1000</code> veya <code>farketmez</code>):",
+                "7/8 — Gewünschte m²-Spanne? (z.B. <code>300-600</code>, <code>500+</code> oder <code>egal</code>):",
+            ),
             reply_markup=_cancel_kb(uid),
             parse_mode=ParseMode.HTML,
         )
-        return R_MAX_PRICE
+        return R_SQM
 
     await query.edit_message_text(
-        ui_t(lang, "6/7 — Aradığı oda sayısı (örn: 3+1 veya <code>farketmez</code>):", "6/7 — Zimmeranzahl (z.B. 3+1 oder <code>egal</code>):"),
+        ui_t(lang, "6/8 — Aradığı oda sayısı (örn: 3+1 veya <code>farketmez</code>):", "6/8 — Zimmeranzahl (z.B. 3+1 oder <code>egal</code>):"),
         reply_markup=_cancel_kb(uid),
         parse_mode=ParseMode.HTML,
     )
@@ -508,13 +514,17 @@ async def add_req_location_text(update: Update, context: ContextTypes.DEFAULT_TY
     if context.user_data["new_req"].get("property_type") in LAND_TYPES:
         context.user_data["new_req"]["rooms"] = ""
         await update.message.reply_text(
-            ui_t(lang, "7/7 — Maksimum bütçe (TL, örn: 5m; sınırsızsa <code>0</code>):", "7/7 — Max. Budget (TL, z.B. 5m; <code>0</code> für unbegrenzt):"),
+            ui_t(
+                lang,
+                "7/8 — İstenen m² aralığı? (örn: <code>300-600</code>, <code>500+</code>, <code>maks 1000</code> veya <code>farketmez</code>):",
+                "7/8 — Gewünschte m²-Spanne? (z.B. <code>300-600</code>, <code>500+</code> oder <code>egal</code>):",
+            ),
             reply_markup=_cancel_kb(uid),
             parse_mode=ParseMode.HTML,
         )
-        return R_MAX_PRICE
+        return R_SQM
     await update.message.reply_text(
-        ui_t(lang, "6/7 — Aradığı oda sayısı (örn: 3+1 veya <code>farketmez</code>):", "6/7 — Zimmeranzahl (z.B. 3+1 oder <code>egal</code>):"),
+        ui_t(lang, "6/8 — Aradığı oda sayısı (örn: 3+1 veya <code>farketmez</code>):", "6/8 — Zimmeranzahl (z.B. 3+1 oder <code>egal</code>):"),
         reply_markup=_cancel_kb(uid),
         parse_mode=ParseMode.HTML,
     )
@@ -527,7 +537,28 @@ async def add_req_rooms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     val = update.message.text.strip()
     context.user_data["new_req"]["rooms"] = "" if val.lower() in ("egal", "beliebig") else val
     await update.message.reply_text(
-        ui_t(lang, "7/7 — Maksimum bütçe (TL, örn: 10m veya 50bin; sınırsızsa <code>0</code>):", "7/7 — Max. Budget (TL, z.B. 10m; <code>0</code> für unbegrenzt):"),
+        ui_t(
+            lang,
+            "7/8 — İstenen <b>Net m²</b> aralığı? (örn: <code>90-140</code>, <code>100+</code>, <code>maks 150</code> veya <code>farketmez</code>):",
+            "7/8 — Gewünschte <b>Netto-m²</b>? (z.B. <code>90-140</code>, <code>100+</code> oder <code>egal</code>):",
+        ),
+        reply_markup=_cancel_kb(uid),
+        parse_mode=ParseMode.HTML,
+    )
+    return R_SQM
+
+
+async def add_req_sqm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    uid = update.effective_user.id if update.effective_user else 0
+    lang = _lang_for(uid)
+    raw = update.message.text.strip()
+    min_s, max_s = parse_sqm_range(raw)
+    context.user_data["new_req"]["min_sqm"] = min_s
+    context.user_data["new_req"]["max_sqm"] = max_s
+    low = raw.lower()
+    context.user_data["new_req"]["sqm_mode"] = "gross" if ("brüt" in low or "brut" in low or "brutto" in low) else "net"
+    await update.message.reply_text(
+        ui_t(lang, "8/8 — Maksimum bütçe (TL, örn: 10m veya 50bin; sınırsızsa <code>0</code>):", "8/8 — Max. Budget (TL, z.B. 10m; <code>0</code> für unbegrenzt):"),
         reply_markup=_cancel_kb(uid),
         parse_mode=ParseMode.HTML,
     )
@@ -542,12 +573,14 @@ async def add_req_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     matching_props = db.find_matching_properties(req)
 
     loc = " / ".join(p for p in [req.get("city"), req.get("district")] if p) or ui_t(lang, "Farketmez", "Beliebig")
+    sqm_s = format_sqm_range(req.get("min_sqm", 0), req.get("max_sqm", 0), req.get("sqm_mode", "net"), lang=lang)
+    sqm_part = f" | 📐 {sqm_s}" if sqm_s else ""
     budget_s = format_price(req["max_price"], lang=lang) if req["max_price"] else ui_t(lang, "Sınırsız", "Unbegrenzt")
     msg = (
         ui_t(lang, "✅ <b>Müşteri Talebi Kaydedildi!</b>", "✅ <b>Kundengesuch gespeichert!</b>")
         + f"\n\n👤 {req['client_name']} ({req['phone'] or '-'})\n"
         f"🏷 {listing_label(req['listing_type'], lang=lang)} {req.get('property_type') or ui_t(lang, 'Farketmez', 'Beliebig')}\n"
-        f"📍 {loc} | 🛏 {req['rooms'] or ui_t(lang, 'Farketmez', 'Beliebig')}\n"
+        f"📍 {loc} | 🛏 {req['rooms'] or ui_t(lang, 'Farketmez', 'Beliebig')}{sqm_part}\n"
         f"💰 {ui_t(lang, 'Maks. Bütçe', 'Max. Budget')}: {budget_s}\n\n"
         + ui_t(
             lang,

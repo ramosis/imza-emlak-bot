@@ -29,6 +29,7 @@ from database import db
 from typing import Any, Dict, Tuple
 
 from services.formatting import format_price, format_property_card, listing_label, parse_price
+from services.normalizer import format_sqm_range, parse_sqm_range
 from services.locations import (
     CITIES,
     DEFAULT_CITY,
@@ -46,7 +47,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Fırsat Alarmı adımları
-(A_LISTING_TYPE, A_PROP_TYPE, A_LOCATION, A_ROOMS, A_MAX_PRICE, A_PHONE) = range(6)
+(A_LISTING_TYPE, A_PROP_TYPE, A_LOCATION, A_ROOMS, A_SQM, A_MAX_PRICE, A_PHONE) = range(7)
 
 # Mülkümü Sat/Kirala adımları (İl -> İlçe -> Mahalle -> Mülk bilgileri sırayla)
 (
@@ -305,14 +306,14 @@ async def alarm_location_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     if context.user_data["alarm"].get("property_type") in LAND_TYPES:
         context.user_data["alarm"]["rooms"] = ""
         await query.edit_message_text(
-            "5/6 — Maksimum bütçeniz (TL, örn: 4.5m; sınırsızsa <code>0</code>):",
+            "5/7 — İstenen m² aralığı? (örn: <code>300-600</code>, <code>500+</code>, <code>maks 1000</code> veya <code>farketmez</code>):",
             reply_markup=_cancel_kb(),
             parse_mode=ParseMode.HTML,
         )
-        return A_MAX_PRICE
+        return A_SQM
 
     await query.edit_message_text(
-        "4/6 — Oda sayısı tercihiniz? (örn: 3+1 veya <code>farketmez</code>):",
+        "4/7 — Oda sayısı tercihiniz? (örn: 3+1 veya <code>farketmez</code>):",
         reply_markup=_cancel_kb(),
         parse_mode=ParseMode.HTML,
     )
@@ -325,13 +326,13 @@ async def alarm_location_text(update: Update, context: ContextTypes.DEFAULT_TYPE
     if context.user_data["alarm"].get("property_type") in LAND_TYPES:
         context.user_data["alarm"]["rooms"] = ""
         await update.message.reply_text(
-            "5/6 — Maksimum bütçeniz (TL, örn: 4.5m; sınırsızsa <code>0</code>):",
+            "5/7 — İstenen m² aralığı? (örn: <code>300-600</code>, <code>500+</code>, <code>maks 1000</code> veya <code>farketmez</code>):",
             reply_markup=_cancel_kb(),
             parse_mode=ParseMode.HTML,
         )
-        return A_MAX_PRICE
+        return A_SQM
     await update.message.reply_text(
-        "4/6 — Oda sayısı tercihiniz? (örn: 3+1 veya <code>farketmez</code>):",
+        "4/7 — Oda sayısı tercihiniz? (örn: 3+1 veya <code>farketmez</code>):",
         reply_markup=_cancel_kb(),
         parse_mode=ParseMode.HTML,
     )
@@ -341,7 +342,21 @@ async def alarm_location_text(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def alarm_rooms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data["alarm"]["rooms"] = update.message.text.strip()
     await update.message.reply_text(
-        "5/6 — Maksimum bütçeniz (TL, örn: 8.5m veya 45bin; sınırsızsa <code>0</code>):",
+        "5/7 — İstenen <b>Net m²</b> aralığı? (örn: <code>90-140</code>, <code>100+</code>, <code>maks 150</code>; sınırsızsa <code>farketmez</code>):",
+        reply_markup=_cancel_kb(),
+        parse_mode=ParseMode.HTML,
+    )
+    return A_SQM
+
+
+async def alarm_sqm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    raw = update.message.text.strip()
+    min_s, max_s = parse_sqm_range(raw)
+    context.user_data["alarm"]["min_sqm"] = min_s
+    context.user_data["alarm"]["max_sqm"] = max_s
+    context.user_data["alarm"]["sqm_mode"] = "gross" if "brüt" in raw.lower() or "brut" in raw.lower() else "net"
+    await update.message.reply_text(
+        "6/7 — Maksimum bütçeniz (TL, örn: 8.5m veya 45bin; sınırsızsa <code>0</code>):",
         reply_markup=_cancel_kb(),
         parse_mode=ParseMode.HTML,
     )
@@ -351,7 +366,7 @@ async def alarm_rooms(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
 async def alarm_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data["alarm"]["max_price"] = parse_price(update.message.text)
     await update.message.reply_text(
-        "6/6 — Telefon numaranız (aşağıdaki butona basabilir, elle yazabilir veya geçmek için <code>-</code> yazabilirsiniz):",
+        "7/7 — Telefon numaranız (aşağıdaki butona basabilir, elle yazabilir veya geçmek için <code>-</code> yazabilirsiniz):",
         reply_markup=_share_phone_reply_kb(),
         parse_mode=ParseMode.HTML,
     )
@@ -380,11 +395,13 @@ async def alarm_finish(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
     req = db.add_client_request(context.user_data.pop("alarm"))
 
     loc = " / ".join(p for p in [req.get("city"), req.get("district")] if p) or "Farketmez"
+    sqm_s = format_sqm_range(req.get("min_sqm", 0), req.get("max_sqm", 0), req.get("sqm_mode", "net"))
+    sqm_part = f" | 📐 {sqm_s}" if sqm_s else ""
     await notify_agents(
         f"🔔 <b>Müşteri Botundan Yeni Fırsat Alarmı!</b>\n\n"
         f"👤 {req['client_name']} ({req['phone'] or 'Tel belirtilmedi'})\n"
         f"🏷 {listing_label(req['listing_type'])} {req.get('property_type') or 'Farketmez'}\n"
-        f"📍 {loc} | 🛏 {req['rooms'] or 'Farketmez'}\n"
+        f"📍 {loc} | 🛏 {req['rooms'] or 'Farketmez'}{sqm_part}\n"
         f"💰 Maks. Bütçe: {format_price(req['max_price']) if req['max_price'] else 'Sınırsız'}"
     )
 
@@ -1034,6 +1051,7 @@ def build_customer_app() -> Application:
                 MessageHandler(filters.TEXT & ~filters.COMMAND, alarm_location_text),
             ],
             A_ROOMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, alarm_rooms)],
+            A_SQM: [MessageHandler(filters.TEXT & ~filters.COMMAND, alarm_sqm)],
             A_MAX_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, alarm_price)],
             A_PHONE: [MessageHandler((filters.TEXT | filters.CONTACT) & ~filters.COMMAND, alarm_finish)],
         },

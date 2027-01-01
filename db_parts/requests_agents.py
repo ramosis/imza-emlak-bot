@@ -28,14 +28,21 @@ class RequestsAgentsMixin:
         raw_pt = str(data.get("property_type", "") or "").strip()
         norm_pt = "" if (not raw_pt or tr_norm(raw_pt) == "farketmez") else normalize_property_type(raw_pt)
         norm_lt = normalize_listing_type(str(data.get("listing_type", "") or "")) or data["listing_type"]
+        min_s = max(0, int(data.get("min_sqm") or 0))
+        max_s = max(0, int(data.get("max_sqm") or 0))
+        if min_s > 0 and max_s > 0 and min_s > max_s:
+            min_s, max_s = max_s, min_s
+        s_mode = str(data.get("sqm_mode") or "net").strip().lower()
+        if s_mode not in ("net", "gross"):
+            s_mode = "net"
         with self.connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO client_requests (
                     telegram_user_id, client_name, phone, listing_type,
                     property_type, city, district, neighborhood,
-                    rooms, max_price, notes, source, created_by, active, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    rooms, min_sqm, max_sqm, sqm_mode, max_price, notes, source, created_by, active, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
                 """,
                 (
                     int(data.get("telegram_user_id", 0) or 0),
@@ -47,6 +54,9 @@ class RequestsAgentsMixin:
                     data.get("district", ""),
                     data.get("neighborhood", ""),
                     data.get("rooms", ""),
+                    min_s,
+                    max_s,
+                    s_mode,
                     int(data.get("max_price", 0) or 0),
                     data.get("notes", ""),
                     data.get("source", "office"),
@@ -67,6 +77,26 @@ class RequestsAgentsMixin:
     def close_client_request(self, req_id: int) -> None:
         with self.connect() as conn:
             conn.execute("UPDATE client_requests SET active = 0 WHERE id = ?", (req_id,))
+
+    @staticmethod
+    def _sqm_matches_request(item: Dict[str, Any], req: Dict[str, Any]) -> bool:
+        req_min = int(req.get("min_sqm") or 0)
+        req_max = int(req.get("max_sqm") or 0)
+        if req_min <= 0 and req_max <= 0:
+            return True
+        from services.market_analytics import extract_sqm_info
+
+        req_mode = str(req.get("sqm_mode") or "net").strip().lower()
+        if req_mode not in ("net", "gross", "auto"):
+            req_mode = "net"
+        sqm, _ = extract_sqm_info(item, sqm_mode=req_mode, pt=str(item.get("property_type") or ""))
+        if sqm <= 0:
+            return False
+        if req_min > 0 and sqm < req_min:
+            return False
+        if req_max > 0 and sqm > req_max:
+            return False
+        return True
 
     def _matches(self, prop: Dict[str, Any], req: Dict[str, Any]) -> bool:
         if tr_norm(str(prop.get("listing_type") or "")) != tr_norm(str(req.get("listing_type") or "")):
@@ -98,6 +128,9 @@ class RequestsAgentsMixin:
                 return False
 
         if not rooms_match(prop.get("rooms") or "", req.get("rooms") or ""):
+            return False
+
+        if not self._sqm_matches_request(prop, req):
             return False
 
         req_max_price = int(req.get("max_price") or 0)

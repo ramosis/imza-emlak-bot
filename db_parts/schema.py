@@ -354,6 +354,12 @@ class SchemaMixin:
                 conn.execute("ALTER TABLE client_requests ADD COLUMN neighborhood TEXT DEFAULT ''")
             if "created_by" not in req_cols:
                 conn.execute("ALTER TABLE client_requests ADD COLUMN created_by INTEGER DEFAULT 0")
+            if "min_sqm" not in req_cols:
+                conn.execute("ALTER TABLE client_requests ADD COLUMN min_sqm INTEGER DEFAULT 0")
+            if "max_sqm" not in req_cols:
+                conn.execute("ALTER TABLE client_requests ADD COLUMN max_sqm INTEGER DEFAULT 0")
+            if "sqm_mode" not in req_cols:
+                conn.execute("ALTER TABLE client_requests ADD COLUMN sqm_mode TEXT DEFAULT 'net'")
 
             rev_cols = {
                 row["name"]

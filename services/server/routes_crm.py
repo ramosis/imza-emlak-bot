@@ -50,6 +50,8 @@ def handle_crm_get(handler: Any, path_only: str, qs: Dict[str, List[str]]) -> bo
                             "price": f.get("price") or 0,
                             "advertiser_phone": f.get("phone") or "",
                             "location_text": f.get("district") or "",
+                            "gross_sqm": int(f.get("gross_sqm") or 0),
+                            "net_sqm": int(f.get("net_sqm") or 0),
                             "url": f.get("listing_url") or "",
                         }
                     )
@@ -234,6 +236,9 @@ def handle_crm_post(handler: Any, path_only: str) -> bool:
                 "district": data.get("district") or "Merkez",
                 "neighborhood": normalize_neighborhood(str(data.get("neighborhood") or "")),
                 "rooms": str(data.get("rooms") or ""),
+                "min_sqm": max(0, int(data.get("min_sqm") or 0)),
+                "max_sqm": max(0, int(data.get("max_sqm") or 0)),
+                "sqm_mode": str(data.get("sqm_mode") or "net").strip().lower(),
                 "max_price": int(data.get("max_price") or 0),
                 "notes": str(data.get("notes") or ""),
                 "source": "mini_app",

@@ -6,19 +6,27 @@ async function loadRequests() {
   const data = await resp.json();
   const items = data.items || [];
   if (!items.length) { st.innerHTML = `<div class="empty">${t("reqs_empty")}</div>`; return; }
-  const html = items.map(r => `
+  const html = items.map(r => {
+    const sMin = Number(r.min_sqm || 0);
+    const sMax = Number(r.max_sqm || 0);
+    const sMode = r.sqm_mode === "gross" ? t("sqm_gross_opt") : t("sqm_net_opt");
+    const sqmBadge = (sMin > 0 || sMax > 0)
+      ? ` • 📐 ${sMin > 0 && sMax > 0 ? `${sMin}–${sMax}` : (sMin > 0 ? `${sMin}+` : `≤${sMax}`)} ${sMode}`
+      : "";
+    return `
     <div class="prop-row" style="flex-direction:column;align-items:stretch;">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <span class="prop-code">#${r.id} • ${r.client_name}</span>
         <span class="meta">${r.listing_type === 'kiralik' ? `🔑 ${t("rent_lbl")}` : `🏷 ${t("sale_lbl")}`} • ${r.property_type || 'Daire'}</span>
       </div>
-      <div class="meta">📍 ${r.neighborhood || r.district || '-'} • 🛏 ${r.rooms || t("any_lbl")} • 💰 ${t("lbl_max")} ${Number(r.max_price || 0).toLocaleString("tr-TR")} TL</div>
+      <div class="meta">📍 ${r.neighborhood || r.district || '-'} • 🛏 ${r.rooms || t("any_lbl")}${sqmBadge} • 💰 ${t("lbl_max")} ${Number(r.max_price || 0).toLocaleString("tr-TR")} TL</div>
       <div class="meta">📞 ${r.phone || '-'} • 🎯 ${t("lbl_matched_props")} <b>${r.matched_count || 0}</b></div>
       <div class="form-row" style="margin-top:4px;">
         <button class="act contacted" onclick="viewReqMatches(${r.id})">${t("btn_view_matches")}</button>
         <button class="act agency" onclick="closeRequest(${r.id})">${t("btn_close")}</button>
       </div>
-    </div>`).join("");
+    </div>`;
+  }).join("");
   st.innerHTML = `<div class="list-scroll">${html}</div>`;
 }
 
@@ -62,6 +70,11 @@ function openNewRequest() {
           <input id="rq-nb" placeholder="${t("ph_nb_req")}" />
           <input id="rq-rooms" placeholder="${t("ph_rooms_ex")}" />
         </div>
+        <div class="form-row" style="grid-template-columns:1fr 1fr 1fr;display:grid;gap:6px;">
+          <select id="rq-sqm-mode"><option value="net">${t("sqm_net_opt")}</option><option value="gross">${t("sqm_gross_opt")}</option></select>
+          <input id="rq-min-sqm" type="number" min="0" placeholder="${t("ph_min_sqm")}" />
+          <input id="rq-max-sqm" type="number" min="0" placeholder="${t("ph_max_sqm")}" />
+        </div>
         <input id="rq-price" type="number" placeholder="${t("ph_budget")}" />
         <button class="act contacted" onclick="createRequest()">${t("btn_save_req")}</button>
         <div id="rq-msg" class="meta"></div>
@@ -78,6 +91,9 @@ async function createRequest() {
     property_type: document.getElementById("rq-pt").value,
     neighborhood: document.getElementById("rq-nb").value.trim(),
     rooms: document.getElementById("rq-rooms").value.trim(),
+    sqm_mode: document.getElementById("rq-sqm-mode").value,
+    min_sqm: parseInt(document.getElementById("rq-min-sqm").value || "0", 10) || 0,
+    max_sqm: parseInt(document.getElementById("rq-max-sqm").value || "0", 10) || 0,
     max_price: parseInt(document.getElementById("rq-price").value || "0", 10),
   };
   if (!payload.client_name) { document.getElementById("rq-msg").textContent = t("warn_client"); return; }

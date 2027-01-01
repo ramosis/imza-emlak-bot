@@ -101,6 +101,7 @@ from office.ui import (
     R_PHONE,
     R_PROP_TYPE,
     R_ROOMS,
+    R_SQM,
     SEARCH_QUERY,
     _get_mini_app_url,
     _is_authorized,
@@ -165,6 +166,7 @@ from office.wizards_crm import (
     add_req_price,
     add_req_prop_type,
     add_req_rooms,
+    add_req_sqm,
     add_req_start,
     adm_auth_no_save,
     adm_auth_no_start,
@@ -417,6 +419,7 @@ def build_office_app() -> Application:
                 MessageHandler(filters.TEXT & ~filters.COMMAND, add_req_location_text),
             ],
             R_ROOMS: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_req_rooms)],
+            R_SQM: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_req_sqm)],
             R_MAX_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_req_price)],
         },
         fallbacks=[

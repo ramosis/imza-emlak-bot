@@ -281,6 +281,8 @@ class FsboPublishMixin:
                     continue
             if req.get("rooms") and not rooms_match(item_rooms, req.get("rooms") or ""):
                 continue
+            if hasattr(self, "_sqm_matches_request") and not self._sqm_matches_request(item, req):
+                continue
             matches.append(
                 {
                     "id": req["id"],
@@ -288,6 +290,9 @@ class FsboPublishMixin:
                     "max_price": req_max,
                     "district": req.get("district") or "",
                     "rooms": req.get("rooms") or "",
+                    "min_sqm": int(req.get("min_sqm") or 0),
+                    "max_sqm": int(req.get("max_sqm") or 0),
+                    "sqm_mode": str(req.get("sqm_mode") or "net"),
                 }
             )
         return matches

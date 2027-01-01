@@ -193,6 +193,10 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
             rows.append([InlineKeyboardButton("✅ Talebi Kapat", callback_data=f"req:close:{req_id}")])
         rows.append([InlineKeyboardButton("⬅️ Açık Talepler", callback_data="menu:list_reqs")])
         loc = " / ".join(p for p in [r.get("city"), r.get("district"), r.get("neighborhood")] if p) or ui_t(lang, "Farketmez", "Beliebig")
+        from services.normalizer import format_sqm_range
+
+        sqm_s = format_sqm_range(r.get("min_sqm", 0), r.get("max_sqm", 0), r.get("sqm_mode", "net"), lang=lang)
+        sqm_part = f" | 📐 {sqm_s}" if sqm_s else ""
         budget = format_price(r["max_price"], lang=lang) if r["max_price"] else ui_t(lang, "Sınırsız", "Unbegrenzt")
         src = ui_t(lang, "🤖 Müşteri Botu", "🤖 Kunden-Bot") if r["source"] == "customer_bot" else ui_t(lang, "🏢 Ofis", "🏢 Büro")
         await query.edit_message_text(
@@ -200,7 +204,7 @@ async def handle_portfolio_callbacks(query, data: str, update: Update, context: 
             + f"\n\n👤 <b>{r['client_name']}</b>\n"
             f"📞 {r['phone'] or '-'}\n"
             f"🏷 {listing_label(r['listing_type'], lang=lang)} {r.get('property_type') or ui_t(lang, 'Farketmez', 'Beliebig')}\n"
-            f"📍 {loc} | 🛏 {r['rooms'] or ui_t(lang, 'Farketmez', 'Beliebig')}\n"
+            f"📍 {loc} | 🛏 {r['rooms'] or ui_t(lang, 'Farketmez', 'Beliebig')}{sqm_part}\n"
             f"💰 {ui_t(lang, 'Maks. Bütçe', 'Max. Budget')}: <b>{budget}</b>",
             reply_markup=_kb_for(uid, InlineKeyboardMarkup(rows)),
             parse_mode=ParseMode.HTML,

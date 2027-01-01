@@ -91,6 +91,7 @@ logger = logging.getLogger(__name__)
     R_ROOMS,
     R_MAX_PRICE,
 ) = range(20, 27)
+R_SQM = 27
 
 # Arama, Özel Reels, Sonradan Medya Ekleme, Hızlı Düzenleme, Kayıt ve FSBO adımları
 SEARCH_QUERY = 40

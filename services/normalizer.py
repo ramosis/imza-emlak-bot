@@ -345,6 +345,41 @@ def budget_ok(listing_price: int, max_budget: int, flexibility: float = BUDGET_F
     return listing_price <= int(max_budget * (1.0 + flexibility))
 
 
+def parse_sqm_range(raw: Any) -> tuple[int, int]:
+    """'100-150', '100+', 'en az 90', 'maks 160', '0'/'farketmez' metnini (min_sqm, max_sqm) olarak ayrıştırır."""
+    txt = tr_norm(str(raw or "")).replace("–", "-").replace("—", "-")
+    txt = re.sub(r"\b(?:m2|m²|net|brut|metrekare)\b", " ", txt).strip()
+    if not txt or txt in ("0", "-", "farketmez", "egal", "beliebig", "any", "yok", "sinirsiz"):
+        return 0, 0
+    m_rng = re.search(r"(\d+)\s*-\s*(\d+)", txt)
+    if m_rng:
+        lo, hi = int(m_rng.group(1)), int(m_rng.group(2))
+        if lo > hi > 0:
+            lo, hi = hi, lo
+        return max(0, lo), max(0, hi)
+    m_only_hi = re.search(r"(?:^-\s*(\d+)|(?:max|maks|en\s*fazla|<=|<)\s*(\d+))", txt)
+    if m_only_hi:
+        hi = int(m_only_hi.group(1) or m_only_hi.group(2))
+        return 0, max(0, hi)
+    m_num = re.search(r"(\d+)", txt)
+    if m_num:
+        return max(0, int(m_num.group(1))), 0
+    return 0, 0
+
+
+def format_sqm_range(min_sqm: int = 0, max_sqm: int = 0, sqm_mode: str = "net", lang: str = "tr") -> str:
+    lo = int(min_sqm or 0)
+    hi = int(max_sqm or 0)
+    if lo <= 0 and hi <= 0:
+        return ""
+    mode_lbl = ("Brüt" if lang == "tr" else "Brutto") if str(sqm_mode or "net").lower() == "gross" else "Net"
+    if lo > 0 and hi > 0:
+        return f"{lo}–{hi} m² {mode_lbl}"
+    if lo > 0:
+        return f"{lo}+ m² {mode_lbl}"
+    return f"≤ {hi} m² {mode_lbl}"
+
+
 def rooms_match(prop_rooms: str, req_rooms: str) -> bool:
     r_req = normalize_rooms(req_rooms)
     if not r_req or tr_norm(r_req) == "farketmez":

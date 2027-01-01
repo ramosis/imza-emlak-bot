@@ -98,7 +98,7 @@ flowchart LR
 | `POST /api/listings/{id}/publish` & `/studio` | Yayın & Görsel Stüdyo | `platforms` veya `format` (`story`/`post`) + `theme` | Sosyal medya kuyruğuna ekler (`publish_queue`) veya markalı görseli Telegram'dan yollar. |
 | `POST /api/contacts` & `/api/contacts/blacklist` | Rehber ekle & Kara liste | `phone`, `full_name`, `role_tag`, `notes` / `blacklisted`, `reason` | Kişiyi `contacts` tablosuna işler veya kara listeye alıp açık FSBO'ları otomatik kapatır. |
 | `POST /api/territory-referral` | Bölge dışı danışman yönlendirme | `fsbo_id`, `note` | İlanın sorumlu bölge danışmanına Telegram'dan bilgi/ortak işlem bildirimi yollar. |
-| `POST /api/requests`, `/close`, `/seller-leads/{id}/action` | Talep & Satıcı yönlendirme | Müşteri adı/bütçe/oda veya `convert` / `close` | Yeni alıcı talebi açar/kapatır veya satıcı başvurusunu aktif portföye dönüştürür. |
+| `POST /api/requests`, `/close`, `/seller-leads/{id}/action` | Talep & Satıcı yönlendirme | Müşteri adı/bütçe/oda/`min_sqm`/`max_sqm`/`sqm_mode` veya `convert` / `close` | Yeni alıcı talebi açar/kapatır veya satıcı başvurusunu aktif portföye dönüştürür. |
 
 ---
 
@@ -113,7 +113,7 @@ flowchart LR
 | `db_parts/review_ingest.py` | Eklentiden gelen ilanı eşleştirme (`upsert_fsbo_ingest`), eksik bilgi listesi (arsa/tarlada `imar/tapu` öncelikli), iki katmanlı konum çözümleme, bölge koruması | `fsbo_leads`, `review_listings`, `location_id_map`, `contacts` |
 | `db_parts/fsbo_publish.py` | FSBO durum/hatırlatma güncellemeleri, telefon rolü senkronu, talep eşleştirme, 48 saat ihmal havuzu, sosyal yayın kuyruğu & 50/gün WhatsApp limiti | `fsbo_leads`, `publish_queue`, `client_requests`, `contacts` |
 | `db_parts/contacts.py` | Tekil telefon rehberi (`normalize_phone_key`), **`fsbo_count` vs `agency_count`** ayrımı, kara liste & çoklu ilan tespiti | `contacts`, `fsbo_leads`, `properties`, `client_requests` |
-| `db_parts/requests_agents.py` | Alıcı talepleri (`_matches` +%15 bütçe), satıcı leads, danışman onay/yetki ve mahalle bölge ataması | `client_requests`, `seller_leads`, `agents` |
+| `db_parts/requests_agents.py` | Alıcı talepleri (`_matches` +%15 bütçe + `Net/Brüt min/max m²`), satıcı leads, danışman onay/yetki ve mahalle bölge ataması | `client_requests`, `seller_leads`, `agents` |
 | `db_parts/music_analytics.py` | Reels müzik havuzu, uygulama ayarları (`app_settings`), haftalık danışman performans raporu | `music_tracks`, `app_settings`, `fsbo_activity_log` |
 
 ---
@@ -124,7 +124,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Ana Başlatıcı** | `run_all.py`, `config.py` | `.env` ayarlarını yükler; Ofis Botu, Müşteri Botu, API Sunucusu (`8787`), 10 dk'da bir FSBO hatırlatma/48s havuz döngüsü, 24 saatte bir DB yedeği, Pazartesi 09:00 raporu ve yayın işçisini aynı süreçte başlatır. |
 | **Ofis Botu** | `office_bot.py` + `office/` (`ui.py`, `wizard_add_prop.py`, `wizard_media_edit.py`, `wizards_crm.py`, `cb_portfolio.py`, `cb_fsbo.py`, `cb_review.py`, `cb_studio.py`, `cb_admin.py`) | Danışmanların Telegram menüleri: adım adım portföy/talep ekleme, medya düzenleme, Stüdyo afiş/Reels üretimi, FSBO arama scriptleri, admin bölge atama ve onay akışları. |
-| **Müşteri Botu** | `customer_bot.py` *(974 satır)* | Dış müşterilerin vitrini: aktif portföy gezme, **Fırsat Alarmı** (`client_requests`), **Mülkümü Sat** (`seller_leads`) ve geri arama talebi. |
+| **Müşteri Botu** | `customer_bot.py` *(974 satır)* | Dış müşterilerin vitrini: aktif portföy gezme, **Fırsat Alarmı** (`client_requests`, `min/max m²` dahil), **Mülkümü Sat** (`seller_leads`) ve geri arama talebi. |
 | **Medya & Yayın** | `services/media_generator.py`, `content_generator.py`, `archive.py`, `telegram_media.py`, `publish_worker.py`, `social_publisher.py`, `whatsapp_publisher.py` | Pillow + FFmpeg ile kapak/karusel/Reels video üretir (iş bitince diskten siler), TR/DE/EN metin paketi çıkarır ve `publish_queue` üzerinden Instagram, Facebook, TikTok ile WAHA WhatsApp kanalına yollar. |
 
 ---
