@@ -48,7 +48,7 @@ flowchart LR
 
 | Modül | Sade Türkçe Görevi | İstedikleri (Girdi) | Verdikleri (Çıktı) |
 | :--- | :--- | :--- | :--- |
-| **`services/market_analytics.py`** *(1.721 satır)* | **Beyin / Ekspertiz Motoru:** Emsalleri temizler, Net/Brüt normalize eder, medyan `TL/m²`, amortisman ve enflasyon düzeltmesi hesaplar. | `db`, koordinat/mahalle, `sqm`, `sqm_mode` (`net` / `gross` / `auto`), `distance_mode`, `inflation_mode`, `days`, `source`. | `valuate_property()` → 3 fiyat bandı, güven skoru, `comparables` (her birinde `sqm_kind`), `nb_cells`, `all_map_points`; `compute_market_index()` → mahalle/yaş/müteahhit endeksleri. |
+| **`services/market/` + `market_analytics.py` (cephe)** | **Beyin / Ekspertiz Motoru:** 4 küçük modülden oluşur: `sqm_and_rows.py` (505 satır), `benchmarks.py` (254 satır), `index_radar.py` (282 satır), `valuation.py` (742 satır); `market_analytics.py` (70 satır) geriye dönük uyumlu cephedir. | `db`, koordinat/mahalle, `sqm`, `sqm_mode` (`net` / `gross` / `auto`), `distance_mode`, `inflation_mode`, `days`, `source`. | `valuate_property()` → 3 fiyat bandı, güven skoru, `comparables` (her birinde `sqm_kind`), `nb_cells`, `all_map_points`; `compute_market_index()` → mahalle/yaş/müteahhit endeksleri. |
 | **↳ `extract_sqm_info()`** *(Net/Brüt kuralı)* | Konutlarda eksik Net veya Brüt varsa Kütahya katsayısı **`0.875`** ile çevirir; ticari (`Dükkan`, `Depo`) ve arsa/tarlayı bozmadan etiketler. | İlan sözlüğü (`net_sqm`, `gross_sqm`, `area_sqm`), `sqm_mode`, `property_type`. | `(efektif_m2, etiket)` → `net`, `est_net`, `gross`, `est_gross`, `land`, `area`. |
 | **`services/walk_network.py`** | **Yerel Sokak Yürüyüş Ağı:** Kütahya Merkez/Yoncalı/OSB OSM sokak grafiğinden gerçek yürüme mesafesi ve isokron poligonu hesaplar. | Merkez `(lat, lng)`, `radius_m`, hedef pin listesi `(id, lat, lng)`. | `compute_walk_zone()` → ulaşılan sokak segmentleri, poligon GeoJSON, gerçek yürüme metreleri (`distances`). |
 | **`services/poi_service.py`** | **Çevre Odakları (POI):** Kütahya okul, cami, hastane, eczane, park, karakol, market ve durak noktalarını döndürür ve yürüme mesafesini ölçer. | `(lat, lng)` + opsiyonel kategori filtresi + `walk_graph`. | `/api/pois` listesi ve seçilen noktaya en yakın 8 odak (`okul`, `cami`, `eczane`, vb. metre + `🚶`). |
@@ -131,8 +131,7 @@ flowchart LR
 
 ## 3. Gelecek Modülerleştirme Adayları (Adım 2 İçin Referans)
 
-İhtiyaç duyulduğunda sistemi daha küçük parçalara ayırmak için en uygun büyük dosyalar:
+İhtiyaç duyulduğunda sistemi daha küçük parçalara ayırmak için kalan büyük dosyalar *(not: `market_analytics.py` → `services/market/` altına bölündü ✅)*:
 1. `webapp/index.html` (**3.024 satır**) → sekme bazlı JS dosyaları (`fsbo.js`, `portfolio.js`, `contacts.js`, `market.js`)
 2. `services/ingest_server.py` (**1.964 satır**) → rota grupları (`routes_fsbo.py`, `routes_listings.py`, `routes_valuation.py`, `routes_crm.py`)
-3. `services/market_analytics.py` (**1.721 satır**) → `sqm_utils.py`, `benchmarks.py`, `valuation_engine.py`, `market_index.py`
-4. `webapp/map.html` (**1.288 satır**) → harita/katmanlar ve ekspertiz JS modülleri
+3. `webapp/map.html` (**1.288 satır**) → harita/katmanlar ve ekspertiz JS modülleri
