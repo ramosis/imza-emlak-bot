@@ -130,7 +130,24 @@ async function loadMarket() {
     ${insightRows ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">🧭 MAHALLE AYRIŞMASI & ESKİ BİNA POPÜLARİTESİ</div>${insightRows}</div>` : ""}
     ${featRows ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">${t("mkt_feat_head")}</div>${featRows}</div>` : ""}
     ${builders.length ? `<div class="prop-row" style="flex-direction:column;align-items:stretch;"><div class="prop-code">${t("mkt_builder_head")}</div>${bldRows}</div>` : ""}
+    <div class="prop-row" style="flex-direction:column;align-items:stretch;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+        <div class="prop-code">🏢 EMLAK FİRMASI KARNESİ</div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          <input id="ag-sc-q" placeholder="Firma / mahalle..." oninput="scheduleAgencyScorecard()" style="padding:4px 7px;border-radius:6px;border:1px solid var(--border);background:#0e1116;color:var(--fg);font-size:11px;width:130px;" />
+          <select id="ag-sc-sort" onchange="loadAgencyScorecard()" style="padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:#0e1116;color:var(--fg);font-size:11px;">
+            <option value="count">En Çok İlan</option>
+            <option value="drops">En Çok İndirim</option>
+            <option value="days">En Uzun Süre</option>
+            <option value="pps">En Yüksek TL/m²</option>
+          </select>
+        </div>
+      </div>
+      <div id="agency-scorecard-body" class="meta">Yükleniyor...</div>
+    </div>
   </div>`;
+
+  loadAgencyScorecard();
 
   if (pts.length && window.L) {
     const mapEl = document.getElementById("mkt-map");
@@ -163,6 +180,66 @@ async function loadMarket() {
       });
       if (bounds.length > 1) _mktMapInst.fitBounds(bounds, { padding: [18, 18], maxZoom: 15 });
     }
+  }
+}
+
+let _agScTimer = null;
+function scheduleAgencyScorecard() {
+  clearTimeout(_agScTimer);
+  _agScTimer = setTimeout(loadAgencyScorecard, 220);
+}
+
+async function loadAgencyScorecard() {
+  const body = document.getElementById("agency-scorecard-body");
+  if (!body) return;
+  const sortEl = document.getElementById("ag-sc-sort");
+  const qEl = document.getElementById("ag-sc-q");
+  const qs = new URLSearchParams({
+    uid,
+    listing_type: document.getElementById("mkt-lt").value,
+    property_type: document.getElementById("mkt-pt").value,
+    sqm_mode: document.getElementById("mkt-sqm-mode").value,
+    days: document.getElementById("mkt-days").value,
+    sort: sortEl ? sortEl.value : "count",
+    q: qEl ? qEl.value.trim() : "",
+  });
+  try {
+    const resp = await fetch(`/api/agency-scorecard?${qs.toString()}`, { headers: apiHeaders() });
+    const data = await resp.json();
+    if (!data.ok || !(data.firms || []).length) {
+      body.innerHTML = `<div class="meta">Bu filtre için kayıtlı emlak firması bulunamadı.</div>`;
+      return;
+    }
+    const sm = data.summary || {};
+    const head = `<div class="meta" style="margin-bottom:6px;color:#cbd5e1;">
+      <b>${sm.total_firms || 0}</b> firma • <b>${sm.total_listings || 0}</b> ilan (${sm.active_listings || 0} aktif / ${sm.inactive_listings || 0} kalkan) •
+      ort. <b>${sm.avg_days_all || 0} gün</b> • indirim yapan: <b>${sm.firms_with_drops || 0}</b> firma (%${sm.overall_drop_rate_pct || 0})
+    </div>`;
+    const rows = data.firms.map(f => {
+      const dropTxt = f.drop_count > 0
+        ? `<span style="color:#86efac;font-weight:700;">📉 ${f.drop_count} indirim (%${f.drop_rate_pct}, ort. ${f.avg_drop_pct}%)</span>`
+        : `<span class="meta">İndirim yok</span>`;
+      const riseTxt = f.rise_count > 0 ? ` • <span style="color:#fca5a5;">📈 ${f.rise_count} artış</span>` : "";
+      const ppsTxt = f.median_pps ? ` • ${Number(f.median_pps).toLocaleString("tr-TR")} TL/m²` : "";
+      const nbTxt = (f.neighborhoods || []).length ? esc(f.neighborhoods.join(", ")) : "-";
+      const srcIcon = f.source === "builder" ? "🏗" : (f.source === "bank" ? "🏦" : "🏢");
+      return `
+        <div style="padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:12px;font-weight:700;">${srcIcon} ${esc(f.agency_name)} <span class="meta">(${f.total_listings} ilan • ${f.active_listings} aktif)</span></span>
+            <span style="font-size:10px;padding:2px 6px;border-radius:99px;background:rgba(201,164,92,0.14);color:#e5c67e;font-weight:600;">${esc(f.behavior_tag)}</span>
+          </div>
+          <div class="meta" style="font-size:11px;margin-top:2px;">
+            ⏱ Ort. <b>${f.avg_days}</b> gün (med ${f.median_days}g, maks ${f.max_days}g)${ppsTxt}
+          </div>
+          <div class="meta" style="font-size:11px;margin-top:2px;">
+            ${dropTxt}${riseTxt} • 📍 ${nbTxt}
+          </div>
+        </div>`;
+    }).join("");
+    body.innerHTML = head + rows;
+  } catch {
+    body.innerHTML = `<div class="meta">Karne yüklenemedi.</div>`;
   }
 }
 

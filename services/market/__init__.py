@@ -1,5 +1,6 @@
 """Piyasa analizi, Net/Brüt m² normalizasyonu, benchmark, endeks ve değerleme paketi."""
 
+from services.market.agency_scorecard import compute_agency_scorecard
 from services.market.benchmarks import (
     build_market_benchmarks,
     evaluate_item_vs_market,
@@ -27,6 +28,7 @@ __all__ = [
     "build_market_benchmarks",
     "classify_age_bucket",
     "classify_age_fine",
+    "compute_agency_scorecard",
     "compute_market_index",
     "detect_in_site",
     "evaluate_item_vs_market",

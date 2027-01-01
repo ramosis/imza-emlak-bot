@@ -4,11 +4,13 @@ Gerçek implementasyon `services/market/` alt modüllerindedir:
 - `services.market.sqm_and_rows`: Net/Brüt m² normalizasyonu, satır önbelleği, yaş/hook çıkarımı
 - `services.market.benchmarks`: Mahalle benchmark'ları ve toplu FSBO değerleme güncelleme
 - `services.market.index_radar`: Kütahya Piyasa Radarı (endeks, amortisman, harita pinleri)
+- `services.market.agency_scorecard`: Emlak Firması Karnesi (ilanda kalma süresi, indirim/artış davranışı)
 - `services.market.valuation`: Hızlı Değerleme & Emsal Motoru (sokak yürüyüşü, enflasyon, ısı hücreleri)
 """
 
 from __future__ import annotations
 
+from services.market.agency_scorecard import compute_agency_scorecard
 from services.market.benchmarks import (
     build_market_benchmarks,
     evaluate_item_vs_market,
@@ -61,6 +63,7 @@ __all__ = [
     "build_market_benchmarks",
     "classify_age_bucket",
     "classify_age_fine",
+    "compute_agency_scorecard",
     "compute_market_index",
     "detect_in_site",
     "evaluate_item_vs_market",

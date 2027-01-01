@@ -1110,6 +1110,135 @@ class TerritoryExploreTests(unittest.TestCase):
                 srv.server_close()
             loop.close()
 
+    def test_agency_scorecard_duration_drops_and_api(self) -> None:
+        import asyncio
+        import json
+        import urllib.request
+        from datetime import date
+        from unittest.mock import patch
+
+        import config
+        from services import ingest_server
+        from services.market.agency_scorecard import compute_agency_scorecard, parse_listing_start_date
+
+        ref_today = date(2027, 1, 1)
+        self.assertEqual(parse_listing_start_date("20 Aralık 2026", today=ref_today), date(2026, 12, 20))
+        self.assertEqual(parse_listing_start_date("15.11.2026", today=ref_today), date(2026, 11, 15))
+        self.assertEqual(parse_listing_start_date("Dün", today=ref_today), date(2026, 12, 31))
+
+        # Ofis A: 2 ilan (1'i 20 günde %10 indirimli, 1'i 40 gündür sabit)
+        a1, _ = self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-92000001/detay",
+                "title": "Ofis A İlan 1",
+                "price": 3_000_000,
+                "gross_sqm": 120,
+                "net_sqm": 100,
+                "location_text": "Kütahya / Merkez / Alipaşa Mah.",
+                "seller_type": "Emlak Ofisinden",
+                "advertiser_name": "Kütahya Prestij Emlak — Ali Kaya",
+                "listing_date": "12 Aralık 2026",
+            }
+        )
+        # Fiyat indirimi kaydı oluştur
+        self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-92000001/detay",
+                "price": 2_700_000,
+            }
+        )
+        self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-92000002/detay",
+                "title": "Ofis A İlan 2",
+                "price": 3_500_000,
+                "gross_sqm": 120,
+                "net_sqm": 100,
+                "location_text": "Kütahya / Merkez / Fatih Mah.",
+                "seller_type": "Emlak Ofisinden",
+                "advertiser_name": "Kütahya Prestij Emlak — Veli Can",
+                "listing_date": "22 Kasım 2026",
+            }
+        )
+
+        # Ofis B: 3 ilan (hepsi 70+ gündür sabit -> Uzun Süre Bekleten)
+        for i in range(3):
+            self.db.upsert_fsbo_ingest(
+                {
+                    "url": f"https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-9200001{i}/detay",
+                    "title": f"Ofis B İlan {i}",
+                    "price": 4_000_000,
+                    "gross_sqm": 115,
+                    "net_sqm": 100,
+                    "location_text": "Kütahya / Merkez / Dumlupınar Mah.",
+                    "seller_type": "Emlak Ofisinden",
+                    "advertiser_name": "Sabit Fiyat Gayrimenkul",
+                    "listing_date": "15 Ekim 2026",
+                }
+            )
+
+        # Bireysel FSBO ilanı (karnede yer almamalı!)
+        self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-92000099/detay",
+                "title": "Sahibinden Daire",
+                "price": 2_800_000,
+                "gross_sqm": 110,
+                "net_sqm": 95,
+                "location_text": "Kütahya / Merkez / Alipaşa Mah.",
+                "seller_type": "Sahibinden",
+                "advertiser_name": "Ahmet Bireysel",
+            }
+        )
+
+        sc = compute_agency_scorecard(self.db, sort_by="drops", today=ref_today)
+        self.assertEqual(sc["summary"]["total_firms"], 2)
+        self.assertEqual(sc["summary"]["total_listings"], 5)
+        self.assertEqual(sc["summary"]["firms_with_drops"], 1)
+        f_top = sc["firms"][0]
+        self.assertEqual(f_top["agency_name"], "Kütahya Prestij Emlak")
+        self.assertEqual(f_top["total_listings"], 2)
+        self.assertEqual(f_top["drop_count"], 1)
+        self.assertEqual(f_top["drop_rate_pct"], 50)
+        self.assertEqual(f_top["avg_drop_pct"], -10.0)
+        self.assertEqual(f_top["avg_days"], 30.0)  # (20 + 40) / 2
+        self.assertIn("İndirim", f_top["behavior_tag"])
+
+        f_b = sc["firms"][1]
+        self.assertEqual(f_b["agency_name"], "Sabit Fiyat Gayrimenkul")
+        self.assertEqual(f_b["drop_count"], 0)
+        self.assertGreaterEqual(f_b["avg_days"], 70.0)
+        self.assertIn("Uzun", f_b["behavior_tag"])
+
+        # HTTP GET /api/agency-scorecard kontrolü
+        loop = asyncio.new_event_loop()
+        srv = None
+        try:
+            with (
+                patch.object(ingest_server, "db", self.db),
+                patch.object(config.settings, "ingest_api_key", "ag-sc-key"),
+                patch.object(config.settings, "ingest_port", 0),
+                patch.object(config.settings, "admin_ids", (100,)),
+            ):
+                srv = ingest_server.start_ingest_server(None, loop)
+                port = srv.server_address[1]
+                with urllib.request.urlopen(
+                    urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/agency-scorecard?uid=100&sort=drops&q=Prestij",
+                        headers={"X-Api-Key": "ag-sc-key"},
+                    ),
+                    timeout=10,
+                ) as ra:
+                    da = json.loads(ra.read().decode("utf-8"))
+                self.assertTrue(da["ok"])
+                self.assertEqual(len(da["firms"]), 1)
+                self.assertEqual(da["firms"][0]["agency_name"], "Kütahya Prestij Emlak")
+        finally:
+            if srv:
+                srv.shutdown()
+                srv.server_close()
+            loop.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlparse
 from typing import Any, Dict, List
 
 from config import BASE_DIR, settings
-from services.market_analytics import compute_market_index, valuate_property
+from services.market_analytics import compute_agency_scorecard, compute_market_index, valuate_property
 from services.poi_service import get_pois_payload
 from services.server.common import _facade_db, _facade_media_dir
 
@@ -110,6 +110,41 @@ def handle_valuation_get(handler: Any, path_only: str, qs: Dict[str, List[str]])
             source_filter=src_q,
         )
         handler._send_json(200, {"ok": True, "lang": db.get_agent_lang(auth_uid), **res})
+    elif path_only == "/api/agency-scorecard":
+        qs = parse_qs(urlparse(handler.path).query)
+        uid_q = int((qs.get("uid") or ["0"])[0] or 0)
+        auth_uid = handler._authorize(uid_q)
+        if auth_uid is None:
+            handler._send_json(401, {"ok": False, "error": "unauthorized"})
+            return True
+        if auth_uid < 0:
+            handler._send_json(403, {"ok": False, "error": "agent_not_approved"})
+            return True
+        lt_q = ((qs.get("listing_type") or [""])[0] or "").strip()
+        pt_q = ((qs.get("property_type") or [""])[0] or "").strip()
+        sqm_q = ((qs.get("sqm_mode") or ["net"])[0] or "net").strip().lower()
+        sort_q = ((qs.get("sort") or ["count"])[0] or "count").strip().lower()
+        q_str = ((qs.get("q") or [""])[0] or "").strip()
+        try:
+            days_q = int((qs.get("days") or ["0"])[0] or 0)
+        except ValueError:
+            days_q = 0
+        try:
+            min_l = int((qs.get("min_listings") or ["1"])[0] or 1)
+        except ValueError:
+            min_l = 1
+        res = compute_agency_scorecard(
+            db,
+            listing_type=lt_q,
+            property_type=pt_q,
+            sqm_mode=sqm_q,
+            days=max(0, days_q),
+            q=q_str,
+            sort_by=sort_q,
+            min_listings=max(1, min_l),
+        )
+        handler._send_json(200, res)
+        return True
     elif path_only == "/api/valuate":
         qs = parse_qs(urlparse(handler.path).query)
         uid_q = int((qs.get("uid") or ["0"])[0] or 0)
