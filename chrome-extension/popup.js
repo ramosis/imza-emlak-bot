@@ -1,5 +1,14 @@
 const DEFAULT_URL = "http://34.74.169.214:8787";
 
+const DEFAULT_MERKEZ_SHORTCUTS = [
+  { id: "m_all", label: "🏠 Merkez Tümü", url: "https://www.sahibinden.com/emlak/kutahya-merkez?sorting=date_desc" },
+  { id: "m_sd", label: "🏢 Satılık Daire", url: "https://www.sahibinden.com/satilik-daire/kutahya-merkez?sorting=date_desc" },
+  { id: "m_kd", label: "🔑 Kiralık", url: "https://www.sahibinden.com/kiralik-daire/kutahya-merkez?sorting=date_desc" },
+  { id: "m_ar", label: "🌿 Arsa", url: "https://www.sahibinden.com/satilik-arsa/kutahya-merkez?sorting=date_desc" },
+  { id: "m_tr", label: "🌾 Tarla", url: "https://www.sahibinden.com/satilik-tarla/kutahya-merkez?sorting=date_desc" },
+  { id: "m_iy", label: "🏪 İş Yeri", url: "https://www.sahibinden.com/emlak-isyeri/kutahya-merkez?sorting=date_desc" },
+];
+
 const MONTHS_TR = {
   ocak: 0, subat: 1, "şubat": 1, mart: 2, nisan: 3, mayis: 4, "mayıs": 4,
   haziran: 5, temmuz: 6, agustos: 7, "ağustos": 7, eylul: 8, "eylül": 8,
@@ -375,13 +384,56 @@ async function loadSettings() {
     "apiKey",
     "telegramUserId",
     "passiveCapture",
+    "passiveListCapture",
     "closeAfterCollect",
   ]);
   document.getElementById("cfg-url").value = cfg.serverUrl || DEFAULT_URL;
   document.getElementById("cfg-key").value = cfg.apiKey || "";
   document.getElementById("cfg-uid").value = cfg.telegramUserId || "";
   document.getElementById("chk-passive").checked = cfg.passiveCapture === undefined ? true : Boolean(cfg.passiveCapture);
+  document.getElementById("chk-passive-list").checked = cfg.passiveListCapture === undefined ? true : Boolean(cfg.passiveListCapture);
   document.getElementById("chk-close-after").checked = cfg.closeAfterCollect === undefined ? true : Boolean(cfg.closeAfterCollect);
+}
+
+async function navigateActiveTab(targetUrl, statusMsg = "") {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab && tab.id) {
+    await chrome.tabs.update(tab.id, { url: targetUrl });
+  } else {
+    await chrome.tabs.create({ url: targetUrl });
+  }
+  if (statusMsg) setStatus(statusMsg);
+}
+
+async function renderShortcuts() {
+  const listEl = document.getElementById("shortcuts-list");
+  if (!listEl) return;
+  const { customShortcuts } = await chrome.storage.local.get(["customShortcuts"]);
+  const customs = Array.isArray(customShortcuts) ? customShortcuts : [];
+  listEl.innerHTML = "";
+  const allSc = [
+    ...DEFAULT_MERKEZ_SHORTCUTS.map((s) => ({ ...s, custom: false })),
+    ...customs.map((s) => ({ ...s, custom: true })),
+  ];
+  for (const sc of allSc) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sc-btn";
+    btn.title = sc.url;
+    btn.innerHTML = `<span>${sc.label}</span>${sc.custom ? `<span class="sc-del" data-del="${sc.id}" title="Kısayolu sil">×</span>` : ""}`;
+    btn.addEventListener("click", async (e) => {
+      const delId = e.target && e.target.getAttribute ? e.target.getAttribute("data-del") : "";
+      if (delId) {
+        e.stopPropagation();
+        const next = customs.filter((x) => x.id !== delId);
+        await chrome.storage.local.set({ customShortcuts: next });
+        renderShortcuts();
+        return;
+      }
+      await navigateActiveTab(sc.url, `📍 ${sc.label} açılıyor...`);
+    });
+    listEl.appendChild(btn);
+  }
 }
 
 function computeSinceLastBucket(lastScanAt) {
@@ -431,16 +483,37 @@ async function syncOpenStateUI() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   await loadSettings();
+  await renderShortcuts();
   await refreshLastScanUI();
   await refreshOpenTabsCount();
   await scanActiveTab();
   await syncOpenStateUI();
 
+  document.getElementById("btn-add-shortcut").addEventListener("click", async () => {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.url || !tab.url.includes("sahibinden.com")) {
+      return setStatus("⚠️ Kısayol eklemek için bir Sahibinden arama sayfası açın.", true);
+    }
+    const cleanTitle = (tab.title || "Özel Arama")
+      .replace(/\s*[-|].*sahibinden.*$/i, "")
+      .replace(/Kütahya\s*Merkez\s*/i, "")
+      .trim()
+      .slice(0, 22) || "Merkez Arama";
+    const label = window.prompt("Kısayol adı:", `⭐ ${cleanTitle}`);
+    if (!label || !label.trim()) return;
+    const { customShortcuts } = await chrome.storage.local.get(["customShortcuts"]);
+    const customs = Array.isArray(customShortcuts) ? customShortcuts : [];
+    customs.push({ id: `c_${Date.now()}`, label: label.trim().slice(0, 28), url: tab.url });
+    await chrome.storage.local.set({ customShortcuts: customs.slice(-8) });
+    await renderShortcuts();
+    setStatus(`⭐ "${label.trim()}" kısayollara eklendi.`);
+  });
+
   document.getElementById("btn-since-last").addEventListener("click", async () => {
     const { lastScanAt } = await chrome.storage.local.get(["lastScanAt"]);
     const bucket = computeSinceLastBucket(lastScanAt);
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    let targetUrl = `https://www.sahibinden.com/emlak/kutahya?date=${bucket.param}&sorting=date_desc`;
+    let targetUrl = `https://www.sahibinden.com/emlak/kutahya-merkez?date=${bucket.param}&sorting=date_desc`;
     if (tab && tab.url) {
       try {
         const u = new URL(tab.url);
@@ -458,12 +531,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
       } catch {}
     }
-    if (tab && tab.id) {
-      await chrome.tabs.update(tab.id, { url: targetUrl });
-    } else {
-      await chrome.tabs.create({ url: targetUrl });
-    }
-    setStatus(`🆕 ${bucket.label} tarih aralığı açıldı (en yeniden eskiye).`);
+    await navigateActiveTab(targetUrl, `🆕 ${bucket.label} tarih aralığı açıldı (en yeniden eskiye).`);
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -472,16 +540,35 @@ document.addEventListener("DOMContentLoaded", async () => {
       syncOpenStateUI();
       refreshOpenTabsCount();
     }
+    if (changes.lastScanAt) {
+      refreshLastScanUI();
+    }
     if (changes.syncedMap && changes.syncedMap.newValue) {
       applySyncedMapToItems(changes.syncedMap.newValue);
     }
   });
 
+  let autoScanTimer = null;
+  const scheduleAutoRescan = () => {
+    if (currentMode !== "page") return;
+    clearTimeout(autoScanTimer);
+    autoScanTimer = setTimeout(() => {
+      if (currentMode === "page") scanActiveTab();
+    }, 550);
+  };
+
   if (chrome.tabs && chrome.tabs.onRemoved) {
     chrome.tabs.onRemoved.addListener(() => setTimeout(refreshOpenTabsCount, 200));
     chrome.tabs.onCreated.addListener(() => setTimeout(refreshOpenTabsCount, 300));
-    chrome.tabs.onUpdated.addListener((_id, info) => {
+    if (chrome.tabs.onActivated) {
+      chrome.tabs.onActivated.addListener(() => {
+        setTimeout(refreshOpenTabsCount, 200);
+        scheduleAutoRescan();
+      });
+    }
+    chrome.tabs.onUpdated.addListener((_id, info, tab) => {
       if (info.url || info.status === "complete") setTimeout(refreshOpenTabsCount, 200);
+      if (info.status === "complete" && tab && tab.active) scheduleAutoRescan();
     });
   }
 
@@ -584,7 +671,12 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("chk-passive").addEventListener("change", async (e) => {
     await chrome.storage.local.set({ passiveCapture: e.target.checked });
-    setStatus(e.target.checked ? "🟢 Otomatik kayıt açıldı." : "⚪ Otomatik kayıt kapatıldı.");
+    setStatus(e.target.checked ? "🟢 Otomatik ilan kaydı açıldı." : "⚪ Otomatik ilan kaydı kapatıldı.");
+  });
+
+  document.getElementById("chk-passive-list").addEventListener("change", async (e) => {
+    await chrome.storage.local.set({ passiveListCapture: e.target.checked });
+    setStatus(e.target.checked ? "🟢 Gezilen arama listeleri otomatik kaydedilecek." : "⚪ Liste otomatik kaydı kapatıldı.");
   });
 
   document.getElementById("chk-close-after").addEventListener("change", async (e) => {

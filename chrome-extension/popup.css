@@ -48,6 +48,45 @@ input[type="text"], input[type="password"], select.batch-sel {
   border-bottom: 1px solid #1e2634;
   flex-shrink: 0;
 }
+.shortcuts-bar {
+  padding: 6px 12px 6px;
+  background: #10151e;
+  border-bottom: 1px solid #1e2634;
+  flex-shrink: 0;
+}
+.shortcuts-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: #e5c67e;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+.shortcuts-list {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.sc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #181f2b;
+  color: #dbe3ef;
+  border: 1px solid #2b3549;
+  border-radius: 14px;
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.sc-btn:hover { border-color: #e5c67e; color: #e5c67e; }
+.sc-del {
+  color: #94a3b8;
+  font-weight: 700;
+  margin-left: 2px;
+}
+.sc-del:hover { color: #f87171; }
 .mode-tab {
   flex: 1;
   background: #181f2b;

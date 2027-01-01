@@ -1,6 +1,8 @@
 const DEFAULT_URL = "http://34.74.169.214:8787";
 const PASSIVE_TTL_MS = 2 * 60 * 1000;
+const LIST_PASSIVE_TTL_MS = 45 * 1000;
 const recentPassiveUrls = new Map();
+const recentListUrls = new Map();
 const inFlightUrls = new Set();
 const batchTargetUrls = new Set();
 let batchCancelled = false;
@@ -21,6 +23,19 @@ function isDetailTabUrl(url) {
     return true;
   }
   if (u.includes("hepsiemlak.com/") && /-\d{6,12}(?:\/|$|\?)/.test(u)) return true;
+  return false;
+}
+
+function isListTabUrl(url) {
+  if (!url || isDetailTabUrl(url)) return false;
+  const u = url.toLowerCase();
+  if (u.includes("sahibinden.com/")) {
+    if (u.includes("/giris") || u.includes("/login") || u.includes("/bana-ozel")) return false;
+    return /sahibinden\.com\/(?:emlak|satilik|kiralik|gunluk-kiralik|devren|kat-karsiligi|konut|is-yeri|arsa|tarla|bina|villa|daire)/.test(u);
+  }
+  if (u.includes("hepsiemlak.com/")) {
+    return /hepsiemlak\.com\/.+(?:satilik|kiralik)/.test(u);
+  }
   return false;
 }
 
@@ -533,25 +548,100 @@ async function closeAllDetailTabs() {
 }
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (changeInfo.status !== "complete" || !tab || !isDetailTabUrl(tab.url)) return;
-  const cfg = await chrome.storage.local.get(["passiveCapture", "apiKey", "closeAfterCollect"]);
-  if (!cfg.apiKey) return;
+  if (changeInfo.status !== "complete" || !tab || !tab.url) return;
 
-  const keyUrl = normTabUrl(tab.url);
-  const isBatchTarget = batchTargetUrls.has(keyUrl);
-  if (cfg.passiveCapture === false && !isBatchTarget) return;
+  if (isDetailTabUrl(tab.url)) {
+    const cfg = await chrome.storage.local.get(["passiveCapture", "apiKey", "closeAfterCollect"]);
+    if (!cfg.apiKey) return;
 
-  const lastAt = recentPassiveUrls.get(keyUrl) || 0;
-  if (Date.now() - lastAt < PASSIVE_TTL_MS) return;
+    const keyUrl = normTabUrl(tab.url);
+    const isBatchTarget = batchTargetUrls.has(keyUrl);
+    if (cfg.passiveCapture === false && !isBatchTarget) return;
 
-  await sleep(2200);
-  const res = await captureAndSyncTab(tabId, keyUrl, Boolean(cfg.closeAfterCollect && isBatchTarget));
-  if (res.ok && res.data && (res.data.added || res.data.updated) && !isBatchTarget) {
-    await setOpenState({
-      batchRunning: false,
-      message: `🟢 FSBO otomatik güncellendi (${res.data.added ? "yeni kayıt" : "detay & foto eklendi"}).`,
-      isError: false,
-    });
+    const lastAt = recentPassiveUrls.get(keyUrl) || 0;
+    if (Date.now() - lastAt < PASSIVE_TTL_MS) return;
+
+    await sleep(2200);
+    const res = await captureAndSyncTab(tabId, keyUrl, Boolean(cfg.closeAfterCollect && isBatchTarget));
+    if (res.ok && res.data && (res.data.added || res.data.updated) && !isBatchTarget) {
+      await setOpenState({
+        batchRunning: false,
+        message: `🟢 FSBO otomatik güncellendi (${res.data.added ? "yeni kayıt" : "detay & foto eklendi"}).`,
+        isError: false,
+      });
+    }
+    return;
+  }
+
+  if (isListTabUrl(tab.url)) {
+    const cfg = await chrome.storage.local.get(["passiveListCapture", "apiKey", "syncedMap"]);
+    if (!cfg.apiKey || cfg.passiveListCapture === false) return;
+    const listKey = String(tab.url).split("#")[0];
+    const lastListAt = recentListUrls.get(listKey) || 0;
+    if (Date.now() - lastListAt < LIST_PASSIVE_TTL_MS) return;
+    if (inFlightUrls.has(listKey)) return;
+    inFlightUrls.add(listKey);
+    try {
+      await sleep(1600);
+      const blocked = await checkAntiBotGate(tabId);
+      if (blocked) return;
+      const extRes = await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ["content_extractor.js"],
+      });
+      const payload = extRes && extRes[0] ? extRes[0].result : null;
+      const items = payload && Array.isArray(payload.items) ? payload.items : [];
+      if (!items.length) return;
+
+      recentListUrls.set(listKey, Date.now());
+      const sMap = cfg.syncedMap || {};
+      const toSend = items.filter((it) => {
+        const u = normTabUrl(it.url);
+        const hit = (u && sMap[u]) || (it.external_id && sMap[`id:${it.external_id}`]);
+        if (!hit) return true;
+        if (hit.ts && (Date.now() - hit.ts) < 6 * 3600 * 1000 && Number(hit.price || 0) === Number(it.price || 0)) {
+          return false;
+        }
+        return true;
+      });
+      if (!toSend.length) return;
+
+      const up = await postFsboItems(toSend);
+      if (!up.ok) return;
+      const updatedMap = { ...(cfg.syncedMap || {}) };
+      for (const it of toSend) {
+        const u = normTabUrl(it.url);
+        const entry = {
+          ts: Date.now(),
+          external_id: it.external_id || "",
+          has_detail: Boolean((u && updatedMap[u]?.has_detail) || false),
+          inactive: false,
+          price: Number(it.price || 0),
+        };
+        if (u) updatedMap[u] = entry;
+        if (it.external_id) updatedMap[`id:${it.external_id}`] = entry;
+      }
+      await chrome.storage.local.set({
+        syncedMap: updatedMap,
+        lastScanAt: Date.now(),
+      });
+      const d = up.data || {};
+      const parts = [];
+      if (d.fsbo_added) parts.push(`${d.fsbo_added} yeni FSBO`);
+      if (d.agency_added) parts.push(`${d.agency_added} ofis`);
+      if (d.updated) parts.push(`${d.updated} fiyat/güncelleme`);
+      if (parts.length) {
+        await setOpenState({
+          batchRunning: false,
+          message: `🟢 Liste otomatik kaydedildi: ${parts.join(", ")}.`,
+          isError: false,
+        });
+      }
+    } catch {
+      // sessizce geç
+    } finally {
+      inFlightUrls.delete(listKey);
+    }
   }
 });
 

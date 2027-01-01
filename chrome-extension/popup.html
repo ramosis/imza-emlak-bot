@@ -28,6 +28,14 @@
   </section>
 
   <main id="main-panel">
+    <div class="shortcuts-bar" id="kutahya-shortcuts">
+      <div class="shortcuts-head">
+        <span>📍 Kütahya Merkez</span>
+        <button id="btn-add-shortcut" class="link-btn" type="button" title="Açık Sahibinden aramasını kısayol olarak ekle">⭐ Bu Sayfayı Ekle</button>
+      </div>
+      <div class="shortcuts-list" id="shortcuts-list"></div>
+    </div>
+
     <div class="mode-tabs">
       <button class="mode-tab active" id="tab-page" data-mode="page">📄 Bu Sayfa</button>
       <button class="mode-tab" id="tab-missing-fsbo" data-mode="missing_fsbo">👤 Eksik FSBO</button>
@@ -90,6 +98,10 @@
           <label class="chk-all">
             <input type="checkbox" id="chk-passive" checked />
             <span>🟢 Elle açılan emlak ilanlarını otomatik kaydet</span>
+          </label>
+          <label class="chk-all">
+            <input type="checkbox" id="chk-passive-list" checked />
+            <span>🟢 Gezdiğim arama listelerini otomatik kaydet</span>
           </label>
         </div>
       </details>
