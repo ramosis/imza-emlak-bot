@@ -59,9 +59,9 @@ flowchart LR
 
 ---
 
-### Katman C — API Kapıları (`services/ingest_server.py` — Port `8787`)
+### Katman C — API Kapıları (`services/ingest_server.py` cephe → `services/server/*` — Port `8787`)
 
-> Tüm `/api/*` uçları `X-Telegram-Init-Data` veya `X-Api-Key` doğrulamasından geçer.
+> `ingest_server.py` (146 satır) istekleri şu alt modüllere yönlendirir: `common.py` (216 satır), `routes_valuation.py` (150 satır), `routes_listings.py` (605 satır), `routes_fsbo.py` (763 satır), `routes_crm.py` (298 satır). Tüm `/api/*` uçları `X-Telegram-Init-Data` veya `X-Api-Key` doğrulamasından geçer.
 
 #### Okuma Uçları (`GET`)
 
@@ -131,7 +131,6 @@ flowchart LR
 
 ## 3. Gelecek Modülerleştirme Adayları (Adım 2 İçin Referans)
 
-İhtiyaç duyulduğunda sistemi daha küçük parçalara ayırmak için kalan büyük dosyalar *(not: `market_analytics.py` → `services/market/` altına bölündü ✅)*:
+İhtiyaç duyulduğunda sistemi daha küçük parçalara ayırmak için kalan büyük dosyalar *(not: `market_analytics.py` → `services/market/` ✅ ve `ingest_server.py` → `services/server/` ✅ altına bölündü)*:
 1. `webapp/index.html` (**3.024 satır**) → sekme bazlı JS dosyaları (`fsbo.js`, `portfolio.js`, `contacts.js`, `market.js`)
-2. `services/ingest_server.py` (**1.964 satır**) → rota grupları (`routes_fsbo.py`, `routes_listings.py`, `routes_valuation.py`, `routes_crm.py`)
-3. `webapp/map.html` (**1.288 satır**) → harita/katmanlar ve ekspertiz JS modülleri
+2. `webapp/map.html` (**1.288 satır**) → harita/katmanlar ve ekspertiz JS modülleri
