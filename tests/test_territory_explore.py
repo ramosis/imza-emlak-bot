@@ -552,6 +552,216 @@ class TerritoryExploreTests(unittest.TestCase):
                 srv.server_close()
             loop.close()
 
+    def test_contacts_agency_separated_from_fsbo_and_action_syncs_role(self):
+        # 2 Emlak Ofisi ilanı (aynı numara) + 2 gerçek Sahibinden FSBO ilanı (farklı numara)
+        for i in (1, 2):
+            self.db.upsert_fsbo_ingest(
+                {
+                    "url": f"https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-4400000{i}/detay",
+                    "title": f"Ofis İlanı {i}",
+                    "district": "Merkez / Servi Mah.",
+                    "price": 3_000_000 + i * 100_000,
+                    "advertiser_name": "Örnek Gayrimenkul",
+                    "advertiser_phone": "0533 999 00 11",
+                    "seller_type": "Emlak Ofisinden",
+                }
+            )
+            self.db.upsert_fsbo_ingest(
+                {
+                    "url": f"https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-5500000{i}/detay",
+                    "title": f"Sahibinden İlanı {i}",
+                    "district": "Merkez / Alipaşa Mah.",
+                    "price": 2_500_000,
+                    "advertiser_name": "Ahmet Kaya",
+                    "advertiser_phone": "0532 888 77 66",
+                    "seller_type": "Sahibinden",
+                }
+            )
+
+        res_all = self.db.list_contacts(user_id=100)
+        by_phone = {x["phone_norm"]: x for x in res_all["items"]}
+        self.assertEqual(by_phone["5339990011"]["role_tag"], "agency")
+        self.assertEqual(by_phone["5339990011"]["fsbo_count"], 0)
+        self.assertEqual(by_phone["5339990011"]["agency_count"], 2)
+        self.assertEqual(by_phone["5328887766"]["role_tag"], "fsbo")
+        self.assertEqual(by_phone["5328887766"]["fsbo_count"], 2)
+        self.assertEqual(by_phone["5328887766"]["agency_count"], 0)
+
+        # 'fsbo' filtresi sadece gerçek FSBO'yu döndürmeli, emlakçıyı karıştırmamalı
+        res_fsbo = self.db.list_contacts(role_filter="fsbo", user_id=100)
+        self.assertEqual([x["phone_norm"] for x in res_fsbo["items"]], ["5328887766"])
+
+        # 'agency' filtresi sadece emlakçıyı döndürmeli
+        res_ag = self.db.list_contacts(role_filter="agency", user_id=100)
+        self.assertEqual([x["phone_norm"] for x in res_ag["items"]], ["5339990011"])
+
+        # Çoklu İlan (only_multi) sadece gerçek çoklu FSBO kişisini saymalı (1 kişi)
+        res_multi = self.db.list_contacts(only_multi=True, user_id=100)
+        self.assertEqual(res_multi["summary"]["multi_listing"], 1)
+        self.assertEqual([x["phone_norm"] for x in res_multi["items"]], ["5328887766"])
+
+        # Telegram üzerinden update_fsbo_lead_action ile emlak_ofisi yapılınca contacts.role_tag güncellenmeli
+        lead3, _ = self.db.upsert_fsbo_ingest(
+            {
+                "url": "https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-66000001/detay",
+                "title": "Başka Daire",
+                "district": "Merkez / Meydan Mah.",
+                "price": 2_200_000,
+                "advertiser_name": "Bireysel Görünümlü Ofis",
+                "advertiser_phone": "0544 123 45 67",
+                "seller_type": "Sahibinden",
+            }
+        )
+        self.db.update_fsbo_lead_action(lead3["id"], "emlak_ofisi", "", assigned_to=100)
+        c3 = self.db.get_contact_detail_by_phone("5441234567", user_id=100)["contact"]
+        self.assertEqual(c3["role_tag"], "agency")
+
+    def test_net_gross_sqm_normalization_and_http_filters(self):
+        import asyncio
+        import json
+        import urllib.request
+        from datetime import datetime
+        from unittest.mock import patch
+        import config
+        from services import ingest_server
+        from services.market_analytics import compute_market_index, extract_sqm_info, valuate_property
+
+        # 1) extract_sqm_info birim davranışları
+        self.assertEqual(extract_sqm_info({"net_sqm": 100, "gross_sqm": 120}, "net", "Daire"), (100, "net"))
+        self.assertEqual(extract_sqm_info({"net_sqm": 0, "gross_sqm": 120}, "net", "Daire"), (105, "est_net"))
+        self.assertEqual(extract_sqm_info({"net_sqm": 100, "gross_sqm": 0}, "gross", "Daire"), (114, "est_gross"))
+        self.assertEqual(extract_sqm_info({"net_sqm": 0, "gross_sqm": 100}, "net", "Dükkan & Mağaza"), (100, "gross"))
+        self.assertEqual(extract_sqm_info({"area_sqm": 0, "gross_sqm": 5000, "net_sqm": 0}, "net", "Tarla"), (5000, "land"))
+
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.db.connect() as conn:
+            # Tam Net + Brüt bilinen daire (3.000.000 / 100 = 30.000 Net, / 120 = 25.000 Brüt)
+            conn.execute(
+                """
+                INSERT INTO fsbo_leads (
+                    title, owner_name, district, neighborhood, neighborhood_std, property_type,
+                    price, price_updated_at, gross_sqm, net_sqm, lat, lng,
+                    listing_url, seller_type, status, created_at
+                ) VALUES (?, 'Sahibi 1', 'Merkez / Alipaşa Mah.', 'Alipaşa', 'Alipaşa', 'Daire',
+                          3000000, ?, 120, 100, 39.4220, 29.9820,
+                          'https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-70000001/detay', 'Sahibinden', 'yeni', ?)
+                """,
+                ("Net Belli Daire", now, now),
+            )
+            # Sadece Brüt bilinen daire (120 Brüt -> Net'te 105*30.000=3.150.000 => tam 30.000 Net TL/m², Brüt'te 26.250 TL/m²)
+            conn.execute(
+                """
+                INSERT INTO fsbo_leads (
+                    title, owner_name, district, neighborhood, neighborhood_std, property_type,
+                    price, price_updated_at, gross_sqm, net_sqm, lat, lng,
+                    listing_url, seller_type, status, created_at
+                ) VALUES (?, 'Sahibi 2', 'Merkez / Alipaşa Mah.', 'Alipaşa', 'Alipaşa', 'Daire',
+                          3150000, ?, 120, 0, 39.4221, 29.9821,
+                          'https://www.sahibinden.com/ilan/emlak-konut-satilik-daire-70000002/detay', 'Sahibinden', 'yeni', ?)
+                """,
+                ("Sadece Brüt Daire", now, now),
+            )
+
+        self.db.add_property(
+            {
+                "listing_type": "satilik",
+                "property_type": "Daire",
+                "city": "Kütahya",
+                "district": "Merkez",
+                "neighborhood": "Alipaşa",
+                "title": "Portföy Küçük Daire",
+                "rooms": "2+1",
+                "gross_sqm": 115,
+                "net_sqm": 95,
+                "price": 2_850_000,
+                "created_by": 100,
+            }
+        )
+
+        # valuate_property Net vs Brüt modları
+        val_net = valuate_property(
+            self.db, neighborhood="Alipaşa", listing_type="satilik", property_type="Daire",
+            sqm=100, days=0, sqm_mode="net",
+        )
+        self.assertEqual(val_net["sqm_mode"], "net")
+        self.assertEqual(val_net["estimate"]["m2_median"], 30_000)
+        self.assertEqual(val_net["sqm_summary"]["est_count"], 1)
+        kinds = {c["title"]: c["sqm_kind"] for c in val_net["comparables"]}
+        self.assertEqual(kinds["Sadece Brüt Daire"], "est_net")
+
+        val_gross = valuate_property(
+            self.db, neighborhood="Alipaşa", listing_type="satilik", property_type="Daire",
+            sqm=120, days=0, sqm_mode="gross",
+        )
+        self.assertEqual(val_gross["sqm_mode"], "gross")
+        self.assertLess(val_gross["estimate"]["m2_median"], 26_500)
+
+        idx_net = compute_market_index(self.db, listing_type="satilik", property_type="Daire", sqm_mode="net")
+        self.assertEqual(idx_net["filters"]["sqm_mode"], "net")
+        self.assertEqual(idx_net["summary"]["sqm_summary"]["est_converted"], 1)
+
+        # HTTP endpoint m² filtreleri & valuate sqm_mode aktarımı
+        loop = asyncio.new_event_loop()
+        srv = None
+        try:
+            with (
+                patch.object(ingest_server, "db", self.db),
+                patch.object(config.settings, "ingest_api_key", "sqm-test-key"),
+                patch.object(config.settings, "ingest_port", 0),
+                patch.object(config.settings, "admin_ids", (100,)),
+            ):
+                srv = ingest_server.start_ingest_server(None, loop)
+                port = srv.server_address[1]
+                hdr = {"X-Api-Key": "sqm-test-key"}
+
+                # FSBO min_sqm=102 Net: Net 100 elenir, Brüt 120 (est_net=105) geçer!
+                with urllib.request.urlopen(
+                    urllib.request.Request(f"http://127.0.0.1:{port}/api/swipe-cards?uid=100&min_sqm=102&sqm_mode=net", headers=hdr),
+                    timeout=10,
+                ) as r1:
+                    d1 = json.loads(r1.read().decode("utf-8"))
+                self.assertEqual([x["title"] for x in d1["items"]], ["Sadece Brüt Daire"])
+
+                # FSBO min_sqm=118 Brüt: ikisi de 120 Brüt olduğundan ikisi de gelir!
+                with urllib.request.urlopen(
+                    urllib.request.Request(f"http://127.0.0.1:{port}/api/swipe-cards?uid=100&min_sqm=118&sqm_mode=gross", headers=hdr),
+                    timeout=10,
+                ) as r2:
+                    d2 = json.loads(r2.read().decode("utf-8"))
+                self.assertEqual(len(d2["items"]), 2)
+
+                # Portföy min_sqm=100 Net (95 net -> 0 sonuç), min_sqm=100 Brüt (115 brüt -> 1 sonuç)
+                with urllib.request.urlopen(
+                    urllib.request.Request(f"http://127.0.0.1:{port}/api/listings?uid=100&min_sqm=100&sqm_mode=net", headers=hdr),
+                    timeout=10,
+                ) as r3:
+                    d3 = json.loads(r3.read().decode("utf-8"))
+                self.assertEqual(len(d3["items"]), 0)
+
+                with urllib.request.urlopen(
+                    urllib.request.Request(f"http://127.0.0.1:{port}/api/listings?uid=100&min_sqm=100&sqm_mode=gross", headers=hdr),
+                    timeout=10,
+                ) as r4:
+                    d4 = json.loads(r4.read().decode("utf-8"))
+                self.assertEqual(len(d4["items"]), 1)
+
+                # /api/valuate sqm_mode=gross forward kontrolü
+                with urllib.request.urlopen(
+                    urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/valuate?uid=100&neighborhood=Alipa%C5%9Fa&property_type=Daire&sqm=120&days=0&sqm_mode=gross",
+                        headers=hdr,
+                    ),
+                    timeout=10,
+                ) as r5:
+                    d5 = json.loads(r5.read().decode("utf-8"))
+                self.assertEqual(d5["sqm_mode"], "gross")
+                self.assertLess(d5["estimate"]["m2_median"], 26_500)
+        finally:
+            if srv:
+                srv.shutdown()
+                srv.server_close()
+            loop.close()
+
 
 if __name__ == "__main__":
     unittest.main()

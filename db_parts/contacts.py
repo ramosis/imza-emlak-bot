@@ -332,16 +332,33 @@ class ContactsMixin:
         is_adm = (not user_id) or self.is_admin(user_id)
         claimed_others = [] if is_adm else self.get_other_agents_regions(user_id)
 
+        def _is_agency_row(row_d: Dict[str, Any]) -> bool:
+            if (row_d.get("status") or "").lower() == "emlak_ofisi":
+                return True
+            stype = tr_norm(row_d.get("seller_type") or "")
+            return any(
+                kw in stype
+                for kw in ("emlak", "ofis", "firma", "magaza", "banka", "insaat", "muteahhit", "turizm")
+            )
+
         with self.connect() as conn:
             contacts_rows = [dict(r) for r in conn.execute("SELECT * FROM contacts ORDER BY is_blacklisted DESC, updated_at DESC").fetchall()]
 
-            fsbo_by_key: Dict[str, List[Dict[str, Any]]] = {}
+            fsbo_all_by_key: Dict[str, List[Dict[str, Any]]] = {}
+            fsbo_real_by_key: Dict[str, List[Dict[str, Any]]] = {}
+            agency_by_key: Dict[str, List[Dict[str, Any]]] = {}
             for r in conn.execute(
-                "SELECT id, title, district, price, status, phone FROM fsbo_leads WHERE COALESCE(phone, '') != '' ORDER BY id DESC"
+                "SELECT id, title, district, price, status, seller_type, phone FROM fsbo_leads WHERE COALESCE(phone, '') != '' ORDER BY id DESC"
             ).fetchall():
                 k = normalize_phone_key(r["phone"] or "")
-                if k:
-                    fsbo_by_key.setdefault(k, []).append(dict(r))
+                if not k:
+                    continue
+                rd = dict(r)
+                fsbo_all_by_key.setdefault(k, []).append(rd)
+                if _is_agency_row(rd):
+                    agency_by_key.setdefault(k, []).append(rd)
+                else:
+                    fsbo_real_by_key.setdefault(k, []).append(rd)
 
             prop_by_key: Dict[str, int] = {}
             for r in conn.execute("SELECT owner_phone FROM properties WHERE COALESCE(owner_phone, '') != ''").fetchall():
@@ -365,11 +382,14 @@ class ContactsMixin:
 
         for c in contacts_rows:
             k = c["phone_norm"]
-            fs_list = fsbo_by_key.get(k, [])
+            fs_all = fsbo_all_by_key.get(k, [])
+            fs_real = fsbo_real_by_key.get(k, [])
+            ag_list = agency_by_key.get(k, [])
             p_cnt = prop_by_key.get(k, 0)
             r_cnt = req_by_key.get(k, 0)
-            f_cnt = len(fs_list)
-            total_links = f_cnt + p_cnt + r_cnt
+            f_cnt = len(fs_real)
+            a_cnt = len(ag_list)
+            total_links = f_cnt + a_cnt + p_cnt + r_cnt
 
             if c.get("is_blacklisted"):
                 total_bl += 1
@@ -378,22 +398,25 @@ class ContactsMixin:
 
             # Bölge koruması: başka danışmanın bölgesine ait tekil FSBO kişisinin numarasını gizle
             masked = False
-            if not is_adm and not c.get("is_blacklisted") and p_cnt == 0 and r_cnt == 0 and fs_list and claimed_others:
-                if all(self._matches_any_region(str(x.get("district") or ""), claimed_others) for x in fs_list):
+            if not is_adm and not c.get("is_blacklisted") and p_cnt == 0 and r_cnt == 0 and fs_all and claimed_others:
+                if all(self._matches_any_region(str(x.get("district") or ""), claimed_others) for x in fs_all):
                     masked = True
 
             if only_blacklisted and not c.get("is_blacklisted"):
                 continue
             if only_multi and f_cnt < 2:
                 continue
+            c_role = (c.get("role_tag") or "").strip().lower()
             if rf and rf not in ("all", "tumu"):
-                if rf == "owner" and p_cnt == 0 and (c.get("role_tag") or "") != "owner":
+                if rf == "owner" and p_cnt == 0 and c_role != "owner":
                     continue
-                elif rf == "buyer" and r_cnt == 0 and (c.get("role_tag") or "") != "buyer":
+                elif rf == "buyer" and r_cnt == 0 and c_role != "buyer":
                     continue
-                elif rf == "fsbo" and f_cnt == 0 and (c.get("role_tag") or "") != "fsbo":
+                elif rf == "fsbo" and (f_cnt == 0 and (c_role != "fsbo" or a_cnt > 0)):
                     continue
-                elif rf not in ("owner", "buyer", "fsbo") and (c.get("role_tag") or "") != rf:
+                elif rf == "agency" and a_cnt == 0 and c_role not in ("agency", "builder"):
+                    continue
+                elif rf not in ("owner", "buyer", "fsbo", "agency") and c_role != rf:
                     continue
 
             if qn:
@@ -402,7 +425,7 @@ class ContactsMixin:
                 if qn not in hay and not phone_match:
                     continue
 
-            sample_nbs = sorted({str(x.get("district") or "").split("/")[-1].strip() for x in fs_list if x.get("district")})[:3]
+            sample_nbs = sorted({str(x.get("district") or "").split("/")[-1].strip() for x in fs_all if x.get("district")})[:3]
             items_out.append(
                 {
                     "id": c["id"],
@@ -415,6 +438,7 @@ class ContactsMixin:
                     "blacklist_reason": c.get("blacklist_reason") or "",
                     "notes": c.get("notes") or "",
                     "fsbo_count": f_cnt,
+                    "agency_count": a_cnt,
                     "prop_count": p_cnt,
                     "req_count": r_cnt,
                     "total_links": total_links,

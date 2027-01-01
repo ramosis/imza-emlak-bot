@@ -261,10 +261,18 @@
             </label>
           </div>
           <div class="grid-3">
-            <label class="fld"><span id="sqm-lbl">Net / Alan m²</span>
-              <input id="f-sqm" type="number" min="15" max="500000" value="110" />
+            <label class="fld"><span id="sqm-lbl">Net m²</span>
+              <input id="f-sqm" type="number" min="15" max="500000" value="100" />
             </label>
-            <label class="fld res-only" id="wrap-rooms">Oda
+            <label class="fld res-only" id="wrap-sqm-mode">m² Hesabı
+              <select id="f-sqm-mode">
+                <option value="net" selected>📐 Net m² (Önerilen)</option>
+                <option value="gross">📏 Brüt m²</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid-3 res-only" id="res-attr-row">
+            <label class="fld" id="wrap-rooms">Oda
               <select id="f-rooms">
                 <option value="">Farketmez</option>
                 <option value="1+0">1+0 / Stüdyo</option>
@@ -275,7 +283,7 @@
                 <option value="5+">5+</option>
               </select>
             </label>
-            <label class="fld res-only" id="wrap-age">Bina Yaşı
+            <label class="fld" id="wrap-age">Bina Yaşı
               <select id="f-age">
                 <option value="">Belirtilmedi</option>
                 <option value="0">0 Yaş (Sıfır)</option>
@@ -285,15 +293,15 @@
                 <option value="16+">16+ Yaş (Eski)</option>
               </select>
             </label>
-          </div>
-          <div class="grid-3">
-            <label class="fld res-only" id="wrap-site">Site İçi
+            <label class="fld" id="wrap-site">Site İçi
               <select id="f-site">
                 <option value="">Farketmez</option>
                 <option value="1">🏢 Evet</option>
                 <option value="0">🏠 Hayır</option>
               </select>
             </label>
+          </div>
+          <div class="grid-2">
             <label class="fld">Mesafe
               <select id="f-radius">
                 <option value="100">100 m</option>
@@ -635,9 +643,10 @@
           const pcLine = (pt.price_change && pt.price_change.prev_price)
             ? `<br/><span style="color:${pt.price_change.delta_pct < 0 ? "#16a34a" : "#dc2626"};font-weight:700;">${pt.price_change.delta_pct < 0 ? "📉" : "📈"} ${fmtTL(pt.price_change.prev_price)} → ${fmtTL(pt.price_change.current_price)} (${pt.price_change.delta_pct > 0 ? "+" : ""}${pt.price_change.delta_pct}%)</span>`
             : "";
+          const sqmTag = fmtSqmBadge(pt, isLandPt);
           m.bindPopup(
             `<b>${esc(presentMode ? (pt.neighborhood + " Emsal") : pt.title)}</b><br/>` +
-            `${esc(pt.neighborhood)} • ${pt.sqm} m²${distLine}${pt.price_date ? " • 🗓 " + esc(pt.price_date) : ""}<br/>` +
+            `${esc(pt.neighborhood)} • ${sqmTag}${distLine}${pt.price_date ? " • 🗓 " + esc(pt.price_date) : ""}<br/>` +
             `<b>${fmtTL(pt.price)}</b> (${Number(pt.price_per_sqm).toLocaleString("tr-TR")} TL/m², ${sign})${landPopup}` +
             pcLine + srcLine + linkHtml
           );
@@ -755,6 +764,20 @@
       return land && donum ? `${a}<br/>${Number(donum).toLocaleString("tr-TR")} TL/dönüm` : a;
     }
 
+    function fmtSqmBadge(item, isLandItem) {
+      if (!item || !item.sqm) return "-";
+      if (isLandItem || item.sqm_kind === "land") return `${item.sqm} m²`;
+      if (item.sqm_kind === "net") return `${item.sqm} m² Net`;
+      if (item.sqm_kind === "est_net") {
+        return item.gross_sqm ? `${item.sqm} m² Net* (Brüt ${item.gross_sqm})` : `${item.sqm} m² Net*`;
+      }
+      if (item.sqm_kind === "gross") return `${item.sqm} m² Brüt`;
+      if (item.sqm_kind === "est_gross") {
+        return item.net_sqm ? `${item.sqm} m² Brüt* (Net ${item.net_sqm})` : `${item.sqm} m² Brüt*`;
+      }
+      return `${item.sqm} m²`;
+    }
+
     function renderResult(data) {
       lastResult = data;
       // Yürüyüş alanı geldiyse altta çok silik bir bölge gölgesi + sadece sokaklardan yavaş yayılma animasyonu çiz
@@ -860,9 +883,25 @@
              </div>
            </div>`
         : "";
+      const sqmSum = data.sqm_summary || {};
+      const sqmModeTag = isLandRes ? "" : (data.sqm_mode === "gross" ? " Brüt" : (data.sqm_mode === "net" ? " Net" : ""));
+      const sqmNoteBits = [];
+      if (!isLandRes && Number(sqmSum.est_count || 0) > 0) {
+        sqmNoteBits.push(
+          data.sqm_mode === "gross"
+            ? `${sqmSum.est_count} emsal Net→Brüt (÷0,875) çevrildi`
+            : `${sqmSum.est_count} emsal Brüt→Net (×0,875) çevrildi`
+        );
+      }
+      if (!isLandRes && Number(sqmSum.fallback_count || 0) > 0) {
+        sqmNoteBits.push(`${sqmSum.fallback_count} emsalde yalnızca ${data.sqm_mode === "net" ? "Brüt" : "Net"} kayıtlı`);
+      }
+      const sqmMixHtml = sqmNoteBits.length
+        ? `<div class="pill-row"><span class="pill gold">📐 ${esc(sqmNoteBits.join(" • "))}</span></div>`
+        : "";
       box.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-          <div class="sec-title">TAHMİNİ DEĞER (${est.sqm} m²)</div>
+          <div class="sec-title">TAHMİNİ DEĞER (${est.sqm} m²${sqmModeTag})</div>
           <span class="pill ${conf.cls}">${conf.txt} (n=${data.sample_count})</span>
         </div>
         <div class="band-grid">
@@ -887,6 +926,7 @@
           ${srcPill}
           ${adjHtml}
         </div>
+        ${sqmMixHtml}
         ${data.scope_note ? `<div class="muted" style="font-size:11px;color:#fde047;">ℹ️ ${esc(data.scope_note)}</div>` : ""}
         ${dropSummaryHtml}
         ${inflSummaryHtml}
@@ -929,7 +969,7 @@
             ${inflBadge}
             <div class="comp-title">${esc(titleDisp)}</div>
             <div class="comp-meta">
-              <span>${esc(c.neighborhood || "-")} • ${c.sqm} m² ${!isLandRes && c.rooms ? "• " + esc(c.rooms) : ""} ${distTxt}</span>
+              <span>${esc(c.neighborhood || "-")} • ${fmtSqmBadge(c, isLandRes)} ${!isLandRes && c.rooms ? "• " + esc(c.rooms) : ""} ${distTxt}</span>
               ${presentMode ? "" : `<span class="src-tag ${srcCls}">${srcLbl}</span>`}
             </div>
             <div class="comp-meta">
@@ -960,7 +1000,10 @@
       const isLand = isLandMode();
       document.getElementById("land-filters").classList.toggle("hidden", !isLand);
       document.querySelectorAll(".res-only").forEach((el) => el.classList.toggle("hidden", isLand));
-      document.getElementById("sqm-lbl").textContent = isLand ? "Arsa / Tarla m²" : "Net / Alan m²";
+      const sqmMode = document.getElementById("f-sqm-mode") ? document.getElementById("f-sqm-mode").value : "net";
+      document.getElementById("sqm-lbl").textContent = isLand
+        ? "Arsa / Tarla m²"
+        : (sqmMode === "gross" ? "Brüt m²" : "Net m²");
       const dm = document.getElementById("f-dist-mode");
       if (isLand) {
         dm.value = "straight";
@@ -998,6 +1041,7 @@
         area_band: isLand ? document.getElementById("f-area").value : "",
         land_zoning: isLand ? document.getElementById("f-zoning").value : "",
         land_deed: isLand ? document.getElementById("f-deed").value : "",
+        sqm_mode: isLand ? "auto" : document.getElementById("f-sqm-mode").value,
         days: document.getElementById("f-days").value,
         source: document.getElementById("f-source").value,
         strict_radius: document.getElementById("f-strict").checked ? "1" : "0",
@@ -1122,6 +1166,10 @@
     });
     ["f-lt", "f-rooms", "f-age", "f-site", "f-area", "f-zoning", "f-deed", "f-days", "f-nb", "f-source", "f-strict", "f-infl"].forEach((id) => {
       document.getElementById(id).addEventListener("change", runValuation);
+    });
+    document.getElementById("f-sqm-mode").addEventListener("change", () => {
+      updateFieldModes();
+      runValuation();
     });
     document.getElementById("f-sqm").addEventListener("input", () => {
       clearTimeout(window._sqt);
@@ -1283,10 +1331,11 @@
       const ltTxt = document.getElementById("f-lt").selectedOptions[0].textContent;
       const ptTxt = document.getElementById("f-pt").selectedOptions[0].textContent;
       const dSuffix = (txt, dVal) => (lastResult.is_land && dVal ? ` • ${Number(dVal).toLocaleString("tr-TR")} TL/dönüm` : "");
+      const sqmModeTxt = lastResult.is_land ? "" : (lastResult.sqm_mode === "gross" ? " Brüt" : (lastResult.sqm_mode === "net" ? " Net" : ""));
       const lines = [
         `🏛 *İMZA GYO — HIZLI PİYASA DEĞERLEME ÖZETİ*`,
         `📍 Kapsam: ${lastResult.scope_label} (${lastResult.sample_count} güncel emsal)`,
-        `🏠 Nitelik: ${ltTxt} ${ptTxt} • ${e.sqm} m²`,
+        `🏠 Nitelik: ${ltTxt} ${ptTxt} • ${e.sqm} m²${sqmModeTxt}`,
         ``,
         `🟢 Hızlı Satış Bandı: *${fmtTL(e.quick_sale_price)}* (${Number(e.m2_low).toLocaleString("tr-TR")} TL/m²${dSuffix("", e.donum_low)})`,
         `🏆 Adil Piyasa Değeri: *${fmtTL(e.fair_price)}* (${Number(e.m2_median).toLocaleString("tr-TR")} TL/m²${dSuffix("", e.donum_median)})`,

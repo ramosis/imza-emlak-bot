@@ -167,15 +167,74 @@ def detect_in_site(row: Dict[str, Any]) -> bool:
     return bool(extract_listing_hooks(row)["in_site"])
 
 
-def _extract_effective_sqm(row: Dict[str, Any], sqm_mode: str = "auto") -> int:
+RESIDENTIAL_NET_TO_GROSS = 0.875
+_RESIDENTIAL_SQM_TYPES = {
+    "Daire",
+    "Rezidans",
+    "Villa",
+    "Müstakil Ev",
+    "Yazlık",
+    "Yalı",
+    "Çiftlik Evi",
+    "Bina",
+}
+_COMMERCIAL_SQM_TYPES = {
+    "İş Yeri",
+    "Dükkan & Mağaza",
+    "Depo",
+    "Fabrika & Atölye",
+    "Turistik Tesis",
+}
+
+
+def extract_sqm_info(row: Dict[str, Any], sqm_mode: str = "auto", pt: str = "") -> Tuple[int, str]:
+    """
+    İlandan seçilen moda göre efektif m² ve kaynak etiketini döner.
+    Etiketler: 'land' | 'net' | 'est_net' | 'gross' | 'est_gross' | 'area'
+    """
+    pt_raw = str(pt or row.get("property_type") or "").strip()
+    pt_norm = normalize_property_type(pt_raw) if pt_raw else ""
     net_m2 = int(row.get("net_sqm") or 0)
     gross_m2 = int(row.get("gross_sqm") or 0)
     area_m2 = int(row.get("area_sqm") or 0)
-    if sqm_mode == "net":
-        return net_m2 or area_m2 or gross_m2
-    if sqm_mode == "gross":
-        return gross_m2 or area_m2 or net_m2
-    return net_m2 or gross_m2 or area_m2
+    if pt_norm in _LAND_TYPES:
+        return (area_m2 or gross_m2 or net_m2), "land"
+
+    mode = str(sqm_mode or "auto").strip().lower()
+    is_commercial = pt_norm in _COMMERCIAL_SQM_TYPES
+    if mode == "net":
+        if net_m2 > 0:
+            return net_m2, "net"
+        if gross_m2 > 0:
+            if not is_commercial:
+                return max(1, int(round(gross_m2 * RESIDENTIAL_NET_TO_GROSS))), "est_net"
+            return gross_m2, "gross"
+        if area_m2 > 0:
+            return area_m2, "area"
+        return 0, "area"
+    if mode == "gross":
+        if gross_m2 > 0:
+            return gross_m2, "gross"
+        if net_m2 > 0:
+            if not is_commercial:
+                return max(1, int(round(net_m2 / RESIDENTIAL_NET_TO_GROSS))), "est_gross"
+            return net_m2, "net"
+        if area_m2 > 0:
+            return area_m2, "area"
+        return 0, "area"
+
+    if net_m2 > 0:
+        return net_m2, "net"
+    if gross_m2 > 0:
+        return gross_m2, "gross"
+    if area_m2 > 0:
+        return area_m2, "area"
+    return 0, "area"
+
+
+def _extract_effective_sqm(row: Dict[str, Any], sqm_mode: str = "auto", pt: str = "") -> int:
+    sqm, _ = extract_sqm_info(row, sqm_mode=sqm_mode, pt=pt)
+    return sqm
 
 
 def _extract_rooms_from_row(row: Dict[str, Any]) -> str:
@@ -361,10 +420,10 @@ def _collect_market_rows(
             for r in prop_rows:
                 d = dict(r)
                 price_ts = str(d.get("price_updated_at") or d.get("created_at") or "").strip()
-                sqm = _extract_effective_sqm(d, sqm_mode)
+                pt = normalize_property_type(str(d.get("property_type") or "Daire"))
+                sqm, sqm_kind = extract_sqm_info(d, sqm_mode, pt=pt)
                 if sqm < 15:
                     continue
-                pt = normalize_property_type(str(d.get("property_type") or "Daire"))
                 lt = normalize_listing_type(str(d.get("listing_type") or ""), int(d.get("price") or 0)) or "satilik"
                 pps = float(d["price"]) / float(sqm)
                 if not _valid_pps(pps, lt, pt):
@@ -388,6 +447,9 @@ def _collect_market_rows(
                         "price_ts": price_ts,
                         "price_date": price_ts[:10],
                         "sqm": sqm,
+                        "sqm_kind": sqm_kind,
+                        "net_sqm": int(d.get("net_sqm") or 0),
+                        "gross_sqm": int(d.get("gross_sqm") or 0),
                         "pps": round(pps),
                         "age_bucket": _extract_age_from_row(d),
                         "age_fine": _extract_age_fine_from_row(d),
@@ -407,10 +469,10 @@ def _collect_market_rows(
                 d = dict(r)
                 row_src = _classify_fsbo_source(d)
                 price_ts = str(d.get("price_updated_at") or d.get("created_at") or "").strip()
-                sqm = _extract_effective_sqm(d, sqm_mode)
+                pt = normalize_property_type(str(d.get("property_type") or "Daire"))
+                sqm, sqm_kind = extract_sqm_info(d, sqm_mode, pt=pt)
                 if sqm < 15:
                     continue
-                pt = normalize_property_type(str(d.get("property_type") or "Daire"))
                 blob = f"{d.get('listing_url') or ''} {d.get('title') or ''} {d.get('specs_text') or ''}"
                 lt = normalize_listing_type(blob, int(d.get("price") or 0)) or "satilik"
                 pps = float(d["price"]) / float(sqm)
@@ -444,6 +506,9 @@ def _collect_market_rows(
                         "price_ts": price_ts,
                         "price_date": price_ts[:10],
                         "sqm": sqm,
+                        "sqm_kind": sqm_kind,
+                        "net_sqm": int(d.get("net_sqm") or 0),
+                        "gross_sqm": int(d.get("gross_sqm") or 0),
                         "pps": round(pps),
                         "age_bucket": _extract_age_from_row(d),
                         "age_fine": _extract_age_fine_from_row(d),
@@ -473,7 +538,7 @@ def _collect_market_rows(
 
 
 def build_market_benchmarks(
-    db_obj: Any, sqm_mode: str = "auto", days: int = 90, max_stale_sec: float = 0.0
+    db_obj: Any, sqm_mode: str = "net", days: int = 90, max_stale_sec: float = 0.0
 ) -> Dict[Tuple[str, ...], Tuple[int, int, int, int]]:
     """
     Her (listing_type, property_type, neighborhood, age) ve genel (listing_type, property_type, neighborhood)
@@ -532,17 +597,18 @@ def build_market_benchmarks(
 def evaluate_item_vs_market(
     item: Dict[str, Any],
     benchmarks: Dict[Tuple[str, ...], Tuple[int, ...]],
-    sqm_mode: str = "auto",
+    sqm_mode: str = "net",
 ) -> Optional[Dict[str, Any]]:
     """Tek bir FSBO veya Portföy kaydını bulunduğu bölge (+ yaş segmenti) medyan m² değeriyle kıyaslar ve TL tahmini bandı döner."""
     price = int(item.get("price") or 0)
-    sqm = _extract_effective_sqm(item, sqm_mode)
+    pt = normalize_property_type(str(item.get("property_type") or "Daire"))
+    sqm, sqm_kind = extract_sqm_info(item, sqm_mode, pt=pt)
     if price <= 0 or sqm < 15:
         return None
     blob = f"{item.get('listing_type') or ''} {item.get('listing_url') or item.get('url') or ''} {item.get('title') or ''}"
     lt = normalize_listing_type(blob, price) or "satilik"
     pps = float(price) / float(sqm)
-    if not _valid_pps(pps, lt, normalize_property_type(str(item.get("property_type") or "Daire"))):
+    if not _valid_pps(pps, lt, pt):
         return None
     nb = normalize_neighborhood(
         str(item.get("neighborhood_std") or item.get("neighborhood") or "")
@@ -553,7 +619,6 @@ def evaluate_item_vs_market(
             nb = normalize_neighborhood(parts[-1])
     if not nb:
         return None
-    pt = normalize_property_type(str(item.get("property_type") or "Daire"))
     age_f = _extract_age_fine_from_row(item)
     age_b = _extract_age_from_row(item)
 
@@ -587,6 +652,7 @@ def evaluate_item_vs_market(
     return {
         "price_per_sqm": int(round(pps)),
         "bench_median_m2": bench_med,
+        "sqm_kind": sqm_kind,
         "delta_pct": int(delta_pct),
         "band": band,
         "bench_label": bench_label,
@@ -936,6 +1002,9 @@ def compute_market_index(
                     "price": r["price"],
                     "price_date": r.get("price_date") or "",
                     "sqm": r["sqm"],
+                    "sqm_kind": r.get("sqm_kind") or "",
+                    "net_sqm": int(r.get("net_sqm") or 0),
+                    "gross_sqm": int(r.get("gross_sqm") or 0),
                     "price_per_sqm": r["pps"],
                     "age_bucket": r["age_bucket"],
                     "in_site": r["in_site"],
@@ -957,6 +1026,7 @@ def compute_market_index(
         "portfolio": sum(1 for r in filtered if r["source"] == "portfolio"),
     }
 
+    eff_sqm_mode = str(sqm_mode or "auto").strip().lower()
     return {
         "filters": {
             "listing_type": lt_f or "all",
@@ -964,12 +1034,20 @@ def compute_market_index(
             "age_bucket": age_bucket,
             "in_site": in_site,
             "rooms": rooms,
+            "sqm_mode": eff_sqm_mode,
             "days": int(days or 0),
             "source": str(source_filter or "all"),
         },
         "summary": {
             "total_samples": len(filtered),
             "source_counts": src_counts,
+            "sqm_mode": eff_sqm_mode,
+            "sqm_summary": {
+                "exact_net": sum(1 for r in filtered if r.get("sqm_kind") == "net"),
+                "exact_gross": sum(1 for r in filtered if r.get("sqm_kind") == "gross"),
+                "est_converted": sum(1 for r in filtered if r.get("sqm_kind") in ("est_net", "est_gross")),
+                "land": sum(1 for r in filtered if r.get("sqm_kind") == "land"),
+            },
             "days": int(days or 0),
             "median_m2": global_med,
             "avg_m2": int(round(sum(all_pps) / len(all_pps))) if all_pps else 0,
@@ -1251,13 +1329,16 @@ def valuate_property(
     pt_f = normalize_property_type(property_type) if property_type and tr_norm(property_type) not in ("tumu", "all") else ""
     nb_f = normalize_neighborhood(neighborhood) if neighborhood else ""
     has_coord = 35.0 <= float(lat or 0) <= 43.0 and 25.0 <= float(lng or 0) <= 46.0
+    eff_sqm_mode = str(sqm_mode or "auto").strip().lower()
+    if eff_sqm_mode not in ("net", "gross", "auto"):
+        eff_sqm_mode = "auto"
 
     all_rows = _collect_market_rows(
-        db_obj, sqm_mode=sqm_mode, days=days, source_filter=source_filter, need_hooks=False
+        db_obj, sqm_mode=eff_sqm_mode, days=days, source_filter=source_filter, need_hooks=False
     )
     if not all_rows and days > 0:
         all_rows = _collect_market_rows(
-            db_obj, sqm_mode=sqm_mode, days=0, source_filter=source_filter, need_hooks=False
+            db_obj, sqm_mode=eff_sqm_mode, days=0, source_filter=source_filter, need_hooks=False
         )
 
     today_date = datetime.now().date()
@@ -1508,6 +1589,9 @@ def valuate_property(
                         "neighborhood": x["neighborhood"],
                         "price": x["price"],
                         "sqm": x["sqm"],
+                        "sqm_kind": x.get("sqm_kind") or "",
+                        "net_sqm": int(x.get("net_sqm") or 0),
+                        "gross_sqm": int(x.get("gross_sqm") or 0),
                         "price_per_sqm": x["pps"],
                         "price_date": x.get("price_date") or "",
                         "price_change": pc,
@@ -1536,6 +1620,8 @@ def valuate_property(
             "scope": scope,
             "scope_label": scope_label,
             "scope_note": scope_note,
+            "sqm_mode": "land" if is_land else eff_sqm_mode,
+            "sqm_summary": {"exact_count": 0, "est_count": 0, "fallback_count": 0, "net_gross_ratio": RESIDENTIAL_NET_TO_GROSS},
             "inferred_neighborhood": inferred_nb,
             "distance_mode": eff_dist_mode,
             "isochrone_geojson": isochrone_geom,
@@ -1642,6 +1728,11 @@ def valuate_property(
     avg_drop_pct = int(round(sum(drop_pcts) / len(drop_pcts))) if drop_pcts else 0
 
     infl_adj_count = sum(1 for x in selected if int(x.get("inflation_adj_pct") or 0) > 0)
+    exact_kind = "net" if eff_sqm_mode == "net" else ("gross" if eff_sqm_mode == "gross" else "")
+    est_kind = "est_net" if eff_sqm_mode == "net" else ("est_gross" if eff_sqm_mode == "gross" else "")
+    sqm_exact_cnt = sum(1 for x in selected if (x.get("sqm_kind") or "") in (exact_kind, "land")) if exact_kind else len(selected)
+    sqm_est_cnt = sum(1 for x in selected if (x.get("sqm_kind") or "") == est_kind) if est_kind else 0
+    sqm_fallback_cnt = max(0, len(selected) - sqm_exact_cnt - sqm_est_cnt) if (not is_land and exact_kind) else 0
 
     comparables = [
         {
@@ -1656,6 +1747,9 @@ def valuate_property(
             "inflation_adj_pct": int(x.get("inflation_adj_pct") or 0),
             "age_days": int(x.get("age_days") or 0),
             "sqm": x["sqm"],
+            "sqm_kind": x.get("sqm_kind") or "",
+            "net_sqm": int(x.get("net_sqm") or 0),
+            "gross_sqm": int(x.get("gross_sqm") or 0),
             "price_per_sqm": x["pps"],
             "price_date": x.get("price_date") or "",
             "price_change": _pc_for(x),
@@ -1687,6 +1781,9 @@ def valuate_property(
                     "neighborhood": x["neighborhood"],
                     "price": x["price"],
                     "sqm": x["sqm"],
+                    "sqm_kind": x.get("sqm_kind") or "",
+                    "net_sqm": int(x.get("net_sqm") or 0),
+                    "gross_sqm": int(x.get("gross_sqm") or 0),
                     "price_per_sqm": x["pps"],
                     "price_date": x.get("price_date") or "",
                     "price_change": _pc_for(x),
@@ -1721,6 +1818,13 @@ def valuate_property(
         "scope": scope,
         "scope_label": scope_label,
         "scope_note": scope_note,
+        "sqm_mode": "land" if is_land else eff_sqm_mode,
+        "sqm_summary": {
+            "exact_count": sqm_exact_cnt,
+            "est_count": sqm_est_cnt,
+            "fallback_count": sqm_fallback_cnt,
+            "net_gross_ratio": RESIDENTIAL_NET_TO_GROSS,
+        },
         "inferred_neighborhood": inferred_nb,
         "distance_mode": eff_dist_mode,
         "isochrone_geojson": isochrone_geom,

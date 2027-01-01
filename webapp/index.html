@@ -293,6 +293,12 @@
     </select>
     <input id="min-price" type="number" inputmode="numeric" placeholder="Min TL" style="flex:1;min-width:74px;" />
     <input id="max-price" type="number" inputmode="numeric" placeholder="Max TL" style="flex:1;min-width:74px;" />
+    <select id="fsbo-sqm-mode" style="flex:0 0 auto;">
+      <option value="net" selected>📐 Net m²</option>
+      <option value="gross">📏 Brüt m²</option>
+    </select>
+    <input id="fsbo-min-sqm" type="number" inputmode="numeric" placeholder="Min m²" style="width:68px;" />
+    <input id="fsbo-max-sqm" type="number" inputmode="numeric" placeholder="Max m²" style="width:68px;" />
     <input id="fsbo-q" type="text" placeholder="🔎 Ara..." style="flex:1;min-width:80px;" />
     <button class="focus-btn" type="button" data-i18n="btn_reset" onclick="resetFsboFilters()">Sıfırla</button>
   </div>
@@ -349,6 +355,12 @@
     </select>
     <input id="prop-min-price" type="number" inputmode="numeric" placeholder="Min TL" style="width:76px;" />
     <input id="prop-max-price" type="number" inputmode="numeric" placeholder="Max TL" style="width:76px;" />
+    <select id="prop-sqm-mode" style="flex:0 0 auto;">
+      <option value="net" selected>📐 Net m²</option>
+      <option value="gross">📏 Brüt m²</option>
+    </select>
+    <input id="prop-min-sqm" type="number" inputmode="numeric" placeholder="Min m²" style="width:68px;" />
+    <input id="prop-max-sqm" type="number" inputmode="numeric" placeholder="Max m²" style="width:68px;" />
     <button class="focus-btn" type="button" data-i18n="btn_reset" onclick="resetListingFilters()">Sıfırla</button>
     <button class="focus-btn active" id="btn-view-cards" data-i18n="btn_view_cards" onclick="setListingsView('cards')">🃏 Kart</button>
     <button class="focus-btn" id="btn-view-list" data-i18n="btn_view_list" onclick="setListingsView('list')">📋 Liste</button>
@@ -365,9 +377,10 @@
     <input id="contacts-q" type="text" placeholder="🔎 İsim veya telefon (son 4 hane)..." style="flex:1;min-width:130px;" />
     <select id="contacts-filter">
       <option value="all">Tümü</option>
-      <option value="multi">🔗 Çoklu İlan (2+)</option>
-      <option value="blacklist">🚫 Kara Liste</option>
       <option value="fsbo">👤 FSBO</option>
+      <option value="agency">🏢 Emlakçı / Ofis</option>
+      <option value="multi">🔗 Çoklu FSBO (2+)</option>
+      <option value="blacklist">🚫 Kara Liste</option>
       <option value="owner">🏠 Portföy Sahibi</option>
       <option value="buyer">🎯 Alıcı/Kiracı</option>
     </select>
@@ -435,6 +448,10 @@
       <option value="3+1">3+1</option>
       <option value="4+1">4+1</option>
       <option value="5+">5+</option>
+    </select>
+    <select id="mkt-sqm-mode">
+      <option value="net" selected>📐 Net m²</option>
+      <option value="gross">📏 Brüt m²</option>
     </select>
     <select id="mkt-days">
       <option value="30" data-i18n="days_30">📅 Son 30 Gün</option>
@@ -1180,6 +1197,9 @@
       document.getElementById("rooms-filter").value = "";
       document.getElementById("min-price").value = "";
       document.getElementById("max-price").value = "";
+      if (document.getElementById("fsbo-sqm-mode")) document.getElementById("fsbo-sqm-mode").value = "net";
+      if (document.getElementById("fsbo-min-sqm")) document.getElementById("fsbo-min-sqm").value = "";
+      if (document.getElementById("fsbo-max-sqm")) document.getElementById("fsbo-max-sqm").value = "";
       document.getElementById("fsbo-q").value = "";
       currentFocus = "all";
       document.querySelectorAll("#fsbo-focus-row .focus-btn").forEach((b, i) => b.classList.toggle("active", i === 0));
@@ -1194,6 +1214,9 @@
       document.getElementById("prop-rooms-filter").value = "";
       document.getElementById("prop-min-price").value = "";
       document.getElementById("prop-max-price").value = "";
+      if (document.getElementById("prop-sqm-mode")) document.getElementById("prop-sqm-mode").value = "net";
+      if (document.getElementById("prop-min-sqm")) document.getElementById("prop-min-sqm").value = "";
+      if (document.getElementById("prop-max-sqm")) document.getElementById("prop-max-sqm").value = "";
       loadListings();
     }
 
@@ -1203,6 +1226,9 @@
       const rooms = document.getElementById("rooms-filter").value;
       const minP = document.getElementById("min-price").value.trim();
       const maxP = document.getElementById("max-price").value.trim();
+      const sqmMode = document.getElementById("fsbo-sqm-mode") ? document.getElementById("fsbo-sqm-mode").value : "net";
+      const minSqm = document.getElementById("fsbo-min-sqm") ? document.getElementById("fsbo-min-sqm").value.trim() : "";
+      const maxSqm = document.getElementById("fsbo-max-sqm") ? document.getElementById("fsbo-max-sqm").value.trim() : "";
       const q = document.getElementById("fsbo-q").value.trim();
       const qs = new URLSearchParams({
         uid,
@@ -1214,6 +1240,9 @@
         rooms,
         min_price: minP,
         max_price: maxP,
+        sqm_mode: sqmMode,
+        min_sqm: minSqm,
+        max_sqm: maxSqm,
         limit: String(BATCH_SIZE),
         offset: String(Math.max(0, offset)),
       });
@@ -1733,6 +1762,9 @@
       const rooms = clientMode ? "" : (document.getElementById("prop-rooms-filter") ? document.getElementById("prop-rooms-filter").value : "");
       const minP = clientMode ? "" : (document.getElementById("prop-min-price") ? document.getElementById("prop-min-price").value.trim() : "");
       const maxP = clientMode ? "" : (document.getElementById("prop-max-price") ? document.getElementById("prop-max-price").value.trim() : "");
+      const sqmMode = clientMode ? "net" : (document.getElementById("prop-sqm-mode") ? document.getElementById("prop-sqm-mode").value : "net");
+      const minSqm = clientMode ? "" : (document.getElementById("prop-min-sqm") ? document.getElementById("prop-min-sqm").value.trim() : "");
+      const maxSqm = clientMode ? "" : (document.getElementById("prop-max-sqm") ? document.getElementById("prop-max-sqm").value.trim() : "");
       const qs = new URLSearchParams({
         uid,
         status,
@@ -1742,6 +1774,9 @@
         rooms,
         min_price: minP,
         max_price: maxP,
+        sqm_mode: sqmMode,
+        min_sqm: minSqm,
+        max_sqm: maxSqm,
         limit: String(limitOverride),
         offset: String(Math.max(0, offset)),
         client_mode: clientMode ? "1" : "0",
@@ -2665,13 +2700,15 @@
       const estLow = Number(mev.est_value_low || 0);
       const estHigh = Number(mev.est_value_high || 0);
       const lbl = esc(mev.bench_label || "") + (mev.sample_count && !(mev.bench_label || "").includes("n=") ? `, n=${mev.sample_count}` : "");
+      const kindMap = { net: "Net", est_net: "Net*", gross: "Brüt", est_gross: "Brüt*" };
+      const sqmLbl = kindMap[mev.sqm_kind] ? ` ${kindMap[mev.sqm_kind]}` : "";
       if (estMid > 0) {
         const bandTxt = (estLow > 0 && estHigh > 0)
           ? ` (${estLow.toLocaleString("tr-TR")} – ${estHigh.toLocaleString("tr-TR")} TL)`
           : "";
-        return `<div class="mkt-badge ${mev.band}">${tag} (${sign}) • 🏆 <b>Tahmini: ${estMid.toLocaleString("tr-TR")} TL</b>${bandTxt}<br/><span style="font-size:10px;opacity:.88;">${pps} TL/m² • ${lbl}${mev.est_updated_at ? " • 🗓 " + esc(mev.est_updated_at) : ""}</span></div>`;
+        return `<div class="mkt-badge ${mev.band}">${tag} (${sign}) • 🏆 <b>Tahmini: ${estMid.toLocaleString("tr-TR")} TL</b>${bandTxt}<br/><span style="font-size:10px;opacity:.88;">${pps} TL/m²${sqmLbl} • ${lbl}${mev.est_updated_at ? " • 🗓 " + esc(mev.est_updated_at) : ""}</span></div>`;
       }
-      return `<div class="mkt-badge ${mev.band}">${tag} (${sign}) • <b>${pps} TL/m²</b> (${lbl}: ${bench} TL/m²)</div>`;
+      return `<div class="mkt-badge ${mev.band}">${tag} (${sign}) • <b>${pps} TL/m²${sqmLbl}</b> (${lbl}: ${bench} TL/m²)</div>`;
     }
 
     function renderPriceChangeBadge(pc, priceDate) {
@@ -2704,6 +2741,7 @@
         age_bucket: document.getElementById("mkt-age").value,
         in_site: document.getElementById("mkt-site").value,
         rooms: document.getElementById("mkt-rooms").value,
+        sqm_mode: document.getElementById("mkt-sqm-mode").value,
         days: document.getElementById("mkt-days").value,
         source: document.getElementById("mkt-source").value,
       });
@@ -2791,15 +2829,23 @@
         `🏠${sc.portfolio || 0}`,
       ].filter(Boolean).join(" • ");
 
+      const sqmModeVal = s.sqm_mode || (data.filters && data.filters.sqm_mode) || "net";
+      const isOnlyLandMkt = s.sqm_summary && Number(s.sqm_summary.land || 0) === Number(s.total_samples || 0);
+      const medSqmModeTxt = isOnlyLandMkt ? "" : (sqmModeVal === "gross" ? " (Brüt)" : " (Net)");
+      const estConvCount = s.sqm_summary ? Number(s.sqm_summary.est_converted || 0) : 0;
+      const convHintHtml = (!isOnlyLandMkt && estConvCount > 0)
+        ? `<div class="meta" style="color:#fde68a;margin-bottom:4px;">📐 ${estConvCount} konut emsali Kütahya oranı (0,875) ile ${sqmModeVal === "gross" ? "Brüt'e" : "Net'e"} normalize edildi.</div>`
+        : "";
       st.innerHTML = `<div class="list-scroll">
         <div class="kpi-grid">
-          <div class="kpi"><div class="kpi-num">${Number(s.median_m2 || 0).toLocaleString("tr-TR")}</div><div class="meta">${t("mkt_med_m2")}</div></div>
+          <div class="kpi"><div class="kpi-num">${Number(s.median_m2 || 0).toLocaleString("tr-TR")}</div><div class="meta">${t("mkt_med_m2")}${medSqmModeTxt}</div></div>
           <div class="kpi"><div class="kpi-num">${s.total_samples || 0}</div><div class="meta">${t("mkt_samples")} (${srcSub})</div></div>
           <div class="kpi"><div class="kpi-num">${sitePremTxt}</div><div class="meta">${t("mkt_site_prem")} (${s.site_count || 0} vs ${s.std_count || 0})</div></div>
           <div class="kpi"><div class="kpi-num">${s.mapped_count || 0}</div><div class="meta">${t("mkt_mapped")}</div></div>
         </div>
         <div class="prop-row" style="flex-direction:column;align-items:stretch;">
           <div class="prop-code">${t("mkt_map_head")} (${pts.length})</div>
+          ${convHintHtml}
           ${pts.length ? `<div id="mkt-map"></div>` : `<div class="meta">${t("mkt_map_empty")}</div>`}
         </div>
         <div class="prop-row" style="flex-direction:column;align-items:stretch;">
@@ -2832,9 +2878,11 @@
               fillOpacity: 0.9,
             }).addTo(_mktMapInst);
             const sign = pt.delta_pct > 0 ? `+${pt.delta_pct}%` : `${pt.delta_pct}%`;
+            const mktKindMap = { net: " Net", est_net: " Net*", gross: " Brüt", est_gross: " Brüt*" };
+            const ptSqmLbl = mktKindMap[pt.sqm_kind] || "";
             marker.bindPopup(
               `<b>${esc(pt.title)}</b><br/>` +
-              `${esc(pt.neighborhood)} • ${pt.sqm} m²${pt.price_date ? " • 🗓 " + esc(pt.price_date) : ""}<br/>` +
+              `${esc(pt.neighborhood)} • ${pt.sqm} m²${ptSqmLbl}${pt.price_date ? " • 🗓 " + esc(pt.price_date) : ""}<br/>` +
               `<b>${Number(pt.price).toLocaleString("tr-TR")} TL</b> (${Number(pt.price_per_sqm).toLocaleString("tr-TR")} TL/m², ${sign})`
             );
             bounds.push([pt.lat, pt.lng]);
@@ -2906,10 +2954,13 @@
           ? `<span class="off-tag" style="background:rgba(220,38,38,0.22);border-color:#ef4444;color:#fecaca;">🚫 KARA LİSTE</span>`
           : "";
         const multiBadge = c.fsbo_count >= 2
-          ? `<span class="off-tag" style="background:rgba(245,158,11,0.18);border-color:#f59e0b;color:#fde68a;">🔗 ${c.fsbo_count} İlan</span>`
-          : "";
+          ? `<span class="off-tag" style="background:rgba(245,158,11,0.18);border-color:#f59e0b;color:#fde68a;">🔗 ${c.fsbo_count} FSBO İlanı</span>`
+          : (c.agency_count >= 2
+              ? `<span class="off-tag" style="background:rgba(59,130,246,0.16);border-color:#60a5fa;color:#bfdbfe;">🏢 ${c.agency_count} Ofis İlanı</span>`
+              : "");
         const counts = [
           c.fsbo_count ? `FSBO: ${c.fsbo_count}` : "",
+          c.agency_count ? `Ofis İlanı: ${c.agency_count}` : "",
           c.prop_count ? `Portföy: ${c.prop_count}` : "",
           c.req_count ? `Talep: ${c.req_count}` : "",
         ].filter(Boolean).join(" • ");
@@ -2939,7 +2990,7 @@
       st.innerHTML = `<div class="list-scroll">
         <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);">
           <div class="kpi"><div class="kpi-num">${sm.total_contacts || 0}</div><div class="meta">Toplam Kişi</div></div>
-          <div class="kpi"><div class="kpi-num" style="color:#fde68a;">${sm.multi_listing || 0}</div><div class="meta">🔗 Çoklu İlan (2+)</div></div>
+          <div class="kpi"><div class="kpi-num" style="color:#fde68a;">${sm.multi_listing || 0}</div><div class="meta">🔗 Çoklu FSBO (2+)</div></div>
           <div class="kpi"><div class="kpi-num" style="color:#fca5a5;">${sm.blacklisted || 0}</div><div class="meta">🚫 Kara Liste</div></div>
         </div>
         ${rowsHtml}
@@ -2959,12 +3010,16 @@
       const fs = data.fsbo_items || [];
       const ps = data.prop_items || [];
       const rs = data.req_items || [];
-      const fsHtml = fs.map(x => `
+      const fsHtml = fs.map(x => {
+        const isAg = (x.status || "").toLowerCase() === "emlak_ofisi";
+        const kindTag = isAg ? "🏢 Ofis Arşivi" : `👤 FSBO (${esc(x.status || "-")})`;
+        return `
         <div class="meta" style="padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
-          <b>#${x.id}</b> • ${esc(x.title || "FSBO")} <br/>
-          📍 ${esc(x.district || "-")} • 💰 <b>${x.price ? Number(x.price).toLocaleString("tr-TR") + " TL" : "-"}</b> • Durum: <b>${esc(x.status || "-")}</b> • 🗓 ${esc((x.listing_date || x.created_at || "").slice(0, 10))}
+          <b>#${x.id}</b> • ${kindTag} • ${esc(x.title || "İlan")} <br/>
+          📍 ${esc(x.district || "-")} • 💰 <b>${x.price ? Number(x.price).toLocaleString("tr-TR") + " TL" : "-"}</b> • 🗓 ${esc((x.listing_date || x.created_at || "").slice(0, 10))}
           ${x.notes ? `<br/>📝 ${esc(x.notes)}` : ""}
-        </div>`).join("") || `<div class="meta">Kayıtlı FSBO ilanı yok.</div>`;
+        </div>`;
+      }).join("") || `<div class="meta">Kayıtlı FSBO/Ofis ilanı yok.</div>`;
       const psHtml = ps.map(x => `<div class="meta">🏠 <b>${esc(x.code)}</b> — ${esc(x.title)} (${x.price ? Number(x.price).toLocaleString("tr-TR") + " TL" : "-"} • ${esc(x.status)})</div>`).join("") || `<div class="meta">Portföy kaydı yok.</div>`;
       const rsHtml = rs.map(x => `<div class="meta">🎯 ${esc(x.client_name)} — ${esc(x.district || "Tümü")} • ${esc(x.property_type || "Tümü")} (Max ${x.max_price ? Number(x.max_price).toLocaleString("tr-TR") + " TL" : "-"})</div>`).join("") || `<div class="meta">Müşteri talebi yok.</div>`;
 
@@ -3060,6 +3115,9 @@
     document.getElementById("rooms-filter").addEventListener("change", loadCards);
     document.getElementById("min-price").addEventListener("input", () => { clearTimeout(window._pt); window._pt = setTimeout(loadCards, 380); });
     document.getElementById("max-price").addEventListener("input", () => { clearTimeout(window._pt); window._pt = setTimeout(loadCards, 380); });
+    document.getElementById("fsbo-sqm-mode").addEventListener("change", loadCards);
+    document.getElementById("fsbo-min-sqm").addEventListener("input", () => { clearTimeout(window._fsm); window._fsm = setTimeout(loadCards, 380); });
+    document.getElementById("fsbo-max-sqm").addEventListener("input", () => { clearTimeout(window._fsm); window._fsm = setTimeout(loadCards, 380); });
     document.getElementById("fsbo-q").addEventListener("input", () => { clearTimeout(window._fqt); window._fqt = setTimeout(loadCards, 320); });
     document.getElementById("st-filter").addEventListener("change", loadListings);
     document.getElementById("lt-filter").addEventListener("change", loadListings);
@@ -3067,6 +3125,9 @@
     document.getElementById("prop-rooms-filter").addEventListener("change", loadListings);
     document.getElementById("prop-min-price").addEventListener("input", () => { clearTimeout(window._ppt); window._ppt = setTimeout(loadListings, 380); });
     document.getElementById("prop-max-price").addEventListener("input", () => { clearTimeout(window._ppt); window._ppt = setTimeout(loadListings, 380); });
+    document.getElementById("prop-sqm-mode").addEventListener("change", loadListings);
+    document.getElementById("prop-min-sqm").addEventListener("input", () => { clearTimeout(window._psm); window._psm = setTimeout(loadListings, 380); });
+    document.getElementById("prop-max-sqm").addEventListener("input", () => { clearTimeout(window._psm); window._psm = setTimeout(loadListings, 380); });
     document.getElementById("client-pt").addEventListener("change", loadListings);
     document.getElementById("q-search").addEventListener("input", () => { clearTimeout(window._qt); window._qt = setTimeout(loadListings, 300); });
     document.getElementById("client-q").addEventListener("input", () => { clearTimeout(window._cqt); window._cqt = setTimeout(loadListings, 300); });
@@ -3075,6 +3136,7 @@
     document.getElementById("mkt-age").addEventListener("change", loadMarket);
     document.getElementById("mkt-site").addEventListener("change", loadMarket);
     document.getElementById("mkt-rooms").addEventListener("change", loadMarket);
+    document.getElementById("mkt-sqm-mode").addEventListener("change", loadMarket);
     document.getElementById("mkt-days").addEventListener("change", loadMarket);
     document.getElementById("mkt-source").addEventListener("change", loadMarket);
     applyMiniAppLang();

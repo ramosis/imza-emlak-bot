@@ -213,8 +213,34 @@ class FsboPublishMixin:
                     "UPDATE fsbo_leads SET status = ?, next_call_at = ?, reminded = 0 WHERE id = ?",
                     (status, next_call_at, fsbo_id),
                 )
-            row = conn.execute("SELECT assigned_to FROM fsbo_leads WHERE id = ?", (fsbo_id,)).fetchone()
+            row = conn.execute(
+                "SELECT assigned_to, phone, advertiser_name, owner_name FROM fsbo_leads WHERE id = ?",
+                (fsbo_id,),
+            ).fetchone()
             act_uid = int(assigned_to if assigned_to is not None else (row["assigned_to"] if row else 0))
+            if row and str(row["phone"] or "").strip() and hasattr(self, "_upsert_contact_conn"):
+                from db_parts.contacts import normalize_phone_key
+
+                lead_phone = str(row["phone"] or "").strip()
+                lead_name = str(row["advertiser_name"] or row["owner_name"] or "").strip()
+                if status == "emlak_ofisi":
+                    self._upsert_contact_conn(conn, lead_phone, full_name=lead_name, role_tag="agency")
+                elif status == "yeni":
+                    pkey = normalize_phone_key(lead_phone)
+                    if pkey:
+                        other_ag = False
+                        for fr in conn.execute(
+                            "SELECT phone FROM fsbo_leads WHERE id != ? AND status = 'emlak_ofisi' AND COALESCE(phone, '') != ''",
+                            (fsbo_id,),
+                        ).fetchall():
+                            if normalize_phone_key(fr["phone"] or "") == pkey:
+                                other_ag = True
+                                break
+                        if not other_ag:
+                            conn.execute(
+                                "UPDATE contacts SET role_tag = 'fsbo' WHERE phone_norm = ? AND role_tag = 'agency'",
+                                (pkey,),
+                            )
         self.log_fsbo_activity(fsbo_id, act_uid, "status", status)
 
     def match_fsbo_with_requests(

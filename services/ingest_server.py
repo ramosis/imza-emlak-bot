@@ -27,6 +27,7 @@ from services.market_analytics import (
     build_market_benchmarks,
     compute_market_index,
     evaluate_item_vs_market,
+    extract_sqm_info,
     valuate_property,
 )
 from services.neighborhood_graph import default_graph
@@ -67,12 +68,23 @@ def _item_matches_fsbo_filters(
     rooms_filter: str = "",
     min_price: int = 0,
     max_price: int = 0,
+    min_sqm: int = 0,
+    max_sqm: int = 0,
+    sqm_mode: str = "net",
 ) -> bool:
     price = int(it.get("price") or 0)
     if min_price > 0 and (price <= 0 or price < min_price):
         return False
     if max_price > 0 and (price <= 0 or price > max_price):
         return False
+    if min_sqm > 0 or max_sqm > 0:
+        eff_sqm, _ = extract_sqm_info(it, sqm_mode=sqm_mode, pt=str(it.get("property_type") or ""))
+        if eff_sqm <= 0:
+            return False
+        if min_sqm > 0 and eff_sqm < min_sqm:
+            return False
+        if max_sqm > 0 and eff_sqm > max_sqm:
+            return False
     if rooms_filter:
         cand = _extract_rooms_candidate(it)
         if not rooms_match(cand, rooms_filter):
@@ -458,6 +470,17 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 except ValueError:
                     max_p = 0
                 try:
+                    min_sqm = int((qs.get("min_sqm") or ["0"])[0] or 0)
+                except ValueError:
+                    min_sqm = 0
+                try:
+                    max_sqm = int((qs.get("max_sqm") or ["0"])[0] or 0)
+                except ValueError:
+                    max_sqm = 0
+                sqm_mode_q = ((qs.get("sqm_mode") or ["net"])[0] or "net").strip().lower()
+                if sqm_mode_q not in ("net", "gross", "auto"):
+                    sqm_mode_q = "net"
+                try:
                     limit_req = int((qs.get("limit") or ["25"])[0] or 25)
                 except ValueError:
                     limit_req = 25
@@ -499,6 +522,21 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     ]
                 if rooms_f:
                     props = [p for p in props if rooms_match(str(p.get("rooms") or ""), rooms_f)]
+                if min_sqm > 0 or max_sqm > 0:
+                    def _prop_sqm_ok(p_row: Dict[str, Any]) -> bool:
+                        eff_s, _ = extract_sqm_info(
+                            p_row,
+                            sqm_mode=sqm_mode_q,
+                            pt=str(p_row.get("property_type") or ""),
+                        )
+                        if eff_s <= 0:
+                            return False
+                        if min_sqm > 0 and eff_s < min_sqm:
+                            return False
+                        if max_sqm > 0 and eff_s > max_sqm:
+                            return False
+                        return True
+                    props = [p for p in props if _prop_sqm_ok(p)]
 
                 total_matching = len(props)
                 if exclude_ids:
@@ -787,11 +825,30 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     max_price = int((qs.get("max_price") or ["0"])[0] or 0)
                 except ValueError:
                     max_price = 0
-                if rooms_filter or min_price > 0 or max_price > 0:
+                try:
+                    min_sqm_f = int((qs.get("min_sqm") or ["0"])[0] or 0)
+                except ValueError:
+                    min_sqm_f = 0
+                try:
+                    max_sqm_f = int((qs.get("max_sqm") or ["0"])[0] or 0)
+                except ValueError:
+                    max_sqm_f = 0
+                sqm_mode_f = ((qs.get("sqm_mode") or ["net"])[0] or "net").strip().lower()
+                if sqm_mode_f not in ("net", "gross", "auto"):
+                    sqm_mode_f = "net"
+                if rooms_filter or min_price > 0 or max_price > 0 or min_sqm_f > 0 or max_sqm_f > 0:
                     items_out = [
                         x
                         for x in items_out
-                        if _item_matches_fsbo_filters(x, rooms_filter, min_price, max_price)
+                        if _item_matches_fsbo_filters(
+                            x,
+                            rooms_filter,
+                            min_price,
+                            max_price,
+                            min_sqm=min_sqm_f,
+                            max_sqm=max_sqm_f,
+                            sqm_mode=sqm_mode_f,
+                        )
                     ]
                 if rec_targets and not nb_filter:
                     items_out.sort(key=lambda x: float(x.get("opportunity_score") or 0.0), reverse=True)
@@ -826,11 +883,14 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                         est_mid = int(it.get("est_value_mid") or 0)
                         if est_mid > 0:
                             d_pct = int(it.get("est_delta_pct") or 0)
-                            sqm_eff = int(it.get("net_sqm") or it.get("gross_sqm") or 0)
+                            sqm_eff, sqm_kind_eff = extract_sqm_info(
+                                it, sqm_mode="net", pt=str(it.get("property_type") or "")
+                            )
                             pps_eff = int(round(int(it.get("price") or 0) / sqm_eff)) if sqm_eff >= 15 else 0
                             it["market_eval"] = {
                                 "price_per_sqm": pps_eff,
                                 "bench_median_m2": int(round(est_mid / sqm_eff)) if sqm_eff >= 15 else 0,
+                                "sqm_kind": sqm_kind_eff,
                                 "delta_pct": d_pct,
                                 "band": "deal" if d_pct <= -12 else ("high" if d_pct >= 15 else "fair"),
                                 "bench_label": str(it.get("est_bench_label") or ""),
@@ -1062,7 +1122,9 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                 age_q = ((qs.get("age_bucket") or [""])[0] or "").strip()
                 site_q = ((qs.get("in_site") or [""])[0] or "").strip()
                 rooms_q = ((qs.get("rooms") or [""])[0] or "").strip()
-                sqm_q = ((qs.get("sqm_mode") or ["auto"])[0] or "auto").strip()
+                sqm_q = ((qs.get("sqm_mode") or ["net"])[0] or "net").strip().lower()
+                if sqm_q not in ("net", "gross", "auto"):
+                    sqm_q = "net"
                 src_q = ((qs.get("source") or ["all"])[0] or "all").strip()
                 try:
                     days_q = int((qs.get("days") or ["90"])[0] or 90)
@@ -1118,6 +1180,7 @@ def start_ingest_server(office_app, loop: asyncio.AbstractEventLoop) -> Optional
                     in_site=((qs.get("in_site") or [""])[0] or "").strip(),
                     days=max(0, _pi("days", 90)),
                     source_filter=((qs.get("source") or ["all"])[0] or "all").strip(),
+                    sqm_mode=((qs.get("sqm_mode") or ["net"])[0] or "net").strip().lower(),
                     strict_radius=((qs.get("strict_radius") or ["0"])[0] or "0").strip() == "1",
                     distance_mode=((qs.get("distance_mode") or ["straight"])[0] or "straight").strip(),
                     inflation_monthly_pct=_pf("inflation_monthly_pct", 0.0),
