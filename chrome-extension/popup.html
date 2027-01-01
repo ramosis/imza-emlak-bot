@@ -69,8 +69,9 @@
           <option value="3">3 sf</option>
           <option value="5" selected>5 sf</option>
           <option value="10">10 sf</option>
+          <option value="20">20 sf</option>
         </select>
-        <button id="btn-scan-pages" class="link-btn" type="button" title="Kullanıcı başlatmalı korumalı mod: doğrulama çıkarsa anında durur">🛡️ Tara</button>
+        <button id="btn-scan-pages" class="link-btn" type="button" title="Her sayfa bittikten 3-5 sn sonra sonraki sayfaya geçer; doğrulama çıkarsa durur">🛡️ Tara</button>
         <button id="btn-next-page" class="link-btn" type="button" title="Açık arama listesinde bir sonraki sayfaya geç">➡️</button>
         <button id="btn-rescan" class="link-btn" title="Bu sayfayı yeniden tara">🔄</button>
       </div>
@@ -111,6 +112,10 @@
           <label class="chk-all">
             <input type="checkbox" id="chk-passive-list" checked />
             <span>🟢 Gezdiğim arama listelerini otomatik kaydet</span>
+          </label>
+          <label class="chk-all">
+            <input type="checkbox" id="chk-auto-next" />
+            <span>➡️ İşlem bitince 3-5 sn sonra sonraki sayfaya geç</span>
           </label>
         </div>
       </details>

@@ -7,8 +7,124 @@ const inFlightUrls = new Set();
 const batchTargetUrls = new Set();
 let batchCancelled = false;
 let listScanRunning = false;
+const PAGE_DELAY_MIN_MS = 3000;
+const PAGE_DELAY_MAX_MS = 5000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const randomPageDelayMs = () =>
+  PAGE_DELAY_MIN_MS + Math.floor(Math.random() * (PAGE_DELAY_MAX_MS - PAGE_DELAY_MIN_MS + 1));
+
+function normPageCompare(url) {
+  try {
+    const u = new URL(url);
+    u.hash = "";
+    u.searchParams.sort();
+    return u.toString().replace(/\/+$/, "");
+  } catch {
+    return String(url || "").split("#")[0].replace(/\/+$/, "");
+  }
+}
+
+async function findNextPageUrlInTab(tabId, currentUrl, allowOffsetFallback = false, itemCount = 0) {
+  let nextUrl = "";
+  try {
+    const res = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const isDisabledEl = (el) => {
+          if (!el) return true;
+          if (el.disabled) return true;
+          const aria = (el.getAttribute("aria-disabled") || "").toLowerCase();
+          if (aria === "true") return true;
+          const cls = (el.className || "").toString().toLowerCase();
+          return cls.includes("disabled") || cls.includes("passive");
+        };
+        const labelOf = (el) =>
+          `${el.getAttribute("title") || ""} ${el.getAttribute("aria-label") || ""} ${el.textContent || ""}`.toLowerCase();
+        const isPrevEl = (el) => {
+          const t = labelOf(el);
+          return t.includes("önceki") || t.includes("onceki") || t.includes("prev");
+        };
+        const isNextEl = (el) => {
+          const t = labelOf(el);
+          return t.includes("sonraki") || t.includes("next");
+        };
+
+        const selectors = [
+          "a.prevNextBut[title='Sonraki']",
+          "a.prevNextBut[title*='Sonraki' i]",
+          "a[rel='next']",
+          "a.he-pagination__navigate-text--next",
+          "a[aria-label*='Sonraki' i]",
+          "a[aria-label*='Next' i]",
+        ];
+        for (const sel of selectors) {
+          const el = document.querySelector(sel);
+          if (el && el.href && !isDisabledEl(el) && !isPrevEl(el)) return el.href;
+        }
+
+        const navLinks = document.querySelectorAll(".pageNavigator a.prevNextBut, .he-pagination a");
+        for (const el of navLinks) {
+          if (el && el.href && isNextEl(el) && !isPrevEl(el) && !isDisabledEl(el)) return el.href;
+        }
+        return "";
+      },
+    });
+    nextUrl = res && res[0] ? String(res[0].result || "") : "";
+  } catch {
+    nextUrl = "";
+  }
+
+  if (!nextUrl && allowOffsetFallback && currentUrl && currentUrl.includes("sahibinden.com/") && itemCount >= 18) {
+    try {
+      const u = new URL(currentUrl);
+      const step = parseInt(u.searchParams.get("pagingSize") || (itemCount >= 40 ? "50" : "20"), 10);
+      const curOff = parseInt(u.searchParams.get("pagingOffset") || "0", 10);
+      u.searchParams.set("pagingOffset", String(curOff + step));
+      nextUrl = u.toString();
+    } catch {
+      nextUrl = "";
+    }
+  }
+
+  if (nextUrl && normPageCompare(nextUrl) === normPageCompare(currentUrl)) return "";
+  return nextUrl;
+}
+
+async function waitForTabUrlChange(tabId, prevNormUrl, maxWaitMs = 10000) {
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline && !batchCancelled) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t || !t.url) return false;
+    if (normPageCompare(t.url) !== prevNormUrl && t.status === "complete") return true;
+    await sleep(300);
+  }
+  return false;
+}
+
+async function advanceTabToNextPage(tabId, delayMs = 0, allowOffsetFallback = false, itemCount = 0) {
+  if (!tabId) return { ok: false, error: "Aktif arama sekmesi bulunamadı." };
+  const liveTab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!liveTab || !liveTab.url) return { ok: false, error: "Sekme bulunamadı." };
+  if (await checkAntiBotGate(tabId)) {
+    return { ok: false, blocked: true, error: "⚠️ Doğrulama ekranı algılandı; sayfa değiştirilmedi." };
+  }
+  const nextUrl = await findNextPageUrlInTab(tabId, liveTab.url, allowOffsetFallback, itemCount);
+  if (!nextUrl) {
+    return { ok: false, noNext: true, error: "⚠️ Bu sayfada sonraki sayfa bulunamadı." };
+  }
+  if (delayMs > 0) {
+    for (let ms = 0; ms < delayMs && !batchCancelled; ms += 250) {
+      await sleep(Math.min(250, delayMs - ms));
+    }
+    if (batchCancelled) return { ok: false, stopped: true };
+    if (await checkAntiBotGate(tabId)) {
+      return { ok: false, blocked: true, error: "⚠️ Doğrulama ekranı algılandı; geçiş durduruldu." };
+    }
+  }
+  await chrome.tabs.update(tabId, { url: nextUrl });
+  return { ok: true, nextUrl };
+}
 
 function normTabUrl(url) {
   return String(url || "").split("?")[0].replace(/\/+$/, "");
@@ -330,7 +446,7 @@ async function collectOpenDetailTabs(closeAfter) {
   }
 }
 
-async function openBatchTabs(urls, closeAfter, remainingAfter = 0, safeAllMode = false) {
+async function openBatchTabs(urls, closeAfter, remainingAfter = 0, safeAllMode = false, autoNextPage = false, sourceTabId = null) {
   batchCancelled = false;
   const maxCap = safeAllMode ? 60 : 10;
   const list = Array.from(new Set((urls || []).map(normTabUrl).filter(Boolean))).slice(0, maxCap);
@@ -420,6 +536,25 @@ async function openBatchTabs(urls, closeAfter, remainingAfter = 0, safeAllMode =
         isError: false,
       });
       return { ok: true, stopped: true };
+    }
+    if (autoNextPage && sourceTabId && remainingAfter === 0) {
+      const waitMs = randomPageDelayMs();
+      await setOpenState({
+        batchRunning: true,
+        message: `✅ ${syncedCount}/${list.length} ilan işlendi — ${(waitMs / 1000).toFixed(1)} sn sonra sonraki sayfaya geçiliyor...`,
+        isError: false,
+      });
+      const adv = await advanceTabToNextPage(sourceTabId, waitMs, false);
+      await setOpenState({
+        batchRunning: false,
+        message: adv.ok
+          ? `✅ ${syncedCount}/${list.length} ilan işlendi, ➡️ sonraki sayfaya geçildi.`
+          : (adv.noNext
+            ? `🎉 ${syncedCount}/${list.length} ilan işlendi • Son sayfaya ulaşıldı.`
+            : (adv.stopped ? "⏹ Sonraki sayfaya geçiş durduruldu." : (adv.error || "Sayfa değiştirilemedi."))),
+        isError: Boolean(adv.blocked),
+      });
+      return { ok: !adv.blocked, syncedCount, inactiveCount, advanced: Boolean(adv.ok) };
     }
     const remNote = remainingAfter > 0 ? ` • Kalan ${remainingAfter} ilan için tekrar basabilirsiniz.` : "";
     await setOpenState({
@@ -519,6 +654,25 @@ async function openBatchTabs(urls, closeAfter, remainingAfter = 0, safeAllMode =
   }
 
   const extraNote = inactiveCount ? ` (${inactiveCount} yayından kalkmış)` : "";
+  if (autoNextPage && sourceTabId && remainingAfter === 0) {
+    const waitMs = randomPageDelayMs();
+    await setOpenState({
+      batchRunning: true,
+      message: `✅ ${syncedCount}/${opened} detay işlendi${extraNote} — ${(waitMs / 1000).toFixed(1)} sn sonra sonraki sayfaya geçiliyor...`,
+      isError: false,
+    });
+    const adv = await advanceTabToNextPage(sourceTabId, waitMs, false);
+    await setOpenState({
+      batchRunning: false,
+      message: adv.ok
+        ? `✅ ${syncedCount}/${opened} detay işlendi${extraNote}, ➡️ sonraki sayfaya geçildi.`
+        : (adv.noNext
+          ? `🎉 ${syncedCount}/${opened} detay işlendi${extraNote} • Son sayfaya ulaşıldı.`
+          : (adv.stopped ? "⏹ Sonraki sayfaya geçiş durduruldu." : (adv.error || "Sayfa değiştirilemedi."))),
+      isError: Boolean(adv.blocked),
+    });
+    return { ok: !adv.blocked, opened, syncedCount, advanced: Boolean(adv.ok) };
+  }
   const remNote = remainingAfter > 0
     ? ` Kalan eksik: ${remainingAfter} (devam için tekrar basın).`
     : " 🎉 Bu listede eksik kalmadı!";
@@ -533,7 +687,7 @@ async function openBatchTabs(urls, closeAfter, remainingAfter = 0, safeAllMode =
 async function scanListPagesGuarded(tabId, maxPages = 5) {
   batchCancelled = false;
   listScanRunning = true;
-  const pageLimit = Math.max(1, Math.min(10, parseInt(maxPages || "5", 10) || 5));
+  const pageLimit = Math.max(1, Math.min(20, parseInt(maxPages || "5", 10) || 5));
   let totalAdded = 0;
   let totalAgency = 0;
   let totalUpdated = 0;
@@ -635,38 +789,44 @@ async function scanListPagesGuarded(tabId, maxPages = 5) {
         break;
       }
 
-      const nextRes = await chrome.scripting.executeScript({
-        target: { tabId },
-        func: () => {
-          const el = document.querySelector("a.prevNextBut[title='Sonraki'], a[rel='next'], .pageNavigator a.prevNextBut:last-child");
-          return el && el.href ? el.href : "";
-        },
-      });
-      const nextUrl = nextRes && nextRes[0] ? nextRes[0].result : "";
+      const prevNormUrl = normPageCompare(tab.url);
+      const nextUrl = await findNextPageUrlInTab(tabId, tab.url, false, items.length);
       if (!nextUrl) {
         stoppedReason = "ℹ️ Son sayfaya ulaşıldı";
         break;
       }
 
-      if ((p + 1) % 5 === 0) {
-        const restSec = 15 + Math.floor(Math.random() * 8);
+      if ((p + 1) % 5 === 0 && pageLimit > 5) {
+        const restSec = 8 + Math.floor(Math.random() * 5);
         await setOpenState({
           batchRunning: true,
-          message: `☕ Koruma molası (${pagesDone}/${pageLimit} tamam) — ${restSec} sn bekleniyor...`,
+          message: `☕ Kısa mola (${pagesDone}/${pageLimit} tamam) — ${restSec} sn sonra sonraki sayfaya geçiliyor...`,
           isError: false,
         });
         for (let s = 0; s < restSec && !batchCancelled; s++) await sleep(1000);
       } else {
-        const waitMs = 4000 + Math.floor(Math.random() * 4000);
-        for (let ms = 0; ms < waitMs && !batchCancelled; ms += 500) await sleep(500);
+        const waitMs = randomPageDelayMs();
+        await setOpenState({
+          batchRunning: true,
+          message: `⏳ Sayfa ${pagesDone}/${pageLimit} kaydedildi — ${(waitMs / 1000).toFixed(1)} sn sonra sonraki sayfaya geçiliyor...`,
+          isError: false,
+        });
+        for (let ms = 0; ms < waitMs && !batchCancelled; ms += 250) {
+          await sleep(Math.min(250, waitMs - ms));
+        }
       }
       if (batchCancelled) {
         stoppedReason = "⏹ Kullanıcı tarafından durduruldu";
         break;
       }
+      if (await checkAntiBotGate(tabId)) {
+        blockedHit = true;
+        stoppedReason = "⚠️ Doğrulama ekranı algılandı; geçiş durduruldu";
+        break;
+      }
 
       await chrome.tabs.update(tabId, { url: nextUrl });
-      await sleep(800);
+      await waitForTabUrlChange(tabId, prevNormUrl, 10000);
     }
 
     const summary = `(${pagesDone}/${pageLimit} sayfa • +${totalAdded} FSBO • +${totalAgency} ofis • ${totalUpdated} güncelleme)`;
@@ -809,12 +969,44 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       msg.urls || [],
       Boolean(msg.closeAfter),
       parseInt(msg.remainingAfter || "0", 10) || 0,
-      Boolean(msg.safeAllMode)
+      Boolean(msg.safeAllMode),
+      Boolean(msg.autoNextPage),
+      msg.sourceTabId ? parseInt(msg.sourceTabId, 10) : null
     ).then((r) => sendResponse(r));
     return true;
   }
   if (msg.type === "SCAN_LIST_PAGES_GUARDED") {
     scanListPagesGuarded(msg.tabId, msg.maxPages).then((r) => sendResponse(r));
+    return true;
+  }
+  if (msg.type === "NEXT_PAGE") {
+    advanceTabToNextPage(
+      msg.tabId,
+      0,
+      Boolean(msg.allowOffsetFallback),
+      parseInt(msg.itemCount || "0", 10) || 0
+    ).then((r) => sendResponse(r));
+    return true;
+  }
+  if (msg.type === "ADVANCE_AFTER_DELAY") {
+    batchCancelled = false;
+    const waitMs = randomPageDelayMs();
+    setOpenState({
+      batchRunning: true,
+      message: `${msg.prefix ? `${msg.prefix} • ` : ""}⏳ ${(waitMs / 1000).toFixed(1)} sn sonra sonraki sayfaya geçiliyor...`,
+      isError: false,
+    }).then(() => advanceTabToNextPage(msg.tabId, waitMs, false)).then(async (adv) => {
+      await setOpenState({
+        batchRunning: false,
+        message: adv.ok
+          ? `${msg.prefix ? `${msg.prefix} • ` : ""}➡️ Sonraki sayfaya geçildi.`
+          : (adv.noNext
+            ? `${msg.prefix ? `${msg.prefix} • ` : ""}🎉 Son sayfaya ulaşıldı.`
+            : (adv.stopped ? "⏹ Sonraki sayfaya geçiş durduruldu." : (adv.error || "Sayfa değiştirilemedi."))),
+        isError: Boolean(adv.blocked),
+      });
+      sendResponse(adv);
+    });
     return true;
   }
   if (msg.type === "STOP_BATCH_TABS") {
