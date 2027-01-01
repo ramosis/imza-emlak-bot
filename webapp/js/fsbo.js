@@ -370,6 +370,13 @@ async function renderCard() {
   if (c.gross_sqm) m2Bits.push(`${t("gross")}: ${c.gross_sqm} m²`);
   if (c.net_sqm) m2Bits.push(`${t("net")}: ${c.net_sqm} m²`);
   const m2Line = m2Bits.length ? `<div class="meta">📐 <b>${m2Bits.join(" • ")}</b></div>` : "";
+  const landBits = [];
+  if (c.zoning_status) landBits.push(`İmar: ${esc(c.zoning_status)}`);
+  if (c.kaks_emsal) landBits.push(`Emsal: ${esc(c.kaks_emsal)}`);
+  if (c.gabari) landBits.push(`Gabari: ${esc(c.gabari)}`);
+  if (c.deed_status) landBits.push(`Tapu: ${esc(c.deed_status)}`);
+  if (c.ada_no || c.parsel_no) landBits.push(`Ada/Parsel: ${esc(c.ada_no || "-")}/${esc(c.parsel_no || "-")}`);
+  const landLine = landBits.length ? `<div class="meta" style="color:#a7f3d0;">🌿 ${landBits.join(" • ")}</div>` : "";
   const fsboHookHtml = renderHookChips(c.hooks, c.builder_name);
   const mktHtml = renderMarketEvalBadge(c.market_eval);
   const fsboPriceHistHtml = renderPriceChangeBadge(c.price_change, c.price_date);
@@ -399,6 +406,7 @@ async function renderCard() {
         <div class="title">${c.title}</div>
         <div class="meta">📍 ${c.location_text || "-"} • ${c.specs_text || "-"}</div>
         ${m2Line}
+        ${landLine}
         ${fsboHookHtml}
         ${mktHtml}
         <div class="meta">👤 ${c.advertiser_name || "-"} • 🗓 ${c.listing_date || "-"}</div>

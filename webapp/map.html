@@ -635,8 +635,12 @@
           const distLine = pt.distance_m != null ? ` • ${pt.distance_m} m` : "";
           const isLandPt = Boolean(lastResult && lastResult.is_land);
           const landTags = [];
-          if (pt.land_zoning) landTags.push(pt.land_zoning);
-          if (pt.land_deed) landTags.push(pt.land_deed);
+          if (pt.zoning_status) landTags.push(pt.zoning_status);
+          else if (pt.land_zoning) landTags.push(pt.land_zoning);
+          if (pt.kaks_emsal) landTags.push(`Emsal ${pt.kaks_emsal}`);
+          if (pt.deed_status) landTags.push(pt.deed_status);
+          else if (pt.land_deed) landTags.push(pt.land_deed);
+          if (pt.ada_no || pt.parsel_no) landTags.push(`Ada/P: ${pt.ada_no || "-"}/${pt.parsel_no || "-"}`);
           const landPopup = isLandPt
             ? ` • ${Number(pt.price_per_sqm * 1000).toLocaleString("tr-TR")} TL/dönüm${landTags.length ? ` • ${esc(landTags.join(" / "))}` : ""}`
             : (pt.amort_years > 0 ? ` • ⏱ ${pt.amort_years} yıl` : "");
@@ -946,8 +950,11 @@
         const siteTxt = !isLandRes && c.in_site ? "🏢 Site" : "";
         const zoningMap = { imarli: "İmarlı", ticari: "Ticari İmarlı", sanayi: "Sanayi İmarlı", imarsiz: "İmarsız / Tarla" };
         const deedMap = { mustakil: "Müstakil Tapu", hisseli: "Hisseli Tapu" };
-        const zTxt = c.land_zoning ? `📐 ${zoningMap[c.land_zoning] || c.land_zoning}` : "";
-        const dTxt = c.land_deed ? `📜 ${deedMap[c.land_deed] || c.land_deed}` : "";
+        const zTxt = c.zoning_status ? `📐 ${esc(c.zoning_status)}` : (c.land_zoning ? `📐 ${zoningMap[c.land_zoning] || c.land_zoning}` : "");
+        const kTxt = c.kaks_emsal ? `Emsal: ${esc(c.kaks_emsal)}` : "";
+        const gTxt = c.gabari ? `Gabari: ${esc(c.gabari)}` : "";
+        const dTxt = c.deed_status ? `📜 ${esc(c.deed_status)}` : (c.land_deed ? `📜 ${deedMap[c.land_deed] || c.land_deed}` : "");
+        const apTxt = (c.ada_no || c.parsel_no) ? `🗺 ${esc(c.ada_no || "-")}/${esc(c.parsel_no || "-")}` : "";
         const m2Disp = isLandRes
           ? `${Number(c.price_per_sqm).toLocaleString("tr-TR")} TL/m² (${Number(c.price_per_sqm * 1000).toLocaleString("tr-TR")} TL/dönüm)`
           : `${Number(c.price_per_sqm).toLocaleString("tr-TR")} TL/m²`;
@@ -973,7 +980,7 @@
               ${presentMode ? "" : `<span class="src-tag ${srcCls}">${srcLbl}</span>`}
             </div>
             <div class="comp-meta">
-              <span>${[zTxt, dTxt, ageTxt, siteTxt, c.builder_name ? "🏢 " + esc(c.builder_name) : ""].filter(Boolean).join(" • ")}</span>
+              <span>${[zTxt, kTxt, gTxt, dTxt, apTxt, ageTxt, siteTxt, c.builder_name ? "🏢 " + esc(c.builder_name) : ""].filter(Boolean).join(" • ")}</span>
               <span>${dateTxt}</span>
             </div>
           </div>`;

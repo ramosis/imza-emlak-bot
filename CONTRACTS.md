@@ -40,7 +40,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- | :--- |
 | **Telegram Mini App** | `webapp/index.html` *(500 satır)* + `webapp/js/` (`core.js`, `fsbo.js`, `portfolio.js`, `crm.js`, `market.js`, `contacts.js`, `init.js`) | Danışmanın FSBO arama, portföy kart/liste, müşteri talepleri, rehber, piyasa radarı ve özet ekranı. | Telegram `initData` (veya API key), filtreler (`mahalle`, `oda`, `fiyat`, `Net/Brüt m²`, `min/max m²`), swipe aksiyonları. | Kaydırmalı ilan kartları, `FSBO` / `Ofis İlanı` ayrımlı rehber, eşleşen talepler, sunum modu. |
 | **Hızlı Değerleme Haritası** | `webapp/map.html` *(1.288 satır)* | Haritada nokta tıklayıp gerçek sokak yürüyüşü veya kuş uçuşu ile anlık ekspertiz ve ısı haritası üretir. | Koordinat (`lat, lng`), yarıçap (`100m–10km`), `Net/Brüt` modu, m², dönem, enflasyon seçimi, mülk tipi. | Hızlı Satış / Adil Piyasa / Liste Üst bandı, yürüyüş sokağı poligonu, yakın POI'ler, etiketli emsaller, kopyalanabilir WhatsApp özeti. |
-| **Chrome Eklentisi** | `chrome-extension/` *(popup.js, background.js, content_extractor.js)* | Sahibinden/Hepsiemlak sayfalarından liste veya detay verisi toplar, mükerrer kontrolü yapar. | Kullanıcının açtığı liste/detay sekmesi, API sunucu adresi ve `X-Api-Key`. | Eklenti popup'ında arşiv durumu, `GET /api/missing-detail-links` ile eksik linkler, tek tıkla sunucuya gönderim. |
+| **Chrome Eklentisi** | `chrome-extension/` *(popup.js, background.js, content_extractor.js)* | Sahibinden/Hepsiemlak sayfalarından liste veya detay verisi toplar (konutta `Brüt/Net/Yaş/Site`, arsa/tarlada `İmar/Emsal-KAKS/Gabari/Tapu/Ada-Parsel`), mükerrer kontrolü ve kullanıcı başlatmalı korumalı liste tarama (`3/5/10/20 sf`) yapar. | Kullanıcının açtığı liste/detay sekmesi, API sunucu adresi ve `X-Api-Key`. | Eklenti popup'ında arşiv durumu, `GET /api/missing-detail-links` ile eksik linkler, tek tıkla sunucuya gönderim. |
 
 ---
 
@@ -90,7 +90,7 @@ flowchart LR
 
 | Uç Nokta | İşlevi | İstenen JSON (Girdi) | Sonuç (Çıktı) |
 | :--- | :--- | :--- | :--- |
-| `POST /api/fsbo-ingest` *(ve `/api/review-listings`)* | Chrome eklentisinden ilan alır | Tek ilan veya ilan listesi (`url`, `title`, `price`, `gross_sqm`, `net_sqm`, `seller_type`, `lat/lng`, `phone`, `photos`...) | Kaydeder/günceller (`is_inactive` ise telefon yoksa `yayinda_degil` kapatır), rehbere işler, fiyat değişmişse `listing_price_history`'ye yazar, tahmin değerleri yeniler. |
+| `POST /api/fsbo-ingest` *(ve `/api/review-listings`)* | Chrome eklentisinden ilan alır | Tek ilan veya ilan listesi (`url`, `title`, `price`, `gross_sqm`, `net_sqm`, `zoning_status`, `kaks_emsal`, `gabari`, `deed_status`, `ada_no`, `parsel_no`, `seller_type`, `lat/lng`, `phone`, `photos`...) | Kaydeder/günceller (`is_inactive` ise telefon yoksa `yayinda_degil` kapatır), rehbere işler, fiyat değişmişse `listing_price_history`'ye yazar, tahmin değerleri yeniler. |
 | `POST /api/fsbo-check` | Toplu arşiv kontrolü | `items: [{url, external_id}]` | Her ilanın veritabanındaki mevcut durumunu (`var/yok/detay eksik`) döner. |
 | `POST /api/swipe-action` | FSBO kart aksiyonu | `id`, `action` (`call`, `contacted`, `unreachable`, `recall_3d`, `recall_7d`, `recall_expire`, `agency`, `restore_fsbo`, `skip`, `blacklist`), `note`, `days` | FSBO durumunu/hatırlatmayı günceller; `agency` ise ofis arşivine + rehbere `agency` yazar; `blacklist` ise numarayı kara listeye alıp açık FSBO'ları kapatır. |
 | `POST /api/listings` & `PATCH /api/listings/{id}` & `/delete` | Portföy ekle/düzenle/sil | Mülk alanları (`title`, `price`, `gross_sqm`, `net_sqm`, `neighborhood`, vb.) | Portföy oluşturur/günceller; admin siler, normal danışmanda silme talebi (`delete_requests`) açar. |
@@ -110,7 +110,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | `db_parts/schema.py` | Tablo oluşturma, göç (`migration`), reklamcı adı temizleme, fiyat geçmişi yazma/okuma | Tüm tablolar + `listing_price_history`, `location_id_map` |
 | `db_parts/properties.py` | Portföy ekleme (`EML-100X`), güncelleme, arama (`list_properties`), silme talebi, foto görevleri | `properties`, `property_media`, `processed_media`, `delete_requests`, `photo_tasks` |
-| `db_parts/review_ingest.py` | Eklentiden gelen ilanı eşleştirme (`upsert_fsbo_ingest`), eksik bilgi listesi, iki katmanlı konum çözümleme, bölge koruması | `fsbo_leads`, `review_listings`, `location_id_map`, `contacts` |
+| `db_parts/review_ingest.py` | Eklentiden gelen ilanı eşleştirme (`upsert_fsbo_ingest`), eksik bilgi listesi (arsa/tarlada `imar/tapu` öncelikli), iki katmanlı konum çözümleme, bölge koruması | `fsbo_leads`, `review_listings`, `location_id_map`, `contacts` |
 | `db_parts/fsbo_publish.py` | FSBO durum/hatırlatma güncellemeleri, telefon rolü senkronu, talep eşleştirme, 48 saat ihmal havuzu, sosyal yayın kuyruğu & 50/gün WhatsApp limiti | `fsbo_leads`, `publish_queue`, `client_requests`, `contacts` |
 | `db_parts/contacts.py` | Tekil telefon rehberi (`normalize_phone_key`), **`fsbo_count` vs `agency_count`** ayrımı, kara liste & çoklu ilan tespiti | `contacts`, `fsbo_leads`, `properties`, `client_requests` |
 | `db_parts/requests_agents.py` | Alıcı talepleri (`_matches` +%15 bütçe), satıcı leads, danışman onay/yetki ve mahalle bölge ataması | `client_requests`, `seller_leads`, `agents` |

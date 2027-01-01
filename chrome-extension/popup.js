@@ -386,6 +386,7 @@ async function loadSettings() {
     "passiveCapture",
     "passiveListCapture",
     "closeAfterCollect",
+    "autoNextPage",
   ]);
   document.getElementById("cfg-url").value = cfg.serverUrl || DEFAULT_URL;
   document.getElementById("cfg-key").value = cfg.apiKey || "";
@@ -393,6 +394,8 @@ async function loadSettings() {
   document.getElementById("chk-passive").checked = cfg.passiveCapture === undefined ? true : Boolean(cfg.passiveCapture);
   document.getElementById("chk-passive-list").checked = cfg.passiveListCapture === undefined ? true : Boolean(cfg.passiveListCapture);
   document.getElementById("chk-close-after").checked = cfg.closeAfterCollect === undefined ? true : Boolean(cfg.closeAfterCollect);
+  const autoNextEl = document.getElementById("chk-auto-next");
+  if (autoNextEl) autoNextEl.checked = Boolean(cfg.autoNextPage);
 }
 
 async function navigateActiveTab(targetUrl, statusMsg = "") {
@@ -549,7 +552,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       return setStatus("⚠️ Bu buton arama listesi içindir; tekil ilanda değil.", true);
     }
     const maxPages = parseInt(document.getElementById("list-scan-pages").value || "5", 10) || 5;
-    setStatus(`🛡️ Korumalı liste tarama başlatılıyor (en fazla ${maxPages} sayfa)...`);
+    setStatus(`🛡️ Korumalı liste tarama başlatılıyor (en fazla ${maxPages} sayfa, 3–5 sn aralık)...`);
     chrome.runtime.sendMessage({
       type: "SCAN_LIST_PAGES_GUARDED",
       tabId: tab.id,
@@ -560,27 +563,24 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("btn-next-page").addEventListener("click", async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab || !tab.id || !tab.url) return setStatus("Aktif arama sekmesi bulunamadı.", true);
-    try {
-      const res = await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: () => {
-          const nextEl = document.querySelector("a.prevNextBut[title='Sonraki'], a[rel='next'], .pageNavigator a.prevNextBut:last-child");
-          return nextEl && nextEl.href ? nextEl.href : "";
-        },
-      });
-      let nextUrl = res && res[0] ? res[0].result : "";
-      if (!nextUrl && tab.url.includes("sahibinden.com/")) {
-        const u = new URL(tab.url);
-        const step = parseInt(u.searchParams.get("pagingSize") || (allItems.length >= 40 ? "50" : "20"), 10);
-        const curOff = parseInt(u.searchParams.get("pagingOffset") || "0", 10);
-        u.searchParams.set("pagingOffset", String(curOff + step));
-        nextUrl = u.toString();
+    chrome.runtime.sendMessage(
+      {
+        type: "NEXT_PAGE",
+        tabId: tab.id,
+        allowOffsetFallback: true,
+        itemCount: allItems.length,
+      },
+      (res) => {
+        if (chrome.runtime.lastError) {
+          return setStatus(`❌ Sayfa geçişi yapılamadı: ${chrome.runtime.lastError.message}`, true);
+        }
+        if (res && res.ok) {
+          setStatus("➡️ Sonraki sayfaya geçiliyor (otomatik kaydedilecek)...");
+        } else {
+          setStatus((res && res.error) || "⚠️ Bu sayfada sonraki sayfa bulunamadı.", true);
+        }
       }
-      if (!nextUrl) return setStatus("⚠️ Bu sayfada sonraki sayfa bulunamadı.", true);
-      await navigateActiveTab(nextUrl, "➡️ Sonraki sayfaya geçiliyor (otomatik kaydedilecek)...");
-    } catch (err) {
-      setStatus(`❌ Sayfa geçişi yapılamadı: ${err.message}`, true);
-    }
+    );
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -676,7 +676,24 @@ document.addEventListener("DOMContentLoaded", async () => {
     const isAllMode = rawBatchVal === "all";
     const count = isAllMode ? 60 : (parseInt(rawBatchVal, 10) || 5);
     const allIncomplete = getSelectedItems(true).filter((x) => x.url);
+    const autoNextEl = document.getElementById("chk-auto-next");
+    const autoNextPage = Boolean(currentMode === "page" && autoNextEl && autoNextEl.checked);
+    const [activeTab] = autoNextPage
+      ? await chrome.tabs.query({ active: true, lastFocusedWindow: true })
+      : [null];
+    const sourceTabId = activeTab && activeTab.id ? activeTab.id : null;
+
     if (!allIncomplete.length) {
+      if (autoNextPage && sourceTabId) {
+        const prefix = saveSummary ? `✅ ${saveSummary}` : "✅ Bu sayfa tamam";
+        setStatus(`${prefix} • ⏳ 3–5 sn sonra sonraki sayfaya geçiliyor...`);
+        chrome.runtime.sendMessage({
+          type: "ADVANCE_AFTER_DELAY",
+          tabId: sourceTabId,
+          prefix,
+        });
+        return;
+      }
       return setStatus(
         saveSummary
           ? `✅ Kaydedildi (${saveSummary}). Detayı eksik ilan kalmadı — tam olanlarda yalnızca fiyat güncellendi!`
@@ -696,6 +713,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       closeAfter,
       remainingAfter,
       safeAllMode: isAllMode,
+      autoNextPage,
+      sourceTabId,
     });
   });
 
@@ -730,6 +749,15 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("chk-close-after").addEventListener("change", async (e) => {
     await chrome.storage.local.set({ closeAfterCollect: e.target.checked });
+  });
+
+  document.getElementById("chk-auto-next").addEventListener("change", async (e) => {
+    await chrome.storage.local.set({ autoNextPage: e.target.checked });
+    setStatus(
+      e.target.checked
+        ? "➡️ İşlem bitince 3–5 sn sonra otomatik sonraki sayfaya geçilecek."
+        : "⚪ Otomatik sonraki sayfa geçişi kapatıldı."
+    );
   });
 
   document.getElementById("chk-only-fsbo").addEventListener("change", (e) => {

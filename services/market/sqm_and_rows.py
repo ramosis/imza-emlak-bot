@@ -298,23 +298,41 @@ def _land_flags(row: Dict[str, Any], pt: str) -> Tuple[str, str]:
     """Arsa/tarla ilanından imar durumu ('imarli'|'ticari'|'sanayi'|'imarsiz'|'') ve tapu türünü ('mustakil'|'hisseli'|'') çıkarır."""
     if pt not in _LAND_TYPES:
         return "", ""
-    blob = tr_norm(
-        f"{row.get('title') or ''} {row.get('zoning_status') or ''} {row.get('description') or ''} {row.get('specs_text') or ''} {row.get('features') or ''}"
-    )
+    deed_raw = tr_norm(str(row.get("deed_status") or ""))
     deed = ""
-    if "hisseli" in blob:
+    if "hisseli" in deed_raw:
         deed = "hisseli"
-    elif re.search(r"mustakil|musatkil|tek tapu|tek parsel", blob):
+    elif re.search(r"mustakil|musatkil|tek tapu|tek parsel", deed_raw):
         deed = "mustakil"
+    zoning_raw = tr_norm(str(row.get("zoning_status") or ""))
     zoning = ""
-    if re.search(r"imarsiz|imar yok|imar disi|tarla vasf|zirai vasf", blob):
-        zoning = "imarsiz"
-    elif re.search(r"sanayi imarli|sanayi imar|sanayi arsa|organize sanayi", blob):
-        zoning = "sanayi"
-    elif re.search(r"ticari imarli|ticari imar|ticari arsa|ticari\+konut", blob):
-        zoning = "ticari"
-    elif re.search(r"imarli|konut imar|villa imar|\bimar\b|kat karsiligi", blob):
-        zoning = "imarli"
+    if zoning_raw and "belirtilmemis" not in zoning_raw:
+        if re.search(r"imarsiz|imar yok|imar disi|tarla|bag|bahce|zeytin|zirai|sit alani|tarim", zoning_raw):
+            zoning = "imarsiz"
+        elif "sanayi" in zoning_raw or "depolama" in zoning_raw:
+            zoning = "sanayi"
+        elif "ticari" in zoning_raw or "turizm" in zoning_raw:
+            zoning = "ticari"
+        elif re.search(r"konut|villa|imarli|toplu konut|kat karsiligi|karma|ozel", zoning_raw):
+            zoning = "imarli"
+    if not deed or not zoning:
+        blob = tr_norm(
+            f"{row.get('title') or ''} {row.get('zoning_status') or ''} {row.get('deed_status') or ''} {row.get('description') or ''} {row.get('specs_text') or ''} {row.get('features') or ''}"
+        )
+        if not deed:
+            if "hisseli" in blob:
+                deed = "hisseli"
+            elif re.search(r"mustakil|musatkil|tek tapu|tek parsel", blob):
+                deed = "mustakil"
+        if not zoning:
+            if re.search(r"imarsiz|imar yok|imar disi|tarla vasf|zirai vasf", blob):
+                zoning = "imarsiz"
+            elif re.search(r"sanayi imarli|sanayi imar|sanayi arsa|organize sanayi", blob):
+                zoning = "sanayi"
+            elif re.search(r"ticari imarli|ticari imar|ticari arsa|ticari\+konut", blob):
+                zoning = "ticari"
+            elif re.search(r"imarli|konut imar|villa imar|\bimar\b|kat karsiligi", blob):
+                zoning = "imarli"
     return zoning, deed
 
 
@@ -401,7 +419,7 @@ def _collect_market_rows(
                 """
                 SELECT id, code, listing_type, property_type, neighborhood, title, rooms,
                        area_sqm, gross_sqm, net_sqm, price, building_age, features,
-                       description, zoning_status, builder_name, portal_url,
+                       description, zoning_status, ada_no, parsel_no, builder_name, portal_url,
                        lat, lng, created_at, price_updated_at
                 FROM properties
                 WHERE status != 'pasif' AND price > 0
@@ -412,7 +430,8 @@ def _collect_market_rows(
                 SELECT id, title, owner_name, seller_type, status, district, neighborhood,
                        neighborhood_std, property_type, price, gross_sqm, net_sqm,
                        listing_url, specs_text, description, building_age, in_site,
-                       builder_name, lat, lng, created_at, price_updated_at
+                       builder_name, zoning_status, kaks_emsal, gabari, deed_status,
+                       ada_no, parsel_no, lat, lng, created_at, price_updated_at
                 FROM fsbo_leads
                 WHERE status != 'yayinda_degil' AND price > 0
                 """
@@ -456,6 +475,12 @@ def _collect_market_rows(
                         "age_fine": _extract_age_fine_from_row(d),
                         "land_zoning": zoning,
                         "land_deed": deed,
+                        "zoning_status": str(d.get("zoning_status") or ""),
+                        "kaks_emsal": str(d.get("kaks_emsal") or ""),
+                        "gabari": str(d.get("gabari") or ""),
+                        "deed_status": str(d.get("deed_status") or ""),
+                        "ada_no": str(d.get("ada_no") or ""),
+                        "parsel_no": str(d.get("parsel_no") or ""),
                         "in_site": hmeta["in_site"],
                         "builder_name": hmeta["builder_name"],
                         "hooks": hmeta["hooks"],
@@ -515,6 +540,12 @@ def _collect_market_rows(
                         "age_fine": _extract_age_fine_from_row(d),
                         "land_zoning": zoning,
                         "land_deed": deed,
+                        "zoning_status": str(d.get("zoning_status") or ""),
+                        "kaks_emsal": str(d.get("kaks_emsal") or ""),
+                        "gabari": str(d.get("gabari") or ""),
+                        "deed_status": str(d.get("deed_status") or ""),
+                        "ada_no": str(d.get("ada_no") or ""),
+                        "parsel_no": str(d.get("parsel_no") or ""),
                         "in_site": hmeta["in_site"],
                         "builder_name": hmeta["builder_name"],
                         "hooks": hmeta["hooks"],

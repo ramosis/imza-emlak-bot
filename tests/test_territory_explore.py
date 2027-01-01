@@ -770,6 +770,179 @@ class TerritoryExploreTests(unittest.TestCase):
                 srv.server_close()
             loop.close()
 
+    def test_land_detail_fields_ingest_missing_and_valuation(self) -> None:
+        import asyncio
+        import json
+        import urllib.request
+        from unittest.mock import patch
+
+        import config
+        from services import ingest_server
+        from services.market.sqm_and_rows import _land_flags
+        from services.market_analytics import valuate_property
+        from services.normalizer import get_fsbo_missing_bits
+
+        url = "https://www.sahibinden.com/ilan/emlak-arsa-satilik-konut-imarli-90000001/detay"
+        # 1. Liste sayfasından eksik Arsa kaydı (imar/tapu/ada/parsel yok)
+        row_init, created = self.db.upsert_fsbo_ingest(
+            {
+                "url": url,
+                "portal": "sahibinden",
+                "external_id": "90000001",
+                "title": "Satılık Arsa Kütahya Merkez",
+                "price": 1_500_000,
+                "gross_sqm": 500,
+                "location_text": "Kütahya / Merkez / Akkent Mah.",
+                "seller_type": "Sahibinden",
+                "advertiser_phone": "0532 555 11 22",
+                "photo_url": "https://i0.shbdn.com/photos/12/34/56/x5_90000001.jpg",
+            }
+        )
+        self.assertTrue(created)
+        self.assertEqual(row_init["property_type"], "Arsa")
+        miss_fsbo = get_fsbo_missing_bits(row_init)
+        self.assertIn("İmar/Tapu", miss_fsbo)
+        self.assertNotIn("Detay", miss_fsbo)
+
+        miss_agency = self.db.get_agency_missing_bits({**row_init, "status": "emlak_ofisi"})
+        self.assertIn("imar/tapu", miss_agency)
+        self.assertNotIn("net m²", miss_agency)
+        self.assertNotIn("yaş", miss_agency)
+
+        # 2. Detay sayfasından İmar/Emsal/Gabari/Tapu/Ada/Parsel tamamlama + Belirtilmemiş temizliği
+        batch_res = self.db.upsert_fsbo_batch(
+            [
+                {
+                    "url": url,
+                    "external_id": "90000001",
+                    "zoning_status": "Konut",
+                    "kaks_emsal": "1.50",
+                    "gabari": "Belirtilmemiş",
+                    "deed_status": "Müstakil Tapulu",
+                    "ada_no": "123",
+                    "parsel_no": "4",
+                    "description": "Köşe parsel",
+                    "lat": 39.4465,
+                    "lng": 29.9640,
+                }
+            ]
+        )
+        self.assertEqual(len(batch_res["updated_items"]), 1)
+        upd = batch_res["updated_items"][0]
+        self.assertEqual(upd["zoning_status"], "Konut")
+        self.assertEqual(upd["kaks_emsal"], "1.50")
+        self.assertEqual(upd["gabari"], "")
+        self.assertEqual(upd["deed_status"], "Müstakil Tapulu")
+        self.assertEqual(upd["ada_no"], "123")
+        self.assertEqual(upd["parsel_no"], "4")
+        self.assertEqual(get_fsbo_missing_bits(upd), [])
+        self.assertEqual(self.db.get_agency_missing_bits({**upd, "status": "emlak_ofisi"}), [])
+
+        # Tekrar aynı veri gelirse updated değil skipped olmalı
+        batch_dup = self.db.upsert_fsbo_batch(
+            [
+                {
+                    "url": url,
+                    "external_id": "90000001",
+                    "zoning_status": "Konut",
+                    "kaks_emsal": "1.50",
+                    "deed_status": "Müstakil Tapulu",
+                    "ada_no": "123",
+                    "parsel_no": "4",
+                }
+            ]
+        )
+        self.assertEqual(len(batch_dup["updated_items"]), 0)
+        self.assertEqual(batch_dup["skipped"], 1)
+
+        # 3. _land_flags yapılandırılmış Sahibinden değerlerini tanımalı
+        self.assertEqual(_land_flags({"zoning_status": "Konut", "deed_status": "Müstakil Tapulu"}, "Arsa"), ("imarli", "mustakil"))
+        self.assertEqual(_land_flags({"zoning_status": "Ticari + Konut", "deed_status": "Hisseli Tapu"}, "Arsa"), ("ticari", "hisseli"))
+        self.assertEqual(_land_flags({"zoning_status": "Tarla", "deed_status": "Müstakil Tapulu"}, "Tarla"), ("imarsiz", "mustakil"))
+        self.assertEqual(_land_flags({"zoning_status": "Sanayi"}, "Arsa"), ("sanayi", ""))
+
+        # 4. Değerleme motoru ve HTTP uçları arsa detaylarını döndürmeli
+        val = valuate_property(
+            self.db,
+            neighborhood="Akkent",
+            listing_type="satilik",
+            property_type="Arsa",
+            sqm=500,
+            days=0,
+            land_zoning="imarli",
+            land_deed="mustakil",
+        )
+        self.assertTrue(val["has_estimate"])
+        self.assertEqual(val["comparables"][0]["ada_no"], "123")
+        self.assertEqual(val["comparables"][0]["parsel_no"], "4")
+        self.assertEqual(val["comparables"][0]["kaks_emsal"], "1.50")
+
+        loop = asyncio.new_event_loop()
+        srv = None
+        try:
+            with (
+                patch.object(ingest_server, "db", self.db),
+                patch.object(config.settings, "ingest_api_key", "land-test-key"),
+                patch.object(config.settings, "ingest_port", 0),
+                patch.object(config.settings, "admin_ids", (100,)),
+            ):
+                srv = ingest_server.start_ingest_server(None, loop)
+                port = srv.server_address[1]
+                hdr = {"X-Api-Key": "land-test-key", "Content-Type": "application/json"}
+
+                req_post = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/fsbo-ingest",
+                    data=json.dumps(
+                        {
+                            "telegram_user_id": 100,
+                            "items": [
+                                {
+                                    "url": "https://www.sahibinden.com/ilan/emlak-arsa-satilik-tarla-90000002/detay",
+                                    "title": "Satılık Tarla İnköy",
+                                    "price": 900_000,
+                                    "gross_sqm": 3000,
+                                    "location_text": "Kütahya / Merkez / İnköy Mah.",
+                                    "seller_type": "Sahibinden",
+                                    "advertiser_phone": "0533 444 33 22",
+                                    "zoning_status": "Tarla",
+                                    "kaks_emsal": "0.05",
+                                    "gabari": "6.50",
+                                    "deed_status": "Hisseli Tapu",
+                                    "ada_no": "45",
+                                    "parsel_no": "12",
+                                }
+                            ],
+                        }
+                    ).encode("utf-8"),
+                    headers=hdr,
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_post, timeout=10) as rp:
+                    dp = json.loads(rp.read().decode("utf-8"))
+                self.assertEqual(dp["added"], 1)
+
+                with urllib.request.urlopen(
+                    urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/swipe-cards?uid=100&property_type=Tarla",
+                        headers={"X-Api-Key": "land-test-key"},
+                    ),
+                    timeout=10,
+                ) as rs:
+                    ds = json.loads(rs.read().decode("utf-8"))
+                self.assertEqual(len(ds["items"]), 1)
+                item = ds["items"][0]
+                self.assertEqual(item["zoning_status"], "Tarla")
+                self.assertEqual(item["kaks_emsal"], "0.05")
+                self.assertEqual(item["gabari"], "6.50")
+                self.assertEqual(item["deed_status"], "Hisseli Tapu")
+                self.assertEqual(item["ada_no"], "45")
+                self.assertEqual(item["parsel_no"], "12")
+        finally:
+            if srv:
+                srv.shutdown()
+                srv.server_close()
+            loop.close()
+
 
 if __name__ == "__main__":
     unittest.main()

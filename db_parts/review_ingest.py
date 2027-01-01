@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from services.hook_extractor import extract_listing_hooks
 from services.normalizer import (
+    PROPERTY_CATEGORY_GROUPS,
     clean_listing_photo_urls,
     get_fsbo_missing_bits,
     normalize_neighborhood,
@@ -16,6 +17,15 @@ from services.normalizer import (
     photos_should_upgrade,
     tr_norm,
 )
+
+_EMPTY_META_VALUES = {"", "-", "belirtilmemis", "bilinmiyor", "yok", "seciniz"}
+
+
+def _clean_land_meta(val: Any, max_len: int = 80) -> str:
+    txt = re.sub(r"\s+", " ", str(val or "").strip())[:max_len]
+    if tr_norm(txt) in _EMPTY_META_VALUES or "belirtilmemis" in tr_norm(txt):
+        return ""
+    return txt
 
 _PLACEHOLDER_OWNERS = {
     "",
@@ -46,10 +56,22 @@ class ReviewIngestMixin:
     def get_agency_missing_bits(item: Dict[str, Any]) -> List[str]:
         """Piyasa Radarı için ofis ilanında eksik olan detay alanlarını döndürür (telefon gerekmez)."""
         miss: List[str] = []
-        if not int(item.get("net_sqm") or 0):
-            miss.append("net m²")
-        if not str(item.get("building_age") or "").strip():
-            miss.append("yaş")
+        pt_norm = normalize_property_type(
+            f"{item.get('property_type') or ''} {item.get('title') or ''} {item.get('listing_url') or ''}"
+        )
+        is_land = pt_norm in PROPERTY_CATEGORY_GROUPS["arsa"]
+        if is_land:
+            has_land_meta = any(
+                str(item.get(k) or "").strip()
+                for k in ("zoning_status", "deed_status", "ada_no", "parsel_no", "kaks_emsal")
+            )
+            if not has_land_meta:
+                miss.append("imar/tapu")
+        else:
+            if not int(item.get("net_sqm") or 0):
+                miss.append("net m²")
+            if not str(item.get("building_age") or "").strip():
+                miss.append("yaş")
         if not str(item.get("description") or "").strip():
             miss.append("açıklama")
         lat = float(item.get("lat") or 0)
@@ -362,6 +384,12 @@ class ReviewIngestMixin:
             for meta_str, mv_raw in (
                 ("building_age", str(data.get("building_age") or "").strip()[:30]),
                 ("builder_name", eff_builder),
+                ("zoning_status", _clean_land_meta(data.get("zoning_status"), 80)),
+                ("kaks_emsal", _clean_land_meta(data.get("kaks_emsal"), 40)),
+                ("gabari", _clean_land_meta(data.get("gabari"), 40)),
+                ("deed_status", _clean_land_meta(data.get("deed_status"), 60)),
+                ("ada_no", _clean_land_meta(data.get("ada_no"), 30)),
+                ("parsel_no", _clean_land_meta(data.get("parsel_no"), 30)),
             ):
                 if mv_raw and mv_raw != str(ex.get(meta_str) or "").strip():
                     updates[meta_str] = mv_raw
@@ -468,9 +496,10 @@ class ReviewIngestMixin:
                 property_type, price, price_updated_at, gross_sqm, net_sqm, listing_url, portal, listing_date,
                 sahibinden_city_id, sahibinden_town_id, sahibinden_neighborhood_id,
                 lat, lng, building_age, in_site, builder_name, description,
+                zoning_status, kaks_emsal, gabari, deed_status, ada_no, parsel_no,
                 photo_url, photo_urls_json, external_id, specs_text, advertiser_name, seller_type,
                 next_call_at, status, notes, reminded, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?)
             """,
             (
                 created_by,
@@ -498,6 +527,12 @@ class ReviewIngestMixin:
                 eff_in_site,
                 eff_builder,
                 desc_in,
+                _clean_land_meta(data.get("zoning_status"), 80),
+                _clean_land_meta(data.get("kaks_emsal"), 40),
+                _clean_land_meta(data.get("gabari"), 40),
+                _clean_land_meta(data.get("deed_status"), 60),
+                _clean_land_meta(data.get("ada_no"), 30),
+                _clean_land_meta(data.get("parsel_no"), 30),
                 cover_url,
                 urls_json,
                 ext_id,
@@ -557,6 +592,12 @@ class ReviewIngestMixin:
             d.get("lng") or 0.0,
             d.get("builder_name") or "",
             d.get("in_site") or 0,
+            d.get("zoning_status") or "",
+            d.get("kaks_emsal") or "",
+            d.get("gabari") or "",
+            d.get("deed_status") or "",
+            d.get("ada_no") or "",
+            d.get("parsel_no") or "",
         )
 
     def _fsbo_detail_sig(self, url: str, ext_id: str) -> Optional[tuple]:

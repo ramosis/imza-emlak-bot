@@ -449,7 +449,18 @@ def get_fsbo_missing_bits(row: dict[str, Any]) -> list[str]:
     raw_cover = str(row.get("photo_url") or "").strip()
     if not photos or is_low_quality_photo_url(raw_cover):
         missing.append("Foto")
-    if not int(row.get("net_sqm") or 0) and not str(row.get("advertiser_name") or "").strip():
+    pt_norm = normalize_property_type(
+        str(row.get("property_type") or "") + " " + str(row.get("title") or "") + " " + str(row.get("listing_url") or "")
+    )
+    is_land = pt_norm in PROPERTY_CATEGORY_GROUPS["arsa"]
+    if is_land:
+        has_land_meta = any(
+            str(row.get(k) or "").strip()
+            for k in ("zoning_status", "deed_status", "ada_no", "parsel_no", "kaks_emsal")
+        )
+        if not has_land_meta and not str(row.get("description") or "").strip():
+            missing.append("İmar/Tapu")
+    elif not int(row.get("net_sqm") or 0) and not str(row.get("advertiser_name") or "").strip():
         missing.append("Detay")
     try:
         lat = float(row.get("lat") or 0)

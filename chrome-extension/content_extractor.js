@@ -77,6 +77,14 @@
     return "";
   };
 
+  const cleanMetaVal = (v, maxLen = 80) => {
+    const s = String(v || "").replace(/\s+/g, " ").trim().slice(0, maxLen);
+    const f = trFold(s);
+    if (!s || f === "-" || f === "yok" || f === "bilinmiyor" || f === "seciniz" || f.includes("belirtilmemis")) {
+      return "";
+    }
+    return s;
+  };
   const parseDigits = (txt) => {
     const d = (txt || "").replace(/[^\d]/g, "");
     return d ? parseInt(d, 10) : 0;
@@ -390,29 +398,70 @@
       let buildingAge = "";
       let inSite = 0;
       let builderName = "";
+      let zoningStatus = "";
+      let kaksEmsal = "";
+      let gabari = "";
+      let deedStatus = "";
+      let adaNo = "";
+      let parselNo = "";
       document.querySelectorAll(".classifiedInfoList .classifiedInfoItem, .classifiedInfoList li").forEach((row) => {
         const k = cleanText(row.querySelector("dt, strong")).toLowerCase();
+        const kFold = trFold(k);
         const v = cleanText(row.querySelector("dd, span"));
         if (!k || !v) return;
-        if (k.includes("ilan no") && !externalId) externalId = v.replace(/[^\d]/g, "");
-        if (k.includes("ilan tarihi")) listingDate = v;
-        if (k.includes("kimden")) kimden = v;
-        if (k.includes("oda")) specs.push(v);
-        if (k.includes("bina yaşı") || k.includes("bina yasi")) {
+        if (kFold.includes("ilan no") && !externalId) externalId = v.replace(/[^\d]/g, "");
+        if (kFold.includes("ilan tarihi")) listingDate = v;
+        if (kFold.includes("kimden")) kimden = v;
+        if (kFold.includes("oda")) specs.push(v);
+        if (kFold.includes("bina yasi")) {
           buildingAge = v;
           specs.push(`Yaş: ${v}`);
         }
-        if (k.includes("site içerisinde") || k.includes("site icerisinde")) {
-          if (v.toLowerCase().includes("evet")) {
+        if (kFold.includes("site icerisinde")) {
+          if (trFold(v).includes("evet")) {
             inSite = 1;
             specs.push("Site İçi");
           }
         }
-        if (k.includes("site adı") || k.includes("site adi")) {
-          const vn = v.toLowerCase();
-          if (vn && !vn.includes("belirtilmemi") && vn !== "-" && vn !== "yok") {
-            builderName = v;
+        if (kFold.includes("site adi")) {
+          const vn = cleanMetaVal(v, 60);
+          if (vn) builderName = vn;
+        }
+        if (kFold.includes("imar durumu") || kFold === "imar") {
+          const zv = cleanMetaVal(v, 80);
+          if (zv) {
+            zoningStatus = zv;
+            specs.push(`İmar: ${zv}`);
           }
+        }
+        if (kFold.includes("kaks") || kFold.includes("emsal")) {
+          const kv = cleanMetaVal(v, 40);
+          if (kv) {
+            kaksEmsal = kv;
+            specs.push(`Emsal: ${kv}`);
+          }
+        }
+        if (kFold.includes("gabari")) {
+          const gv = cleanMetaVal(v, 40);
+          if (gv) {
+            gabari = gv;
+            specs.push(`Gabari: ${gv}`);
+          }
+        }
+        if (kFold.includes("tapu durumu") || kFold === "tapu") {
+          const dv = cleanMetaVal(v, 60);
+          if (dv) {
+            deedStatus = dv;
+            specs.push(`Tapu: ${dv}`);
+          }
+        }
+        if (kFold === "ada" || kFold.includes("ada no")) {
+          const av = cleanMetaVal(v, 30);
+          if (av) adaNo = av;
+        }
+        if (kFold === "parsel" || kFold.includes("parsel no")) {
+          const pv = cleanMetaVal(v, 30);
+          if (pv) parselNo = pv;
         }
         if (k.includes("brüt")) {
           const g = parseDigits(v);
@@ -434,6 +483,9 @@
           }
         }
       });
+      if (adaNo || parselNo) {
+        specs.push(`Ada/Parsel: ${adaNo || "-"}/${parselNo || "-"}`);
+      }
       if (!externalId) {
         const mId = location.pathname.match(/-(\d{7,12})(?:\/|$)/);
         if (mId) externalId = mId[1];
@@ -595,6 +647,12 @@
         building_age: buildingAge,
         in_site: inSite,
         builder_name: builderName,
+        zoning_status: zoningStatus,
+        kaks_emsal: kaksEmsal,
+        gabari: gabari,
+        deed_status: deedStatus,
+        ada_no: adaNo,
+        parsel_no: parselNo,
         description: descText,
         listing_date: listingDate,
         specs_text: fullSpecs,
@@ -700,10 +758,20 @@
         const photoUrls = Array.from(gSet).slice(0, 10);
         let heGross = 0;
         let heNet = 0;
+        let heZoning = "";
+        let heKaks = "";
+        let heGabari = "";
+        let heDeed = "";
+        let heAda = "";
+        let heParsel = "";
         const heSpecs = [];
         document.querySelectorAll(".spec-item, .adv-info-list li, .detail-info-list li").forEach((li) => {
           const txt = cleanText(li);
           const low = txt.toLowerCase();
+          const lowFold = trFold(txt);
+          const spParts = txt.split(":");
+          const labelPart = spParts.length >= 2 ? trFold(spParts[0]) : lowFold;
+          const valPart = spParts.length >= 2 ? spParts.slice(1).join(":").trim() : "";
           if (low.includes("brüt") && low.includes("net")) {
             const nums = txt.match(/\d+/g) || [];
             if (nums[0]) heGross = parseInt(nums[0], 10);
@@ -716,8 +784,25 @@
             if (n) heNet = n;
           } else if (low.includes("oda") && txt.length < 30) {
             heSpecs.push(txt);
+          } else if (labelPart.includes("imar durumu") && valPart) {
+            heZoning = cleanMetaVal(valPart, 80);
+            if (heZoning) heSpecs.push(`İmar: ${heZoning}`);
+          } else if ((labelPart.includes("kaks") || labelPart.includes("emsal")) && valPart) {
+            heKaks = cleanMetaVal(valPart, 40);
+            if (heKaks) heSpecs.push(`Emsal: ${heKaks}`);
+          } else if (labelPart.includes("gabari") && valPart) {
+            heGabari = cleanMetaVal(valPart, 40);
+            if (heGabari) heSpecs.push(`Gabari: ${heGabari}`);
+          } else if (labelPart.includes("tapu durumu") && valPart) {
+            heDeed = cleanMetaVal(valPart, 60);
+            if (heDeed) heSpecs.push(`Tapu: ${heDeed}`);
+          } else if ((labelPart === "ada" || labelPart.includes("ada no")) && valPart) {
+            heAda = cleanMetaVal(valPart, 30);
+          } else if ((labelPart === "parsel" || labelPart.includes("parsel no")) && valPart) {
+            heParsel = cleanMetaVal(valPart, 30);
           }
         });
+        if (heAda || heParsel) heSpecs.push(`Ada/Parsel: ${heAda || "-"}/${heParsel || "-"}`);
         if (heGross) heSpecs.push(`Brüt: ${heGross} m²`);
         if (heNet) heSpecs.push(`Net: ${heNet} m²`);
         const heCoords = extractCoordsFromPage();
@@ -732,6 +817,12 @@
           location_text: cleanText(document.querySelector(".detail-info-location")),
           lat: heCoords.lat || 0,
           lng: heCoords.lng || 0,
+          zoning_status: heZoning,
+          kaks_emsal: heKaks,
+          gabari: heGabari,
+          deed_status: heDeed,
+          ada_no: heAda,
+          parsel_no: heParsel,
           description: heDesc,
           listing_date: "",
           specs_text: heSpecs.join(" | "),

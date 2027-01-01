@@ -425,6 +425,18 @@ class SchemaMixin:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN builder_name TEXT DEFAULT ''")
             if "description" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN description TEXT DEFAULT ''")
+            if "zoning_status" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN zoning_status TEXT DEFAULT ''")
+            if "kaks_emsal" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN kaks_emsal TEXT DEFAULT ''")
+            if "gabari" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN gabari TEXT DEFAULT ''")
+            if "deed_status" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN deed_status TEXT DEFAULT ''")
+            if "ada_no" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN ada_no TEXT DEFAULT ''")
+            if "parsel_no" not in fsbo_cols:
+                conn.execute("ALTER TABLE fsbo_leads ADD COLUMN parsel_no TEXT DEFAULT ''")
             if "price_updated_at" not in fsbo_cols:
                 conn.execute("ALTER TABLE fsbo_leads ADD COLUMN price_updated_at TEXT DEFAULT ''")
             if "est_value_low" not in fsbo_cols:
